@@ -352,8 +352,6 @@ body.game-active #menuBg { display: none; }
 .settings-action-btn, .cycle-arrow { font-family: var(--console-type); }
 .settings-shell input[type="range"] { accent-color: var(--console-accent); }
 
-#pauseOverlay { backdrop-filter: blur(7px); }
-#deathUI { background: linear-gradient(0deg, #171413f0, #150c0c60); }
 .intermission-card {
   width: min(89vw, 392px);
   max-height: 90vh;
@@ -368,7 +366,6 @@ body.game-active #menuBg { display: none; }
   border-radius: 3px !important;
   box-shadow: 0 24px 60px #0008;
 }
-#deathUI .intermission-card { border-top-color: #e57561; }
 .intermission-card :is(h1, h2) {
   font: 800 clamp(32px, 5vw, 54px)/1 var(--console-display) !important;
   letter-spacing: 0.025em !important;
@@ -397,39 +394,7 @@ body.game-active #menuBg { display: none; }
 }
 #gameBootOverlay .game-boot-spinner { border-top-color: var(--console-accent); }
 #gameBootOverlay .game-boot-text { font: 700 32px/1 var(--console-display); }
-#hint { border: 1px solid var(--console-line); border-radius: 3px; font: 700 17px/1.4 var(--console-type); }
 
-:root {
-  --hud-glass: linear-gradient(150deg, #181e1bef, #101511ae);
-  --hud-edge: #a9b8a23c;
-  --hud-ok: #b9d493;
-  --hud-mid: var(--console-accent);
-}
-.hud, .hud-cluster, #tutPrompt, #gauntletClear { font-family: var(--console-type); }
-.hud {
-  border-radius: 2px;
-  border-left-color: var(--console-accent);
-  background: #111612d6;
-  font-size: 13px;
-}
-#hudVitals { width: clamp(134px, 22vw, 246px); box-sizing: border-box; border-radius: 2px; }
-#hudArms {
-  padding: 10px 14px;
-  border: 1px solid var(--hud-edge);
-  border-right: 2px solid var(--console-accent);
-  border-radius: 2px;
-  background: var(--hud-glass);
-}
-#hvHpNum, #haAmmo { font-family: var(--console-display); font-weight: 700; }
-#haWeapon { color: var(--console-muted); font-weight: 700; letter-spacing: 0.09em; }
-.inv-slot { border-radius: 2px; background: #161c17d9; }
-.inv-slot.inv-active {
-  border-color: var(--console-accent);
-  background: #393724ee;
-  box-shadow: inset 0 -2px var(--console-accent);
-}
-.inv-slot.inv-active :is(.inv-key, .inv-name) { color: var(--console-accent); }
-#tutPrompt, #gauntletClear .gc-card { border-radius: 2px; background: var(--hud-glass); }
 
 @media (max-width: 680px) {
   #menu::before { background: linear-gradient(90deg, #0c100ef0, #0c100e9c), linear-gradient(0deg, #0c100e, transparent 80%); }
@@ -444,11 +409,6 @@ body.game-active #menuBg { display: none; }
   #settingsDialogTitle { font-size: 23px; margin: 0 8px 0 4px; }
   .settings-scroll { padding: 48px 14px 26px; }
   .ach-modal-body { flex-direction: column; overflow: auto; }
-  #gauntletClear .gc-card { width: 94vw; min-width: 0; padding: 18px; box-sizing: border-box; }
-  #hudVitals { left: 10px; }
-  #hudArms { right: 10px; padding: 7px 9px; }
-  .ha-gear { gap: 3px; }
-  .hud { max-width: calc(100vw - 30px); box-sizing: border-box; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -531,12 +491,11 @@ body:has(#menu[data-route]:not([data-route=""])) #menuBg {
 }
 @keyframes consolePanelIn { from { opacity: 0; transform: translateX(13px) scale(.987); } to { opacity: 1; transform: none; } }
 @keyframes consoleDialogIn { from { opacity: 0; transform: translateY(9px) scale(.98); } to { opacity: 1; transform: none; } }
-.settings-shell, .ach-modal-shell, .intermission-card, #gauntletClear .gc-card {
+.settings-shell, .ach-modal-shell, .intermission-card {
   box-shadow: inset 0 0 0 3px #1114189e, 0 24px 60px #000a;
   animation: consoleDialogIn 230ms ease-out both;
 }
 .settings-tabs { background: linear-gradient(90deg,#2c3137,#22262d); }
-#hudVitals, #hudArms, #hud { background: linear-gradient(150deg,#282d34f2,#14181dcc); }
 #menu .menu-desc strong { color: var(--console-accent); }
 .gauntlet-brief { color: #ffc587; font-weight: 700; font-size: 13px; letter-spacing: .04em; }
 #menu .gauntlet-grid button[aria-pressed="true"] { box-shadow: inset 0 -2px var(--console-accent); }
@@ -549,59 +508,15 @@ body:has(#menu[data-route]:not([data-route=""])) #menuBg {
 }
 @media (prefers-reduced-motion: reduce) {
   #menuBg { transition: none; }
-  #menu .menu-subpanel, .settings-shell, .ach-modal-shell, .intermission-card,
-  #gauntletClear .gc-card { animation: none; }
+  #menu .menu-subpanel, .settings-shell, .ach-modal-shell, .intermission-card { animation: none; }
 }
-#gauntletObjective {
-  position: fixed;
-  z-index: 31;
-  top: 16px;
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: min(420px, 45vw);
-  padding: 8px 16px;
-  border: 1px solid #b0bcaf52;
-  border-left: 3px solid #9fd9b2;
-  background: #1c2228e8;
-  color: #e8efe6;
-  font: 700 14px/1.25 var(--console-type);
-  text-align: center;
-  pointer-events: none;
-}
-body:not(.game-active) #gauntletObjective { display: none; }
 
 /* Restore the original display face across the console and match UI. */
 :root { --console-type: var(--game-font-ui); --console-display: var(--game-font-ui); }
 #menu :is(.menu-title, .menu-subtitle) { font-size: clamp(23px, 3vw, 41px); }
 #menu #menuStart > button[data-desc] { font-size: clamp(16px, 2.05vw, 23px); }
 #menu .menu-lead { font-size: clamp(13px, 1.45vw, 17px); }
-#bossVictoryOverlay {
-  position: fixed;
-  inset: 0;
-  z-index: 119;
-  display: grid;
-  place-items: center;
-  background: #0b1014bb;
-  backdrop-filter: blur(5px);
-}
-#bossVictoryOverlay .intermission-card { width: min(90vw, 540px); }
 
-#trainingScoreboard {
-  top: 83px;
-  right: 14px;
-  bottom: auto;
-  left: auto;
-  min-width: 0;
-  width: clamp(128px, 19vw, 200px);
-  border-radius: 2px;
-  border: 1px solid #485762;
-  background: #161e26ed;
-  backdrop-filter: none;
-}
-@media (max-width: 600px) {
-  #trainingScoreboard { right: 8px; padding: 7px 9px; font-size: 10px; }
-  #trainingScoreboard h3 { margin-bottom: 4px; font-size: 11px; }
-}
 
 /* Keep the workspace below the header and let long equipment lists scroll in place. */
 .menu-top { position: relative; z-index: 5; }
@@ -663,18 +578,7 @@ html.game-pointer-painted :is(button:not(:disabled), a[href], select, summary, [
 }
 #menu .loadout-card canvas { width: min(100%, 132px); height: auto; aspect-ratio: 2.25; }
 #menu .loadout-card small { text-align: center; }
-#hudArms #haWeapon { max-width: 180px; line-height: 1.25; }
 
-#invBar .inv-slot[data-widx="4"] {
-  --zn-control-coat: radial-gradient(ellipse at 50% 48%, #692d2866, transparent 68%),
-    linear-gradient(160deg, #25283086, #101519c7);
-  border-top-color: #af6258;
-}
-#invBar .inv-slot[data-widx="4"]:is(.inv-active, :hover) {
-  --zn-control-coat: radial-gradient(ellipse at 50% 48%, #8b4a3a5e, transparent 70%),
-    linear-gradient(160deg, #47322c72, #241914cf);
-}
-#invBar .inv-slot[data-widx="4"] canvas { image-rendering: auto; }
 
 #menu .menu-title:focus { outline: none; }
 #menu .loadout-card { min-height: 92px; padding-block: 7px; gap: 4px; }
@@ -683,36 +587,6 @@ html.game-pointer-painted :is(button:not(:disabled), a[href], select, summary, [
 #menu #menuPvpMaps > div { gap: 14px !important; }
 #menu .pvp-map-card { flex: 1 1 260px; max-width: 360px; }
 
-/* A small camera status readout, kept independent of the gameplay info panels. */
-#cameraRecordOSD {
-  position: fixed;
-  z-index: 46;
-  top: 14px;
-  left: 50%;
-  display: none;
-  align-items: center;
-  gap: 12px;
-  transform: translateX(-50%);
-  color: rgba(235, 241, 245, .82);
-  font: 10px/1 var(--console-type, ui-monospace, monospace);
-  letter-spacing: .12em;
-  font-variant-numeric: tabular-nums;
-  text-shadow: 0 1px 5px #000, 0 0 8px #000;
-  pointer-events: none;
-  user-select: none;
-}
-body.game-active #cameraRecordOSD { display: flex; }
-.camera-record-state { display: inline-flex; align-items: center; gap: 5px; color: #ff7770; font-weight: 700; }
-.camera-record-state i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #ff514d;
-  box-shadow: 0 0 7px rgba(255, 81, 77, .7);
-  animation: cameraRecordPulse 1.25s steps(2, end) infinite;
-}
-.camera-record-mode { color: rgba(225, 233, 239, .62); }
-@keyframes cameraRecordPulse { to { opacity: .35; } }
 
 /* Worn steel for structural surfaces, brushed metal for controls, etched glass for HUD readouts. */
 :root {
@@ -732,14 +606,14 @@ body.game-active #cameraRecordOSD { display: flex; }
   --zn-etch: linear-gradient(180deg, #ffffff14, #ffffff05 48%, #00000012);
 }
 
-body :is(button, input[type="button"], input[type="submit"], [role="button"], .inv-slot, .hb-order-slot, kbd) {
+body :is(button, input[type="button"], input[type="submit"], [role="button"], .hb-order-slot, kbd:not(.zk)) {
   background: var(--zn-control-coat, var(--zn-steel-coat)),
     var(--zn-brushed) center / 100% 132% no-repeat #212830 !important;
 }
-body :is(button, input[type="button"], input[type="submit"], [role="button"], .inv-slot, .hb-order-slot):is(:hover, :focus-visible) {
+body :is(button, input[type="button"], input[type="submit"], [role="button"], .hb-order-slot):is(:hover, :focus-visible) {
   --zn-control-coat: var(--zn-hover-coat);
 }
-body :is([aria-pressed="true"], .settings-tab.active, .ach-filter.active, .inv-slot.inv-active, .hb-order-slot.dragging) {
+body :is([aria-pressed="true"], .settings-tab.active, .ach-filter.active, .hb-order-slot.dragging) {
   --zn-control-coat: var(--zn-active-coat);
 }
 body .ach-card:is(.active, .equipped) { --zn-control-coat: linear-gradient(160deg, #35586f82, #132634cc); }
@@ -765,60 +639,32 @@ body button:disabled { filter: saturate(.45); }
 #menu .menu-top button { border-color: #9aafbf42; }
 #menu #btnMenuHome { padding-left: 10px; }
 #menu .menu-subpanel,
-.settings-shell, .ach-modal-shell, .intermission-card, #gauntletClear .gc-card,
+.settings-shell, .ach-modal-shell, .intermission-card,
 #reviveAdSlot, .ach-toast, #achDetail {
   background: var(--zn-panel) !important;
 }
-.settings-shell, .ach-modal-shell, .intermission-card, #gauntletClear .gc-card {
+.settings-shell, .ach-modal-shell, .intermission-card {
   box-shadow: inset 0 0 0 3px #111820b0, inset 0 1px #e4e9e645, 0 24px 60px #000c;
 }
-#deathUI .intermission-card, #revivePrompt .intermission-card {
-  border-top-color: #df7666;
-  background: radial-gradient(ellipse at 50% 0%, #692b326b, transparent 65%),
-    var(--zn-panel) !important;
-}
-#revivePrompt .intermission-card { align-items: center; text-align: center; }
-#revivePrompt .intermission-card button { justify-content: center; }
 
-:is(#settingsModal, #achievementsModal, #nameModal, #pauseOverlay, #gauntletClear, #bossVictoryOverlay) {
+:is(#settingsModal, #achievementsModal, #nameModal) {
   background: var(--zn-scrim) !important;
 }
-:is(#deathUI, #revivePrompt) {
-  background: radial-gradient(ellipse at 50% 65%, #5719194d, transparent 65%), var(--zn-scrim);
-}
-#deathUI.death-spectating { opacity: .25; }
-#deathUI.death-spectating:is(:hover, :focus-within) { opacity: 1; }
 .settings-tabs, .gauntlet-pager, .server-local-list li, .server-current,
-#achList, .gc-stat, .value-pill, .cycle-value {
+#achList, .value-pill, .cycle-value {
   background: var(--zn-glass);
 }
 .settings-tabs, .settings-scroll, .ach-modal-body, #achList, .intermission-card {
   scrollbar-width: thin;
   scrollbar-color: #657888 #151b24;
 }
-body :is(input[type="text"], input[type="number"], input[type="password"], select, textarea, #chatMessages > *) {
+body :is(input[type="text"], input[type="number"], input[type="password"], select, textarea) {
   background: var(--zn-glass) !important;
 }
-:is(#hud, #hudVitals, #hudArms, #trainingScoreboard, #fpsOverlay, #questHud, #gauntletObjective,
-    #tutPrompt, #hint, #combatFeedback, #castBarWrap, #needleHud) {
+:is(.ach-progress) {
   background: var(--zn-glass) !important;
-}
-#tutPrompt { background: transparent !important; border-color: transparent; box-shadow: none; padding: 0; }
-#tutPrompt .tp-verb { text-shadow: 0 1px 4px #000, 0 0 8px #000a; }
-#tutPrompt .tp-ico { filter: drop-shadow(0 1px 3px #000); }
-#fpsOverlay, #questHud { border: 1px solid #8aa6ba55; border-radius: 2px; padding: 6px 9px; }
-#fpsOverlay { border-right: 2px solid var(--console-accent); }
-#gauntletClear .gc-stat { padding: 6px 10px; border: 1px solid #8293a440; }
-:is(#healthBarTrack, #castBarTrack, #needleHud .nh-bar-wrap, .hv-track, .hv-stam:not(.deny) i, .ach-progress,
-    #jetAltGauge > :nth-child(2), #dashStaminaHud > :nth-child(2)) {
-  background: var(--zn-glass) !important;
-}
-:is(#hvHpFill, #healthBarFill, #castBarFill, #needleBarFill, .hv-stam i:not(.locked) span) {
-  background-image: var(--zn-etch) !important;
 }
 .ach-progress-fill { background-image: var(--zn-etch), linear-gradient(90deg, var(--ach-color, #ffd700), var(--ach-glow, #fff7c2)); }
-.g-key { background: linear-gradient(#d1dceac9, #8da0b6ba), var(--zn-brushed) center / 100% 150%; }
-#tutPrompt kbd { --zn-control-coat: linear-gradient(#e2ebf3df, #9babbae2); }
 .ach-medallion {
   background: var(--zn-etch), radial-gradient(circle at 30% 28%, var(--ach-glow, #ffd700), transparent 56%),
     radial-gradient(circle, transparent 38%, var(--ach-color, #ffd700) 43%, #242a3094 100%),
@@ -908,19 +754,6 @@ body :is(input[type="text"], input[type="number"], input[type="password"], selec
     radial-gradient(ellipse at 50% 47%, transparent 35%, rgb(56 2 12 / calc(var(--impact-red) * .52)) 66%, rgb(104 4 20 / var(--impact-red)) 100%),
     radial-gradient(ellipse at center, transparent 29%, rgb(4 6 9 / var(--impact-dark)) 94%),
     radial-gradient(ellipse at 50% 50%, transparent 42%, rgb(255 112 36 / calc(var(--impact-heat) * .42)) 80%, rgb(255 70 20 / calc(var(--impact-heat) * .3)) 100%);
-}
-#hudVitals.damage-hit { animation: hudDamageHit 520ms ease-out; }
-#hudVitals.damage-hit #hvHpNum { animation: hpNumberHit 520ms ease-out; }
-@keyframes hudDamageHit {
-  0% { transform: translateX(0); filter: brightness(1.35); box-shadow: 0 0 0 2px #ff4545c9, 0 0 24px #ed1c2c99; }
-  18% { transform: translateX(-5px); }
-  38% { transform: translateX(4px); }
-  58% { transform: translateX(-2px); }
-  100% { transform: translateX(0); filter: none; box-shadow: none; }
-}
-@keyframes hpNumberHit {
-  0% { color: #ffb5a8; text-shadow: 0 0 14px #ff263d; transform: scale(1.18); }
-  100% { color: inherit; text-shadow: none; transform: scale(1); }
 }
 .fx-settings-group {
   border: 1px solid var(--console-line);

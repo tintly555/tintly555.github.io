@@ -15,8 +15,8 @@
     import { animateImportedOperator, createImportedOperator, loadOperatorAsset } from "./operator-asset.js?v=male-rig-hands-v5";
     import { advanceOperatorGait, buildOperatorGlove, buildOperatorViewSleeve, operatorEnvelope,
       operatorShot, operatorStride, poseOperatorFoot, poseOperatorViewSleeve, solveOperatorLimb } from "./operator-hands.js?v=shot-recovery-v5";
-    import { extendGauntletCourses, GAUNTLET_CHAPTERS, GAUNTLET_CHAPTER_SIZE } from "./gauntlet-courses.js?v=authored-200-routes-v16-double-gauntlet-gaps";
-    import { createGauntletRuntime } from "./gauntlet-runtime.js?v=43-double-gauntlet-gaps";
+    import { extendGauntletCourses, GAUNTLET_CHAPTERS, GAUNTLET_CHAPTER_SIZE } from "./gauntlet-courses.js?v=authored-200-routes-v17-simplify";
+    import { createGauntletRuntime } from "./gauntlet-runtime.js?v=44-simplify";
     import { createWorldAudio } from "./world-audio.js?v=6-balanced-footsteps";
     import { createGauntletThemes } from "./gauntlet-themes.js?v=19-segmented-foundry-channels";
     import { createGauntletMusic } from "./gauntlet-music.js?v=1";
@@ -32,13 +32,13 @@
     import { BOSS_IMPACT, ZOMBIE_MELEE, zombieStrikeClipPhase, zombieGait } from "./zombie-motion.js";
     import { ZOMBIE_LOOK_COUNT, loadZombieCharacterMeshes } from "./zombie-character-meshes.js?v=1";
     import { Footprints, slabBoxes, sampleAt, forwardOf, createPathGeometry } from "./gauntlet-path.js?v=3";
-    import { layoutSeg, FIXED, GAUNTLET_GAP_SCALE } from "./gauntlet-legs.js?v=11-double-gap-layout";
+    import { layoutSeg, FIXED, GAUNTLET_GAP_SCALE, GAUNTLET_W, GAP_JUMP, GAP_DASH } from "./gauntlet-legs.js?v=12-simplify";
     // The deployed file is translation.js (not translate.js — earlier versions of this HTML had the
     // wrong path and 404'd, which aborted the whole module and left Start unresponsive). The dynamic
     // import + catch is kept so a missing/renamed i18n file still lets the menu boot with a minimal stub.
     let GAME_I18N, LANG_META, translateGame;
     try {
-      const _i18n = await import("./translation.js?v=20261112-graphics-i18n-v2");
+      const _i18n = await import("./translation.js?v=20261207-hud-v1");
       GAME_I18N     = _i18n.GAME_I18N;
       LANG_META     = _i18n.LANGUAGE_OPTIONS;
       translateGame = _i18n.translate;
@@ -742,12 +742,11 @@
       if (codeInput) codeInput.placeholder = tr("roomCodePlaceholder", codeInput.placeholder || "ROOM CODE");
       if (btnCodeJoin) btnCodeJoin.textContent = tr("btnJoin", btnCodeJoin.textContent);
       /* btnCodeBack is now an SVG back icon — no text update needed */
-      const fpsChat = document.getElementById("fpsChatHint");
-      const fpsLight = document.getElementById("fpsHintFlash");
-      if (fpsChat) fpsChat.textContent = tr("hudHelpChat", fpsChat.textContent);
-      if (fpsLight) fpsLight.textContent = tr("hudHelpLight", fpsLight.textContent);
-      const hintEl = document.getElementById("hint");
-      if (hintEl) hintEl.textContent = tr("hintClick", hintEl.textContent || "Click anywhere");
+      const hintTextEl = document.getElementById("hintText");
+      if (hintTextEl) hintTextEl.textContent = tr("hintClick", "Click anywhere");
+      const hintSubEl = document.getElementById("hintSub");
+      if (hintSubEl) hintSubEl.textContent = tr("hintClickSub", "to take control");
+      if (typeof refreshFpsHelpForMap === "function") try { refreshFpsHelpForMap(true); } catch (_) {}
       const medkitHoldEl = document.querySelector(".medkit-hold-txt");
       if (medkitHoldEl) medkitHoldEl.textContent = tr("medkitHold", medkitHoldEl.textContent || "HOLD");
       const blindTextEl = document.getElementById("blindText");
@@ -1025,6 +1024,9 @@
     let pendingNameAction = null;
     let killerEnemy = null;
     const hitIndicators = [];
+    const HIT_DIR_ARC_W = 140;
+    const HIT_DIR_ARC_H = 26;
+    const HIT_DIR_RING_R = 150;
     const HIT_DIR_SVG_W = 100;
     const HIT_DIR_SVG_H = Math.round((HIT_DIR_SVG_W * 81) / 256);
     /** Chevron points upward in viewBox (+y down); ring offset uses forward-relative bearing so front→top, back→bottom. */
@@ -1059,7 +1061,8 @@
         const fps = Math.round(_fpsFrames / _fpsTimeAccum);
         const baseDpr = Math.min(window.devicePixelRatio || 1, 1);
         const renderPct = Math.round((renderer.getPixelRatio() / Math.max(0.01, baseDpr)) * 100);
-        fpsValueEl.textContent = `${fps} FPS · 3D ${renderPct}%`;
+        fpsValueEl.innerHTML = `<b>${fps}</b> FPS <span>· 3D ${renderPct}%</span>`;
+        fpsValueEl.dataset.tier = fps >= 50 ? "ok" : fps >= 30 ? "mid" : "low";
         _fpsFrames = 0;
         _fpsTimeAccum = 0;
       }
@@ -2024,8 +2027,13 @@
 
     function addChatMessage(who, text) {
       const el = document.createElement("div");
-      el.style.cssText = "font-size:12px;color:#fff;background:rgba(0,0,0,0.45);padding:3px 8px;border-radius:4px;max-width:300px;word-break:break-word;transition:opacity 0.4s;";
-      el.textContent = `${who}: ${text}`;
+      el.className = "chat-msg";
+      const nameEl = document.createElement("span");
+      nameEl.className = "cm-name";
+      nameEl.textContent = String(who);
+      const textEl = document.createElement("span");
+      textEl.textContent = String(text);
+      el.append(nameEl, textEl);
       chatMessages.appendChild(el);
       const entry = { el, born: performance.now() };
       chatLog.push(entry);
@@ -2121,20 +2129,18 @@
       let relAngle = forwardAngle - worldAngle;
       while (relAngle > Math.PI) relAngle -= 2 * Math.PI;
       while (relAngle < -Math.PI) relAngle += 2 * Math.PI;
+      // A crescent on a ring round the reticle: bright in the middle, fading at the tips,
+      // bulging outward toward whoever hit you.
       const el = document.createElement("div");
-      el.style.cssText = [
-        "position:absolute",
-        `width:${HIT_DIR_SVG_W}px`,
-        `height:${HIT_DIR_SVG_H}px`,
-        "pointer-events:none",
-        "transition:opacity 0.3s",
-        "display:flex",
-        "align-items:center",
-        "justify-content:center",
-      ].join(";");
+      el.className = "hit-dir";
+      el.style.width = HIT_DIR_ARC_W + "px";
+      el.style.height = HIT_DIR_ARC_H + "px";
       el.innerHTML =
-        `<svg width="${HIT_DIR_SVG_W}" height="${HIT_DIR_SVG_H}" viewBox="0 0 256 81" fill="none" xmlns="http://www.w3.org/2000/svg">` +
-        `<path d="${HIT_DIR_SVG_PATH}" fill="#FF0000"/>` +
+        `<svg width="${HIT_DIR_ARC_W}" height="${HIT_DIR_ARC_H}" viewBox="0 0 140 26" fill="none" xmlns="http://www.w3.org/2000/svg">` +
+        `<defs><linearGradient id="hdg${hitIndicators.length}" x1="0" x2="1"><stop offset="0" stop-color="#ff2a1f" stop-opacity="0"/>` +
+        `<stop offset=".5" stop-color="#ff3b2e"/><stop offset="1" stop-color="#ff2a1f" stop-opacity="0"/></linearGradient></defs>` +
+        `<path d="M2 22 Q70 -6 138 22 Q70 8 2 22Z" fill="url(#hdg${hitIndicators.length})" style="filter:drop-shadow(0 0 6px rgba(255,40,30,.85))"/>` +
+        `<path d="M52 13.6 L70 2 L88 13.6 Q70 9 52 13.6Z" fill="#ffd2cc" opacity=".9"/>` +
         "</svg>";
       hitDirContainer.appendChild(el);
       const indicator = { el, relAngle, life: 1.8 };
@@ -2144,11 +2150,13 @@
 
     function updateHitIndicatorPos(ind) {
       const angle = ind.relAngle;
-      const r = 90;
+      const r = HIT_DIR_RING_R;
       const cx = r * Math.sin(angle);
       const cy = -r * Math.cos(angle);
-      const hw = HIT_DIR_SVG_W / 2;
-      const hh = HIT_DIR_SVG_H / 2;
+      // The container centres its (absolutely positioned) children, so the arc already sits
+      // on the reticle; only the ring offset is added.
+      const hw = 0;
+      const hh = 0;
       // Chevron points toward damage source (same direction as ring offset from center): atan2(cy,cx), SVG up needs +π/2.
       const towardThreat = Math.atan2(cy, cx);
       const rot = towardThreat + Math.PI / 2;
@@ -6080,8 +6088,9 @@
       hpCanvas.height = 24;
       const hpCtx = hpCanvas.getContext("2d");
       const hpTexture = new THREE.CanvasTexture(hpCanvas);
+      hpTexture.colorSpace = THREE.SRGBColorSpace;   // drawn in sRGB: without this the bar washes out
       const hpSprite = new THREE.Sprite(
-        new THREE.SpriteMaterial({ map: hpTexture, transparent: true, depthTest: true, depthWrite: false })
+        new THREE.SpriteMaterial({ map: hpTexture, transparent: true, depthTest: true, depthWrite: false, toneMapped: false, fog: false })
       );
       hpSprite.scale.set(scaleX, scaleX * 0.19, 1);
       hpSprite.position.set(0, y, 0);
@@ -6632,12 +6641,9 @@
     const GAUNTLET_VOID_MARGIN = 7.5;
     /** The implicit "floor everywhere" is pushed far under the course so pits are real. */
     const GAUNTLET_FLOOR_EYE_Y = -80;
-    const GAUNTLET_W = 8;             // standard corridor width
+    // GAUNTLET_W (corridor width) and the authored base gaps GAP_JUMP / GAP_DASH come from
+    // gauntlet-legs.js, which scales the physical crossings by GAUNTLET_GAP_SCALE.
     const GAUNTLET_PROGRESS_KEY = "fps_gauntlet_progress";
-
-    /** Authored base gaps; layoutSeg doubles the physical jump and dash crossings. */
-    const GAP_JUMP = 4.2;
-    const GAP_DASH = 7.0;
     const CRAWL_CLEAR = 1.30; // slab underside: blocks a 1.65 standing eye, passes 1.03 crouched
 
     /**
@@ -7305,11 +7311,11 @@
           '<div class="gc-stat best"><b id="gClearBest"></b><span id="gClearBestLbl"></span></div>' +
           '<div class="gc-stat"><b id="gClearFalls"></b><span id="gClearFallsLbl"></span></div>' +
           '</div>' +
-          '<div class="gc-party" id="gClearParty" style="display:none;margin:4px 0 10px;color:#9fb0c0;font:600 13px/1.5 Audiowide,Arial,sans-serif;letter-spacing:1px"></div>' +
+          '<div class="gc-party" id="gClearParty" style="display:none"></div>' +
           '<div class="gc-btns">' +
-          '<button type="button" id="gClearNext" class="overlay-btn overlay-btn-accent"></button>' +
-          '<button type="button" id="gClearRetry" class="overlay-btn"></button>' +
-          '<button type="button" id="gClearMenu" class="overlay-btn"></button>' +
+          '<button type="button" id="gClearNext" class="zn-btn primary"></button>' +
+          '<button type="button" id="gClearRetry" class="zn-btn"></button>' +
+          '<button type="button" id="gClearMenu" class="zn-btn"></button>' +
           '</div></div>';
         document.body.appendChild(el);
         el.querySelector("#gClearNext").addEventListener("click", () => {
@@ -9807,126 +9813,151 @@
       return hudHelpPinned || performance.now() < hudHelpAutoUntilMs;
     }
 
-    function updateHud() {
-      const w = weapon();
-      const bossRoundInfo = CURRENT_MAP === "boss_arena" && BOSS_HELL_MODE ? " · HELL MODE" : "";
-      const mapLabel =
-        CURRENT_MAP === "boss_arena"
-          ? `${tr("mapBossArena", "BOSS FIGHT — Boss")}${bossRoundInfo}`
-          : CURRENT_MAP === "arena"
-          ? tr("mapArena", "zombie arena")
-          : isTrainingMap(CURRENT_MAP)
-            ? tr("mapTraining", "training camp")
-            : pvpMaps.MAPS[CURRENT_MAP]
-              ? `PVP — ${pvpMaps.MAPS[CURRENT_MAP].name}`
-              : isPvpCrossfireMap(CURRENT_MAP)
-                ? tr("mapPvpClassic", "PVP - classic")
-                : CURRENT_MAP;
-      // v91: HUD strings routed through tr() with English fallback baked in. Add a `hud*` key to
-      // translation.js for each locale you want; missing keys harmlessly fall back to English.
-      // Control lines are generated from the LIVE bindings and the LIVE hotbar order, so
-      // rebinding a key in Settings → Controls or dragging the hotbar around keeps the HUD
-      // honest instead of showing the stale hard-coded defaults it used to.
-      const K = (action) => `<b style="color:#8fd8ff;">${codeToLabel(kbCode(action))}</b>`;
-      const hudHelpMove = `${tr("hudLblMove", "Move")} ${K("moveForward")}${K("moveLeft")}${K("moveBack")}${K("moveRight")}` +
-        ` · ${tr("hudLblJump", "Jump")} ${K("jump")}` +
-        ` · ${tr("hudLblCrouch", "Crouch")} ${K("crouch")}` +
-        ` · ${tr("hudLblDash", "Dash")} ${K("dash")}`;
-      const hudHelpAim = `${tr("hudLblFire", "Fire")} <b style="color:#8fd8ff;">LMB</b>/${K("fire")}` +
-        ` · ${tr("hudLblAim", "Aim")} <b style="color:#8fd8ff;">RMB</b>/${K("aim")}` +
-        ` · ${tr("hudLblReload", "Reload")} ${K("reload")}` +
-        ` · ${tr("hudLblHeal", "Heal")} ${K("heal")}`;
-      const hudHelpGear = `${tr("hudLblGear", "Gear")}: ${K("speedNeedle")} ${tr("needleName", "Speed Needle")}` +
-        (isGauntletMap(CURRENT_MAP) ? "" : ` · ${K("jetHarness")} ${tr("jetName", "Jet Harness")} <span style="opacity:0.7;">(${tr("hudJetHint", "hold Space to climb, Ctrl to sink, dash to burst — mind the drop")})</span>`);
-      const hudHelpMisc = `${tr("hudLblLight", "Light")} ${K("flashlight")}` +
-        ` · ${tr("hudLblChat", "Chat")} ${K("chat")}` +
-        ` · ${tr("hudLblQuests", "Quests")} ${K("questHud")}` +
-        ` · ${tr("hudLblPause", "Pause")} <b style="color:#8fd8ff;">Esc</b>`;
-      const hudHelpWeapons = (() => {
-        // Loadout matches list exactly what you packed; the training range still lists the
-        // whole armoury with its lock markers. The hidden gun is never printed here.
-        const parts = activeHotbarSlots().map(({ key, widx }) => {
-          const owned = isTrainingMap(CURRENT_MAP) ? true : weaponUnlocked[widx];
-          const keyEl = `<b style="color:${owned ? "#8fd8ff" : "#6b7280"};">${key || "?"}</b>`;
-          const nm = owned
-            ? weaponDisplayName(widx)
-            : `<span style="color:#6b7280;">${weaponDisplayName(widx)} 🔒</span>`;
-          return `${keyEl} ${nm}`;
-        });
-        const label = activeLoadout
-          ? tr("hudLblBackpack", "Backpack")
-          : tr("hudLblWeapons", "Weapons");
-        return `${label}: ${parts.join(" · ")}`;
-      })();
-      const hudMpTag      = tr("hudMpTag",      " (MP)");
-      const hudMapLabel   = tr("hudMap",        "Map");
-      const hudWeaponLbl  = tr("hudWeapon",     "Weapon");
-      const hudHealthLbl  = tr("hudHealth",     "Health");
-      const hudScoreLbl   = tr("hudScore",      "Score");
-      const hudBulletsLbl = tr("hudBullets",    "Bullets");
-      const hudRefilling  = tr("hudRefilling",  "Refilling...");
-      const hudRoomLbl    = tr("hudRoom",       "Room");
-      const roomLineTr    = (MULTIPLAYER && ROOM_CODE) ? `<b style="color:#4fd1ff;">${hudRoomLbl}: ${ROOM_CODE}</b><br>` : "";
-      let weaponLine;
-      if (state.weaponIndex === 4) {
-        const useWord = w.ammo === 1 ? tr("hudUse", "use") : tr("hudUses", "uses");
-        const state4 = player.health >= player.maxHealth
-          ? ` (${tr("hudHealthFull", "health full")})`
-          : w.ammo <= 0
-            ? ` (${tr("hudUsedUp", "used up")})`
-            : state.medKitNeedsRelease
-              ? ` (${tr("hudReleaseKey", "release key/mouse")})`
-              : "";
-        const medDur = Math.round(getMedKitHealDuration());
-        weaponLine = `${tr("hudMedKit", "Med Kit")}: ${w.ammo} ${useWord} — ${tr("hudMedKitHold", "hold <b>F</b> or <b>LMB</b> {d}s (+50 HP)").replace("{d}", medDur)}${state4}<br>`;
-      } else if (state.weaponIndex === 7) {
-        weaponLine = `${tr("hudMeleeLine", "Melee: front 2-hit kill | <b>backstab 1-hit kill</b>")}<br>`;
-      } else if (state.weaponIndex === 8) {
-        weaponLine = `<b style="color:#ffd700;">∞ | 7500</b><br>`;
-      } else {
-        const low = !state.reloading && w.ammo <= Math.max(1, Math.floor(w.magSize * 0.25));
-        weaponLine = `${hudBulletsLbl}: <b class="hud-ammo${low ? " hud-ammo-low" : ""}">${w.ammo}</b> / ${w.magSize}${state.reloading ? `（${hudRefilling}）` : ""}<br>`;
+    /** Escapes text for the few HUD strings that are assembled as HTML. */
+    function hudEsc(v) {
+      return String(v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+    }
+    function hudKey(label, extra = "") {
+      return `<kbd class="zk${extra ? " " + extra : ""}">${hudEsc(label)}</kbd>`;
+    }
+    /** Keycap(s) for an action: its key, plus its mouse button when it has one. */
+    function hudActionKeys(action) {
+      const out = [hudKey(codeToLabel(kbCode(action)))];
+      const m = gameSettings.mouseBindings && gameSettings.mouseBindings[action];
+      if (m) out.unshift(hudKey(mouseCodeToLabel(m) === "Left" ? "LMB" : mouseCodeToLabel(m) === "Right" ? "RMB" : "MMB", "zk-mouse"));
+      return out.join("");
+    }
+    function hudStatsHtml(rows) {
+      return rows.map(([v, label, cls]) =>
+        `<div class="dz-stat${cls ? " " + cls : ""}"><b>${hudEsc(v)}</b><span>${hudEsc(label)}</span></div>`).join("");
+    }
+    function formatHudDuration(ms) {
+      const t = Math.max(0, Math.floor(ms / 1000));
+      const m = Math.floor(t / 60), sec = t % 60;
+      return `${m}:${String(sec).padStart(2, "0")}`;
+    }
+    /** Name of the running mode, as shown on the match card and the pause screen. */
+    function hudModeLabel() {
+      if (isGauntletMap(CURRENT_MAP)) {
+        return tr("hudGauntletLevel", "GAUNTLET {n}/{m}")
+          .replace("{n}", String(gauntletLevel)).replace("{m}", String(GAUNTLET_LEVEL_COUNT));
       }
-      const helpOpen = isHudHelpVisible();
-      const hudHelpBlock = helpOpen
-        ? `<div class="hud-help">${hudHelpMove}<br>${hudHelpAim}<br>${hudHelpGear}<br>${hudHelpMisc}<br>${hudHelpWeapons}</div>`
-        : "";
-      const hudHelpToggle = `<span class="hud-help-toggle">${K("hudHelp")} ${helpOpen
-        ? tr("hudHelpHide", "hide controls")
-        : tr("hudHelpShow", "controls")}</span>`;
-      const hudHtml = `
-        ${roomLineTr}
-        <div class="hud-title">${tr("hudGameTitleLine", "Zone No Light")}${hudHelpToggle}</div>
-        ${hudHelpBlock}
-${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
-        ${hudWeaponLbl}: ${weaponDisplayName(state.weaponIndex)}<br>
-        ${weaponLine}
-        ${hudHealthLbl}: ${Math.max(0, Math.floor(player.health))} / ${player.maxHealth}<br>
-        ${(armorHelmet || armorVest)
-          ? `<span style="color:#7ec8ff;">${tr("hudArmor", "Armour")}: ${myHelmet().name} / ${myVest().name} — ${tr("hudArmorHead", "head")} −${(myHelmet().mit * 100) | 0}% · ${tr("hudArmorBody", "body")} −${(myVest().mit * 100) | 0}%</span><br>`
-          : ""}
-        ${isTrainingMap(CURRENT_MAP) ? "" : `${hudScoreLbl}: ${state.score}`}
-        ${isGauntletMap(CURRENT_MAP) && gauntletCourse ? `<br><b style="color:#62ffb0;">${
-          tr("hudGauntletLevel", "GAUNTLET {n}/{m}")
-            .replace("{n}", String(gauntletLevel)).replace("{m}", String(GAUNTLET_LEVEL_COUNT))
-        } — ${tr("hudGauntletGoal", "REACH THE EXIT")}</b> <span style="opacity:0.8;">(${
-          Math.max(0, Math.round(gauntletCourse.finishArc - (gauntletState.arc || 0)))
-        }m)</span>` : ""}
-      `;
+      if (CURRENT_MAP === "boss_arena") return tr("hudModeBoss", "Boss Fight");
+      if (CURRENT_MAP === "arena") return tr("mapArena", "Zombie Arena");
+      if (isTrainingMap(CURRENT_MAP)) return tr("mapTraining", "Training Camp");
+      if (pvpMaps.MAPS[CURRENT_MAP]) return `PVP · ${pvpMaps.MAPS[CURRENT_MAP].name}`;
+      if (isPvpCrossfireMap(CURRENT_MAP)) return tr("mapPvpClassic", "PVP - classic");
+      return String(CURRENT_MAP);
+    }
+
+    /**
+     * The controls reference, drawn from the LIVE bindings and hotbar order so a rebind in
+     * Settings shows up here at once. Shown on the H sheet and on the pause screen.
+     */
+    function controlsSheetHtml() {
+      const row = (label, keys) => `<div class="zc-row"><span>${hudEsc(label)}</span><span class="zc-keys">${keys}</span></div>`;
+      const group = (title, rows) => `<div class="zc-group"><h4>${hudEsc(title)}</h4>${rows.join("")}</div>`;
+      const move = [
+        row(tr("hudLblMove", "Move"), ["moveForward", "moveLeft", "moveBack", "moveRight"].map((a) => hudKey(codeToLabel(kbCode(a)))).join("")),
+        row(tr("hudLblJump", "Jump"), hudActionKeys("jump")),
+        row(tr("hudLblCrouch", "Crouch"), hudActionKeys("crouch")),
+        row(tr("hudLblDash", "Dash"), hudActionKeys("dash")),
+      ];
+      const combat = [
+        row(tr("hudLblFire", "Fire"), hudActionKeys("fire")),
+        row(tr("hudLblAim", "Aim"), hudActionKeys("aim")),
+        row(tr("hudLblReload", "Reload"), hudActionKeys("reload")),
+        row(tr("hudLblHeal", "Heal"), hudActionKeys("heal")),
+      ];
+      const gear = [row(tr("needleName", "Speed Needle"), hudActionKeys("speedNeedle"))];
+      if (!isGauntletMap(CURRENT_MAP)) gear.push(row(tr("jetName", "Jet Harness"), hudActionKeys("jetHarness")));
+      const slots = activeHotbarSlots().filter(({ widx }) => widx !== 8);
+      if (slots.length) {
+        const first = slots[0].key, last = slots[slots.length - 1].key;
+        gear.push(row(activeLoadout ? tr("hudLblBackpack", "Backpack") : tr("hudLblWeapons", "Weapons"),
+          `${hudKey(first || "1")}<i>–</i>${hudKey(last || "0")}`));
+      }
+      const misc = [
+        row(tr("hudLblLight", "Light"), hudActionKeys("flashlight")),
+        row(tr("hudLblChat", "Chat"), hudActionKeys("chat")),
+        row(tr("hudLblControls", "Controls"), hudActionKeys("hudHelp")),
+        row(tr("hudLblPause", "Pause"), hudKey("Esc")),
+      ];
+      return `<div class="zc-cols">${[
+        group(tr("hudGrpMove", "Movement"), move),
+        group(tr("hudGrpCombat", "Combat"), combat),
+        group(tr("hudGrpGear", "Gear"), gear),
+        group(tr("hudGrpSystem", "System"), misc),
+      ].join("")}</div>`;
+    }
+
+    let _hudControlsEl = null, _hudControlsKey = "";
+    function updateHudControlsSheet() {
+      if (!_hudControlsEl) _hudControlsEl = document.getElementById("hudControls");
+      if (!_hudControlsEl) return;
+      const on = isHudHelpVisible() && gameWorldReady && !paused && player.health > 0;
+      const html = on ? controlsSheetHtml() : "";
+      const key = (on ? "1" : "0") + html;
+      if (key === _hudControlsKey) return;
+      _hudControlsKey = key;
+      if (on) {
+        _hudControlsEl.innerHTML = html +
+          `<p class="zc-note">${hudKey(codeToLabel(kbCode("hudHelp")), "zk-dim")} ${hudEsc(tr("hudHelpHide", "hide controls"))}</p>`;
+      }
+      _hudControlsEl.classList.toggle("on", on);
+      _hudControlsEl.setAttribute("aria-hidden", on ? "false" : "true");
+    }
+
+    let _hudShownScore = null, _hudScoreMap = "";
+    function updateHud() {
+      const hell = CURRENT_MAP === "boss_arena" && BOSS_HELL_MODE;
+      const showScore = !isTrainingMap(CURRENT_MAP) && !isGauntletMap(CURRENT_MAP);
+      const tags = [];
+      if (MULTIPLAYER) tags.push(`<span class="mc-tag">${hudEsc(tr("hudMpTagShort", "MP"))}</span>`);
+      if (hell) tags.push(`<span class="mc-tag hell">${hudEsc(tr("hudHell", "HELL"))}</span>`);
+      const room = (MULTIPLAYER && ROOM_CODE)
+        ? `<div class="mc-room">${hudEsc(tr("hudRoom", "Room"))} <b>${hudEsc(ROOM_CODE)}</b></div>` : "";
+      const help = isHudHelpVisible()
+        ? ""
+        : `<div class="mc-help">${hudKey(codeToLabel(kbCode("hudHelp")), "zk-dim")}${hudEsc(tr("hudHelpShow", "controls"))}</div>`;
+      const score = showScore
+        ? `<div class="mc-score"><b id="mcScore">${state.score}</b><span>${hudEsc(tr("hudScore", "Score"))}</span></div>` : "";
+      const hudHtml =
+        `<div class="mc-mode${hell ? " hell" : ""}">${hudEsc(hudModeLabel())}${tags.join("")}</div>${score}${room}${help}`;
       // Avoid rewriting the HUD DOM when the rendered string is unchanged (the common case).
       if (hudHtml !== _lastHudHtml) {
         _lastHudHtml = hudHtml;
         hud.innerHTML = hudHtml;
+        // A point scored: the number jumps and a "+n" floats off it.
+        if (_hudScoreMap === CURRENT_MAP && _hudShownScore != null && state.score > _hudShownScore && showScore) {
+          const b = document.getElementById("mcScore");
+          if (b) {
+            b.classList.add("bump");
+            const pop = document.createElement("span");
+            pop.className = "mc-pop";
+            pop.textContent = `+${state.score - _hudShownScore}`;
+            b.parentElement.appendChild(pop);
+          }
+        }
+        _hudShownScore = state.score;
+        _hudScoreMap = CURRENT_MAP;
       }
+      updateHudControlsSheet();
       refreshFpsHelpForMap();
     }
 
-    function refreshFpsHelpForMap() {
+    let _fpsHelpKey = "";
+    function refreshFpsHelpForMap(force = false) {
+      const chatHint = document.getElementById("fpsChatHint");
       const lightHint = document.getElementById("fpsHintFlash");
-      if (!lightHint) return;
-      lightHint.hidden = isBrightIndoorMap(CURRENT_MAP) || isBossArenaMap(CURRENT_MAP);
-      const text = `${codeToLabel(kbCode("flashlight"))} · ${tr("hudLblLight", "Light")}`;
-      if (lightHint.textContent !== text) lightHint.textContent = text;
+      if (!lightHint || !chatHint) return;
+      const hideLight = isBrightIndoorMap(CURRENT_MAP) || isBossArenaMap(CURRENT_MAP);
+      const key = `${hideLight}|${kbCode("flashlight")}|${kbCode("chat")}|${gameSettings.language}`;
+      if (key === _fpsHelpKey && !force) return;
+      _fpsHelpKey = key;
+      lightHint.hidden = hideLight;
+      lightHint.innerHTML = `${hudKey(codeToLabel(kbCode("flashlight")), "zk-dim")}${hudEsc(tr("hudLblLight", "Light"))}`;
+      chatHint.innerHTML = `${hudKey(codeToLabel(kbCode("chat")), "zk-dim")}${hudEsc(tr("hudLblChat", "Chat"))}`;
     }
     updateHud();
 
@@ -10135,6 +10166,7 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
     /** Ledges, kerbs and stair treads up to this high are stepped onto, never treated as walls. */
     const STEP_UP = 0.32;
     const WALLJUMP_PUSH = 15;
+    const WALLJUMP_LIFT = 7.6;   // upward speed of a wall jump (a normal jump is 5.8)
     const WALLJUMP_REACH = 0.22;
     const WALLJUMP_COOLDOWN_MS = 260;
 
@@ -10249,6 +10281,9 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
       });
       return low;
     }
+
+    /** Scratch target for the dash move (one per frame, never allocated in the loop). */
+    const _dashNext = new THREE.Vector3();
 
     function resolveVerticalStep(fromY, stepY) {
       let toY = fromY + stepY;
@@ -10579,12 +10614,15 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
       hpCanvas.height = 48;
       const hpCtx = hpCanvas.getContext("2d");
       const hpTexture = new THREE.CanvasTexture(hpCanvas);
+      hpTexture.colorSpace = THREE.SRGBColorSpace;   // drawn in sRGB: without this the bar washes out
       const hpSprite = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: hpTexture,
           transparent: true,
           depthTest: true,
-          depthWrite: false
+          depthWrite: false,
+          toneMapped: false,
+          fog: false
         })
       );
       hpSprite.scale.set(1.7, 0.32, 1);
@@ -10648,56 +10686,61 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
       const cw = enemy.hpCanvas.width;
       const ch = enemy.hpCanvas.height;
       ctx.clearRect(0, 0, cw, ch);
-      // Rounded track with a drop shadow.
-      const padX = cw * 0.035;
+      // Same language as the player HUD: a flat, skewed bar with a dark backing, segment ticks
+      // and a thin light edge, instead of a glossy pill.
+      const padX = cw * 0.05;
       const trackW = cw - padX * 2;
-      const trackH = ch * 0.36;
+      const trackH = ch * 0.34;
       const trackY = (ch - trackH) / 2;
-      const r = trackH / 2;
-      const pill = (x, y, w, h, rr) => {
-        const rad = Math.max(0, Math.min(rr, w / 2, h / 2));
+      const lean = trackH * 0.55;
+      const para = (x, y, w, h) => {
         ctx.beginPath();
-        ctx.moveTo(x + rad, y);
-        ctx.arcTo(x + w, y, x + w, y + h, rad);
-        ctx.arcTo(x + w, y + h, x, y + h, rad);
-        ctx.arcTo(x, y + h, x, y, rad);
-        ctx.arcTo(x, y, x + w, y, rad);
+        ctx.moveTo(x + lean, y);
+        ctx.lineTo(x + w, y);
+        ctx.lineTo(x + w - lean, y + h);
+        ctx.lineTo(x, y + h);
         ctx.closePath();
       };
       ctx.save();
-      ctx.shadowColor = "rgba(0,0,0,0.6)";
-      ctx.shadowBlur = ch * 0.25;
-      ctx.shadowOffsetY = ch * 0.06;
-      pill(padX, trackY, trackW, trackH, r);
-      ctx.fillStyle = "rgba(12,14,18,0.8)";
+      ctx.shadowColor = "rgba(0,0,0,0.7)";
+      ctx.shadowBlur = ch * 0.22;
+      ctx.shadowOffsetY = ch * 0.05;
+      para(padX, trackY, trackW, trackH);
+      ctx.fillStyle = "rgba(8,10,11,0.82)";
       ctx.fill();
       ctx.restore();
-      // Fill in the type colour (red when low), with a gloss on top and a darker base.
       const fillW = trackW * ratio;
       if (fillW > 0.5) {
         const low = ratio < 0.25 && !enemy.isBoss;
-        const base = enemy.isBoss ? "#e040ff" : low ? "#ef4444" : enemy.type === "tank" ? "#60a5fa" : enemy.type === "gunner" ? "#f87171" : enemy.type === "fast" ? "#facc15" : "#22c55e";
-        pill(padX, trackY, fillW, trackH, r);
+        const base = enemy.isBoss ? "#ff5247" : low ? "#ff5247" : enemy.type === "tank" ? "#7cc8ff" : enemy.type === "gunner" ? "#ff8a70" : enemy.type === "fast" ? "#f1bb6a" : "#9fe3ad";
+        ctx.save();
+        para(padX, trackY, trackW, trackH);
+        ctx.clip();
         ctx.fillStyle = base;
-        ctx.fill();
+        ctx.fillRect(padX, trackY, fillW, trackH);
         const shade = ctx.createLinearGradient(0, trackY, 0, trackY + trackH);
-        shade.addColorStop(0, "rgba(255,255,255,0.45)");
-        shade.addColorStop(0.5, "rgba(255,255,255,0.05)");
+        shade.addColorStop(0, "rgba(255,255,255,0.35)");
+        shade.addColorStop(0.45, "rgba(255,255,255,0)");
         shade.addColorStop(1, "rgba(0,0,0,0.35)");
-        pill(padX, trackY, fillW, trackH, r);
         ctx.fillStyle = shade;
-        ctx.fill();
+        ctx.fillRect(padX, trackY, fillW, trackH);
+        // Quarter ticks so the bar reads as a fraction.
+        ctx.fillStyle = "rgba(0,0,0,0.55)";
+        for (let i = 1; i < 4; i++) {
+          const tx = padX + trackW * i / 4;
+          ctx.beginPath();
+          ctx.moveTo(tx + lean - 1.5, trackY);
+          ctx.lineTo(tx + lean + 1.5, trackY);
+          ctx.lineTo(tx + 1.5, trackY + trackH);
+          ctx.lineTo(tx - 1.5, trackY + trackH);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
       }
-      // Quarter ticks so the bar reads as a fraction.
-      ctx.fillStyle = "rgba(0,0,0,0.4)";
-      for (let i = 1; i < 4; i++) ctx.fillRect(padX + trackW * i / 4 - 0.5, trackY + trackH * 0.2, 1, trackH * 0.6);
-      // Dark outer bezel and a light inner edge.
-      pill(padX, trackY, trackW, trackH, r);
-      ctx.strokeStyle = "rgba(0,0,0,0.85)";
-      ctx.lineWidth = Math.max(2, ch * 0.07);
-      ctx.stroke();
-      ctx.strokeStyle = "rgba(255,255,255,0.55)";
-      ctx.lineWidth = Math.max(1, ch * 0.025);
+      para(padX, trackY, trackW, trackH);
+      ctx.strokeStyle = "rgba(238,241,238,0.35)";
+      ctx.lineWidth = Math.max(1, ch * 0.03);
       ctx.stroke();
       enemy.hpTexture.needsUpdate = true;
     }
@@ -10945,12 +10988,15 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
       hpCanvas.height = 24;
       const hpCtx = hpCanvas.getContext("2d");
       const hpTexture = new THREE.CanvasTexture(hpCanvas);
+      hpTexture.colorSpace = THREE.SRGBColorSpace;   // drawn in sRGB: without this the bar washes out
       const hpSprite = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: hpTexture,
           transparent: true,
           depthTest: true,
-          depthWrite: false
+          depthWrite: false,
+          toneMapped: false,
+          fog: false
         })
       );
       hpSprite.scale.set(isHell ? 4.0 : 3.2, isHell ? 0.6 : 0.5, 1);
@@ -11579,8 +11625,9 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
       hpCanvas.height = Math.round(hpCanvas.width * scaleY / scaleX);
       const hpCtx = hpCanvas.getContext("2d");
       const hpTexture = new THREE.CanvasTexture(hpCanvas);
+      hpTexture.colorSpace = THREE.SRGBColorSpace;   // drawn in sRGB: without this the bar washes out
       const hpSprite = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: hpTexture, transparent: true, depthTest: true, depthWrite: false
+        map: hpTexture, transparent: true, depthTest: true, depthWrite: false, toneMapped: false, fog: false
       }));
       hpSprite.scale.set(scaleX, scaleY, 1);
       hpSprite.position.set(0, y, 0);
@@ -13867,6 +13914,9 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
     const ICON_CROSS = '<svg viewBox="0 0 24 24"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z" fill="currentColor"/></svg>';
     const GEAR_RING_C = 2 * Math.PI * 19;
 
+    const ICON_HELMET = '<svg viewBox="0 0 24 24"><path d="M12 3C6.5 3 3 7.2 3 12.5V16h6.5l1.2-3h2.6l1.2 3H21v-3.5C21 7.2 17.5 3 12 3z" fill="currentColor"/></svg>';
+    const ICON_VEST = '<svg viewBox="0 0 24 24"><path d="M8 3l4 3 4-3 4 3v15H4V6zm1 6v4h6V9z" fill="currentColor"/></svg>';
+
     let _hudBuilt = false;
     const _hudEls = {};
     const _hudKeys = {};
@@ -13878,18 +13928,22 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
         `<circle class="g-track" cx="22" cy="22" r="19"/>` +
         `<circle class="g-prog" cx="22" cy="22" r="19" stroke-dasharray="${GEAR_RING_C.toFixed(2)}" transform="rotate(-90 22 22)"/></svg>` +
         `<span class="g-ico">${id === "gearNeedle" ? ICON_SYRINGE : ICON_JET}</span>` +
-        `<kbd class="g-key"></kbd><b class="g-count"></b></div>`;
+        `<kbd class="zk g-key"></kbd><b class="g-count"></b></div>`;
       const wrap = document.createElement("div");
       wrap.innerHTML =
-        `<div id="hudVitals" class="hud-cluster">` +
-          `<div class="hv-top"><span class="hv-ico">${ICON_CROSS}</span><span id="hvHpNum">100</span></div>` +
-          `<div class="hv-track"><div id="hvHpLag"></div><div id="hvHpFill"></div></div>` +
+        `<div id="hudVitals" class="hud-cluster" data-hp="ok">` +
+          `<div class="hv-head"><span class="hv-ico">${ICON_CROSS}</span><span id="hvHpNum">100</span>` +
+            `<span class="hv-max" id="hvHpMax">/100</span><span class="hv-armor" id="hvArmor"></span></div>` +
+          `<div class="hv-track"><div id="hvHpLag"></div><div id="hvHpFill"></div><div id="hvHpHeal"></div></div>` +
           `<div id="hvStam" class="hv-stam"></div>` +
         `</div>` +
-        `<div id="hudArms" class="hud-cluster">` +
+        `<div id="hudArms" class="hud-cluster" data-ammo="ok">` +
           `<div class="ha-gear">${gear("gearNeedle")}${gear("gearJet")}</div>` +
           `<div class="ha-ammo"><span id="haAmmo">0</span><span id="haMag"></span></div>` +
-          `<div id="haWeapon"></div>` +
+          `<div class="ha-uses"><b id="haUses">0</b><span id="haUsesLbl"></span></div>` +
+          `<div class="ha-ticks" id="haTicks"></div>` +
+          `<div class="ha-status"><kbd class="zk" id="haReloadKey"></kbd><span id="haStatus"></span><span class="ha-reload"><i id="haReloadFill"></i></span></div>` +
+          `<div id="haWeapon"><span id="haWeaponName"></span><small id="haFireMode"></small></div>` +
         `</div>` +
         `<div id="actionRing" aria-hidden="true"><svg viewBox="0 0 64 64">` +
           `<circle class="ar-track" cx="32" cy="32" r="26"/>` +
@@ -13903,11 +13957,20 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
         pip.innerHTML = "<span></span>";
         pips.appendChild(pip);
       }
-      for (const id of ["hvHpNum", "hvHpFill", "hvHpLag", "hvStam", "haAmmo", "haMag", "haWeapon",
+      for (const id of ["hvHpNum", "hvHpMax", "hvHpFill", "hvHpLag", "hvArmor", "hvStam", "haAmmo", "haMag", "haUses", "haUsesLbl",
+        "haTicks", "haReloadKey", "haStatus", "haReloadFill", "haWeapon", "haWeaponName", "haFireMode",
         "gearNeedle", "gearJet", "actionRing", "actionRingProg", "hudVitals", "hudArms"]) {
         _hudEls[id] = document.getElementById(id);
       }
       _hudEls.pips = [...pips.querySelectorAll("i > span")];
+    }
+
+    /** Restarts a one-shot CSS animation class on an element. */
+    function hudReplay(el, cls) {
+      if (!el) return;
+      el.classList.remove(cls);
+      void el.offsetWidth;
+      el.classList.add(cls);
     }
 
     /** Shake a HUD widget red — the "you can't do that right now" feedback. */
@@ -13925,11 +13988,10 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
     function markKillConfirm() {
       const hm = document.getElementById("hitmarker");
       if (!hm) return;
-      hm.classList.remove("kill");
-      void hm.offsetWidth;
-      hm.classList.add("kill");
+      hm.classList.remove("pop");
+      hudReplay(hm, "kill");
       clearTimeout(_killMarkTimer);
-      _killMarkTimer = setTimeout(() => hm.classList.remove("kill"), 420);
+      _killMarkTimer = setTimeout(() => hm.classList.remove("kill"), 460);
     }
 
     function playHudDenySound() {
@@ -13964,29 +14026,184 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
       el.querySelector(".g-count").textContent = count;
     }
 
-    function updateGameHud() {
-      const objective = document.getElementById("gauntletObjective");
-      if (objective) {
-        const course = isGauntletMap(CURRENT_MAP) && gauntletCourse && gameWorldReady && !gauntletClearOpen;
-        objective.hidden = !course;
-        if (course) {
-          const remaining = gauntletCourse.checkpoints.length - 1;
-          let text = tr("hudGauntletGoal", "REACH THE EXIT");
-          if (gauntletCourse.spec.checkpoints) text += ` · ${tr("gauntletCheckpoint", "Checkpoint")} ${gauntletState.checkpointIdx}/${remaining}`;
-          const lockedDoor = gauntletDoors.find((d) => !d.open);
-          if (lockedDoor) {
-            const left = state.enemies.filter((e) => e.gauntletRoom === lockedDoor.room && e.alive).length;
-            if (left) text = `${tr("gauntletClearRoom", "CLEAR THE ROOM")} · ${left}`;
-          }
-          if (performance.now() < (gauntletState.missedUntil || 0)) text = tr("gauntletMissed", "Cross the remaining checkpoints before the exit.");
+    let _hudHelpStateKey = "";
+    let _hudPrevHp = null, _hudPrevAmmo = null, _hudPrevWeapon = -1;
+    let hudLifeStartMs = performance.now();
+    const _bossBarEls = new Map();
 
-          if (objective.textContent !== text) objective.textContent = text;
+    function updateGauntletObjectiveHud() {
+      const objective = document.getElementById("gauntletObjective");
+      if (!objective) return;
+      const course = isGauntletMap(CURRENT_MAP) && gauntletCourse && gameWorldReady && !gauntletClearOpen;
+      if (objective.hidden !== !course) objective.hidden = !course;
+      if (!course) return;
+      const remaining = gauntletCourse.checkpoints.length - 1;
+      let text = tr("hudGauntletGoal", "REACH THE EXIT");
+      let alert = false;
+      if (gauntletCourse.spec.checkpoints) text += ` · ${gauntletState.checkpointIdx}/${remaining}`;
+      const lockedDoor = gauntletDoors.find((d) => !d.open);
+      if (lockedDoor) {
+        const left = state.enemies.filter((e) => e.gauntletRoom === lockedDoor.room && e.alive).length;
+        if (left) { text = `${tr("gauntletClearRoom", "CLEAR THE ROOM")} · ${left}`; alert = true; }
+      }
+      if (performance.now() < (gauntletState.missedUntil || 0)) { text = tr("gauntletMissed", "Cross the remaining checkpoints before the exit."); alert = true; }
+      const textEl = document.getElementById("gauntletObjectiveText");
+      if (textEl && textEl.textContent !== text) {
+        const first = !textEl.textContent;
+        textEl.textContent = text;
+        if (!first) hudReplay(objective, "flash");
+      }
+      objective.classList.toggle("alert", alert);
+      const arc = gauntletState.arc || 0;
+      const total = Math.max(1, gauntletCourse.finishArc);
+      const left = Math.max(0, Math.round(total - arc));
+      const distEl = document.getElementById("gauntletObjectiveDist");
+      const dist = `${left} m`;
+      if (distEl && distEl.textContent !== dist) distEl.textContent = dist;
+      const bar = document.getElementById("gauntletObjectiveBar");
+      if (bar) {
+        const pctKey = (THREE.MathUtils.clamp(arc / total, 0, 1) * 100).toFixed(1);
+        if (bar.dataset.pct !== pctKey) {
+          bar.dataset.pct = pctKey;
+          bar.firstElementChild.style.width = pctKey + "%";
+        }
+        // Checkpoint ticks along the bar, lit once passed (only when the level counts them).
+        const cpKey = gauntletCourse.spec.checkpoints ? `${gauntletLevel}|${gauntletState.checkpointIdx}` : "";
+        if (bar.dataset.cp !== cpKey) {
+          bar.dataset.cp = cpKey;
+          bar.querySelectorAll("b").forEach((b) => b.remove());
+          if (cpKey) {
+            gauntletCourse.checkpoints.slice(1).forEach((cp, i) => {
+              const b = document.createElement("b");
+              b.style.left = (THREE.MathUtils.clamp(cp.arc / total, 0, 1) * 100).toFixed(1) + "%";
+              if (i + 1 <= gauntletState.checkpointIdx) b.className = "done";
+              bar.appendChild(b);
+            });
+          }
         }
       }
+    }
 
+    /** One bar per boss on the field, top centre: health with a trailing loss bar and its state. */
+    function updateBossBars() {
+      const host = document.getElementById("bossBars");
+      if (!host) return;
+      const live = gameWorldReady ? state.enemies.filter((e) => e.isBoss && !e.trainingDummy && (e.alive || _bossBarEls.has(e))) : [];
+      const seen = new Set();
+      live.forEach((e, i) => {
+        seen.add(e);
+        let rec = _bossBarEls.get(e);
+        if (!rec) {
+          const el = document.createElement("div");
+          el.className = "boss-bar";
+          el.innerHTML = `<div class="bb-head"><span class="bb-name"></span><span class="bb-state"></span></div>` +
+            `<div class="bb-track"><div class="bb-lag"></div><div class="bb-fill"></div></div>`;
+          host.appendChild(el);
+          rec = { el, name: el.querySelector(".bb-name"), state: el.querySelector(".bb-state"), lag: el.querySelector(".bb-lag"),
+            fill: el.querySelector(".bb-fill"), ratio: -1, key: "", deadAt: 0 };
+          _bossBarEls.set(e, rec);
+        }
+        const ratio = e.alive ? THREE.MathUtils.clamp(e.hp / Math.max(1, e.maxHp), 0, 1) : 0;
+        if (ratio !== rec.ratio) {
+          if (rec.ratio >= 0 && ratio < rec.ratio) hudReplay(rec.el, "hit");
+          rec.ratio = ratio;
+          rec.fill.style.width = (ratio * 100).toFixed(2) + "%";
+          rec.lag.style.width = (ratio * 100).toFixed(2) + "%";
+        }
+        const roman = live.length > 1 ? " " + ["I", "II", "III", "IV", "V", "VI"][i] : "";
+        const hell = BOSS_HELL_MODE && isBossArenaMap(CURRENT_MAP);
+        const weak = e.alive && e.bossAnimState === "stunned";
+        const rage = e.alive && !weak && ratio < 0.5;
+        const key = `${roman}|${hell}|${weak}|${rage}|${gameSettings.language}`;
+        if (key !== rec.key) {
+          rec.key = key;
+          rec.name.innerHTML = `${hudEsc(tr("hudBossLabel", "BOSS"))}${roman}${hell ? `<small>${hudEsc(tr("hudHell", "HELL"))}</small>` : ""}`;
+          rec.state.textContent = weak ? tr("hudBossWeak", "Armour broken · ×2 damage") : rage ? tr("hudBossRage", "Enraged") : "";
+          rec.state.className = "bb-state" + (weak ? " weak" : rage ? " rage" : "");
+          rec.el.classList.toggle("weak", weak);
+        }
+        if (!e.alive && !rec.deadAt) {
+          rec.deadAt = performance.now();
+          rec.el.classList.add("dead");
+        }
+        if (rec.deadAt && performance.now() - rec.deadAt > 900) {
+          rec.el.remove();
+          _bossBarEls.delete(e);
+        }
+      });
+      for (const [e, rec] of _bossBarEls) {
+        if (!seen.has(e)) { rec.el.remove(); _bossBarEls.delete(e); }
+      }
+    }
+
+    /**
+     * The reticle opens with the real cone of fire: base spread plus bloom, scaled the way
+     * the shot code scales it for movement, air time and aiming down sights, converted to
+     * pixels at the current field of view.
+     */
+    function updateCrosshairSpread() {
+      if (!crosshairEl) return;
+      const wi = state.weaponIndex;
+      const melee = wi === 7;
+      if (_hudKeys.chMelee !== melee) { _hudKeys.chMelee = melee; crosshairEl.classList.toggle("melee", melee); }
+      if (melee || wi === 4) return;
+      const w = weapon();
+      const mv = Math.min(1, Math.hypot(state.velX || 0, state.velZ || 0) / Math.max(0.01, player.speed));
+      const moving = (1 + 0.25 * mv) * (player.onGround ? 1 : 1.3);
+      const ads = THREE.MathUtils.lerp(1.8, (w.adsSpreadMul ?? 1.0), THREE.MathUtils.clamp(state.adsProgress || 0, 0, 1));
+      const spread = Math.min(0.12, ((w.spreadBase || 0) + (state.spreadBloom || 0)) * moving * ads);
+      const px = Math.tan(spread) * (window.innerHeight / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      const gap = Math.round(THREE.MathUtils.clamp(3 + px, 3, 64));
+      if (_hudKeys.chGap !== gap) {
+        _hudKeys.chGap = gap;
+        crosshairEl.style.setProperty("--ch-gap", gap + "px");
+      }
+    }
+
+    function _setArmorHud() {
+      const key = `${armorHelmet}|${armorVest}`;
+      if (_hudKeys.armor === key) return;
+      _hudKeys.armor = key;
+      const pips = (n) => [1, 2, 3].map((i) => `<i class="${i <= n ? "on" : ""}"></i>`).join("");
+      let html = "";
+      if (armorHelmet) html += `<span title="${hudEsc(myHelmet().name)}">${ICON_HELMET}${pips(armorHelmet)}</span>`;
+      if (armorVest) html += `<span title="${hudEsc(myVest().name)}">${ICON_VEST}${pips(armorVest)}</span>`;
+      _hudEls.hvArmor.innerHTML = html;
+    }
+
+    function _setAmmoTicks(w) {
+      const n = (state.weaponIndex === 4 || state.weaponIndex === 7 || state.weaponIndex === 8 || w.magSize > 60) ? 0 : w.magSize;
+      const key = `${state.weaponIndex}|${n}`;
+      if (_hudKeys.ticks !== key) {
+        _hudKeys.ticks = key;
+        _hudKeys.tickAmmo = -1;
+        const host = _hudEls.haTicks;
+        host.innerHTML = n ? "<i></i>".repeat(n) : "";
+        host.classList.toggle("dense", n > 30);
+        _hudEls.tickEls = [...host.children];
+      }
+      if (!n || _hudKeys.tickAmmo === w.ammo) return;
+      _hudKeys.tickAmmo = w.ammo;
+      // Rounds are spent from the left, as a magazine empties toward the receiver.
+      const spent = n - Math.max(0, Math.min(n, w.ammo));
+      _hudEls.tickEls.forEach((t, i) => t.classList.toggle("spent", i < spent));
+    }
+
+    function updateGameHud() {
+      updateGauntletObjectiveHud();
       buildGameHud();
       const now = performance.now();
-      if (_hudEls.gearJet) _hudEls.gearJet.style.display = isGauntletMap(CURRENT_MAP) ? "none" : "";
+      const alive = player.health > 0;
+      if (_hudKeys.dead !== !alive) { _hudKeys.dead = !alive; document.body.classList.toggle("hud-dead", !alive && gameWorldReady); }
+      // The controls sheet folds itself away after the intro window; the card's hint comes back.
+      const helpKey = `${isHudHelpVisible()}|${paused}|${alive}|${gameWorldReady}`;
+      if (helpKey !== _hudHelpStateKey) { _hudHelpStateKey = helpKey; updateHud(); }
+      if (_hudEls.gearJet) {
+        const jetDisplay = isGauntletMap(CURRENT_MAP) ? "none" : "";
+        if (_hudEls.gearJet.style.display !== jetDisplay) _hudEls.gearJet.style.display = jetDisplay;
+      }
+      updateBossBars();
+      updateCrosshairSpread();
 
       // ── Health ────────────────────────────────────────────────────────────
       const pct = player.maxHealth > 0 ? THREE.MathUtils.clamp(player.health / player.maxHealth, 0, 1) : 0;
@@ -13998,7 +14215,12 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
         _hudEls.hvHpLag.style.width = (pct * 100).toFixed(1) + "%";
         _hudEls.hudVitals.dataset.hp = pct <= 0.28 ? "low" : pct <= 0.55 ? "mid" : "ok";
       }
-      _setText("hvHpNum", String(Math.max(0, Math.ceil(player.health))));
+      const hpNow = Math.max(0, Math.ceil(player.health));
+      if (_hudPrevHp != null && hpNow >= _hudPrevHp + 1 && alive) hudReplay(_hudEls.hudVitals, "healed");
+      _hudPrevHp = hpNow;
+      _setText("hvHpNum", String(hpNow));
+      _setText("hvHpMax", "/" + player.maxHealth);
+      _setArmorHud();
 
       // ── Stamina pips (one per dash) ───────────────────────────────────────
       const dashLocked = now < state.dashDisabledUntil || isJetStrapping();
@@ -14016,22 +14238,42 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
 
       // ── Ammo + weapon ─────────────────────────────────────────────────────
       const w = weapon();
-      let ammo = String(w.ammo), mag = "/ " + w.magSize, ammoState = "ok";
-      if (state.weaponIndex === 7) { ammo = ""; mag = ""; }
-      else if (state.weaponIndex === 8) { ammo = "∞"; mag = ""; }
-      else if (state.weaponIndex === 4) { ammo = ""; mag = ""; }
+      const wi = state.weaponIndex;
+      let ammo = String(w.ammo), mag = "/" + w.magSize, ammoState = "ok";
+      if (wi === 7) { ammo = ""; mag = ""; ammoState = "none"; }
+      else if (wi === 8) { ammo = "∞"; mag = ""; }
+      else if (wi === 4) { ammoState = "uses"; }
       else if (state.reloading) ammoState = "reload";
       else if (w.ammo <= 0) ammoState = "empty";
       else if (w.ammo <= Math.max(1, Math.floor(w.magSize * 0.25))) ammoState = "low";
-      const ammoRow = _hudEls.haAmmo?.parentElement;
-      if (ammoRow) {
-        const display = state.weaponIndex === 4 ? "none" : "";
-        if (ammoRow.style.display !== display) ammoRow.style.display = display;
+      if (wi === _hudPrevWeapon && _hudPrevAmmo != null && w.ammo < _hudPrevAmmo && ammoState !== "uses") hudReplay(_hudEls.haAmmo, "kick");
+      if (wi !== _hudPrevWeapon) {
+        if (_hudPrevWeapon !== -1) hudReplay(_hudEls.haWeapon, "swap");
+        _hudPrevWeapon = wi;
       }
+      _hudPrevAmmo = w.ammo;
       _setText("haAmmo", ammo);
       _setText("haMag", mag);
-      _setText("haWeapon", weaponDisplayName(state.weaponIndex));
+      _setAmmoTicks(w);
+      if (ammoState === "uses") {
+        _setText("haUses", String(w.ammo));
+        _setText("haUsesLbl", w.ammo === 1 ? tr("hudUse", "use") : tr("hudUses", "uses"));
+      }
+      _setText("haWeaponName", weaponDisplayName(wi));
+      const fireMode = wi === 7 ? tr("hudModeMelee", "MELEE") : wi === 4 ? tr("hudModeHeal", "HEAL")
+        : w.auto ? tr("hudModeAuto", "AUTO") : w.pellets > 1 ? tr("hudModePump", "PUMP") : tr("hudModeSemi", "SEMI");
+      _setText("haFireMode", fireMode);
       if (_hudEls.hudArms.dataset.ammo !== ammoState) _hudEls.hudArms.dataset.ammo = ammoState;
+      if (ammoState === "reload") {
+        _setText("haStatus", tr("hudReloading", "Reloading"));
+        const span = Math.max(1, state.reloadEnd - (state.reloadStartMs || now));
+        const f = THREE.MathUtils.clamp((now - (state.reloadStartMs || now)) / span, 0, 1);
+        const fk = f.toFixed(2);
+        if (_hudKeys.reloadF !== fk) { _hudKeys.reloadF = fk; _hudEls.haReloadFill.style.width = (f * 100).toFixed(0) + "%"; }
+      } else if (ammoState === "empty") {
+        _setText("haStatus", tr("tutReload", "RELOAD"));
+        _setText("haReloadKey", codeToLabel(kbCode("reload")));
+      }
 
       // ── Gear: speed needle ────────────────────────────────────────────────
       const nd = state.speedNeedle;
@@ -14104,7 +14346,7 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
     };
     let _tutEl = null, _tutKey = "", _tutMoveStart = null;
     function tutKeycaps(codes) {
-      return codes.map((c) => `<kbd>${c}</kbd>`).join("");
+      return codes.map((c) => `<kbd class="zk">${c}</kbd>`).join("");
     }
     function showTutorialPrompt(kind, keysHtml, verb) {
       if (!_tutEl) {
@@ -14136,7 +14378,7 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
             if (arc >= h.arcFrom && arc <= h.arcTo && (forceTutorial || !tutRetired(h.kind))) {
               if (h.kind === "jump") return ["jump", tutKeycaps([KL("jump")]), tr("tutJump", "JUMP")];
               if (h.kind === "crouch") return ["crouch", tutKeycaps([KL("crouch")]), tr("tutCrouch", "HOLD · CROUCH")];
-              if (h.kind === "dash") return ["dash", tutKeycaps([KL("moveForward"), "+", KL("dash")].map(String)).replace("<kbd>+</kbd>", '<i class="tp-plus">+</i>'), tr("tutDash", "DASH ACROSS")];
+              if (h.kind === "dash") return ["dash", tutKeycaps([KL("moveForward"), "+", KL("dash")].map(String)).replace('<kbd class="zk">+</kbd>', '<i class="tp-plus">+</i>'), tr("tutDash", "DASH ACROSS")];
             }
           }
         }
@@ -14783,18 +15025,33 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
       overlay.setAttribute("aria-modal", "true");
       overlay.setAttribute("aria-labelledby", "bossResultTitle");
       const card = document.createElement("div");
-      card.className = "intermission-card";
+      card.className = "dz-card";
+      const kicker = document.createElement("div");
+      kicker.className = "dz-kicker";
+      kicker.textContent = BOSS_HELL_MODE ? tr("hudBossHellVictory", "Hell mode · Victory") : tr("hudVictory", "Victory");
       const title = document.createElement("h1");
       title.id = "bossResultTitle";
+      title.className = "dz-title";
       title.textContent = tr("bossAllDefeated", "ALL BOSSES DEFEATED");
-      card.append(title);
+      const rule = document.createElement("div");
+      rule.className = "dz-rule";
+      const stats = document.createElement("div");
+      stats.className = "dz-stats";
+      stats.innerHTML = hudStatsHtml([
+        [formatHudDuration(performance.now() - hudLifeStartMs), tr("hudStatTime", "Time")],
+        [String(sessionBossKillCount || 1), tr("hudStatBosses", "Bosses")],
+        [String(sessionKillCount), tr("hudStatKills", "Kills")],
+      ]);
+      const actions = document.createElement("div");
+      actions.className = "dz-actions";
+      card.append(kicker, title, rule, stats, actions);
       function button(label, action) {
         const b = document.createElement("button");
         b.type = "button";
-        b.className = "overlay-btn";
+        b.className = actions.childElementCount ? "zn-btn" : "zn-btn primary";
         b.textContent = label;
         b.addEventListener("click", action);
-        card.append(b);
+        actions.append(b);
       }
       if (BOSS_HELL_MODE && bossDeathPickupPos && !bossDeathPickupPos._picked) {
         button(tr("bossClaimReward", "Return to arena for reward"), () => {
@@ -15288,9 +15545,10 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
     }
 
     function triggerHitFeedback(isKill = false, headshot = false) {
-      state.hitmarkerTimer = isKill ? 0.16 : 0.09;
+      state.hitmarkerTimer = isKill ? 0.16 : 0.11;
       hitmarkerEl.classList.add("show");
       hitmarkerEl.classList.toggle("critical", !!isKill || !!headshot);
+      hudReplay(hitmarkerEl, "pop");
     }
 
     function updateInstancedPool(pool, parts, gravity, dt) {
@@ -19460,44 +19718,24 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
       if (_altGaugeEl) return;
       const wrap = document.createElement("div");
       wrap.id = "jetAltGauge";
-      wrap.style.cssText =
-        "position:fixed;right:46px;top:50%;transform:translateY(-50%);z-index:44;" +
-        "display:none;flex-direction:column;align-items:center;gap:6px;" +
-        "pointer-events:none;user-select:none;font-family:var(--game-font-ui);";
-
+      wrap.setAttribute("aria-hidden", "true");
       const txt = document.createElement("div");
-      txt.style.cssText =
-        "font-size:15px;letter-spacing:1px;color:#8de08d;text-shadow:0 1px 4px rgba(0,0,0,0.9);";
-
+      txt.className = "alt-label";
+      txt.innerHTML = "<span></span><small></small>";
       const track = document.createElement("div");
-      track.style.cssText =
-        "position:relative;width:20px;height:260px;border-radius:10px;overflow:hidden;" +
-        "background:linear-gradient(180deg,rgba(12,14,18,0.92),rgba(0,0,0,0.7));" +
-        "border:1px solid rgba(255,255,255,0.18);box-shadow:0 2px 10px rgba(0,0,0,0.65);";
-
+      track.className = "alt-track";
       // Lethal band for a full-health player.
-      const danger = document.createElement("div");
       const dangerFrac = 1 - FATAL_FALL_DROP / ALT_GAUGE_MAX;
-      danger.style.cssText =
-        "position:absolute;left:0;right:0;top:0;height:" + (dangerFrac * 100).toFixed(1) + "%;" +
-        "background:repeating-linear-gradient(45deg,rgba(255,40,40,0.30) 0 6px,rgba(255,40,40,0.14) 6px 12px);";
-      track.appendChild(danger);
-
+      const danger = document.createElement("div");
+      danger.className = "alt-danger";
+      danger.style.height = (dangerFrac * 100).toFixed(1) + "%";
       const tick = document.createElement("div");
-      tick.style.cssText =
-        "position:absolute;left:0;right:0;top:" + (dangerFrac * 100).toFixed(1) + "%;" +
-        "height:2px;background:#ff4040;box-shadow:0 0 6px rgba(255,60,60,0.9);";
-      track.appendChild(tick);
-
+      tick.className = "alt-line";
+      tick.style.top = (dangerFrac * 100).toFixed(1) + "%";
       const fill = document.createElement("div");
-      fill.style.cssText =
-        "position:absolute;left:0;right:0;bottom:0;height:0%;" +
-        "background:linear-gradient(180deg,#65ff8f,#17c85b);" +
-        "box-shadow:inset 0 1px 0 rgba(255,255,255,0.3);transition:height 0.05s linear;";
-      track.appendChild(fill);
-
-      wrap.appendChild(txt);
-      wrap.appendChild(track);
+      fill.className = "alt-fill";
+      track.append(danger, fill, tick);
+      wrap.append(txt, track);
       document.body.appendChild(wrap);
 
       _altGaugeEl = wrap;
@@ -19565,20 +19803,14 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
       const frac = THREE.MathUtils.clamp(drop / ALT_GAUGE_MAX, 0, 1);
       _altFillEl.style.height = (frac * 100).toFixed(1) + "%";
 
-      let color = "#17c85b";
-      let label = "#8de08d";
       const lethal = fallDamage(drop, waterFallReduction()) >= player.health;
-      if (lethal) {
-        color = "#ff2f2f";
-        label = "#ff6a6a";
-      } else if (drop > SAFE_FALL_DROP) {
-        color = "#ffb21f";
-        label = "#ffd07a";
-      }
-      _altFillEl.style.background = `linear-gradient(180deg, ${color}, ${color})`;
-      _altTextEl.style.color = label;
-      _altTextEl.textContent =
-        drop.toFixed(1) + "m" + (lethal ? "  ☠" : "");
+      const gaugeState = lethal ? "lethal" : drop > SAFE_FALL_DROP ? "warn" : "ok";
+      if (_altGaugeEl.dataset.state !== gaugeState) _altGaugeEl.dataset.state = gaugeState;
+      const label = drop.toFixed(1) + " m";
+      const [valEl, capEl] = _altTextEl.children;
+      if (valEl.textContent !== label) valEl.textContent = label;
+      const cap = lethal ? tr("hudAltLethal", "Lethal drop") : tr("hudAltDrop", "Drop");
+      if (capEl.textContent !== cap) capEl.textContent = cap;
     }
 
     function updateJetHud() { /* drawn by updateGameHud() */ }
@@ -20905,17 +21137,19 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
       if (_dashing) {
         state.dashWasActive = true;
         const distance = Math.min(state.dashRemainingDist, state.dashSpeed * dt);
-        let dashStepRemaining = distance;
-        while (dashStepRemaining > 1e-6) {
-          const step = Math.min(0.18, dashStepRemaining);
-          const _next = player.position.clone();
-          _next.x += state.dashDirX * step;
-          _next.z += state.dashDirZ * step;
-          const _resolved = resolveWallSliding(_next);
+        // resolveWallSliding() already sub-steps a horizontal move, so a ground dash is one call.
+        // A jet dash also climbs: it advances in short pieces so the vertical step meets each
+        // ledge or ceiling in order instead of after the whole horizontal move.
+        const pieces = state.dashDirY ? Math.max(1, Math.ceil(distance / 0.18)) : 1;
+        const step = distance / pieces;
+        for (let piece = 0; piece < pieces; piece++) {
+          _dashNext.copy(player.position);
+          _dashNext.x += state.dashDirX * step;
+          _dashNext.z += state.dashDirZ * step;
+          const _resolved = resolveWallSliding(_dashNext);
           player.position.x = _resolved.x;
           player.position.z = _resolved.z;
-          player.position.y = resolveVerticalStep(player.position.y, state.dashDirY * step);
-          dashStepRemaining -= step;
+          if (state.dashDirY) player.position.y = resolveVerticalStep(player.position.y, state.dashDirY * step);
         }
         player.velocityY = 0;
         state.dashRemainingDist = Math.max(0, state.dashRemainingDist - distance);
@@ -21033,7 +21267,7 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
         if (wall) {
           state.lastWallJumpMs = _nowMs;
           state.wallJumpCarryUntil = _nowMs + 260;
-          player.velocityY = 7.6;
+          player.velocityY = WALLJUMP_LIFT;
           state.velX = wall.x * WALLJUMP_PUSH;
           state.velZ = wall.z * WALLJUMP_PUSH;
           state.jumpedSinceGround = true;
@@ -21342,6 +21576,7 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
 
     function showDeathScreen(killer) {
       const pvp = isPvpCrossfireMap(CURRENT_MAP);
+      const streakAtDeath = pvpKillStreak;
       if (pvp && MULTIPLAYER && !ARENA_COOP) {
         resetPvpKillStreak();
       }
@@ -21380,8 +21615,8 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
       if (revivePrompt) revivePrompt.style.display = "none";
       if (reviveAdSlot) reviveAdSlot.style.display = "none";
 
-      btnDeathQuit.textContent = "QUIT";
-      btnDeathRestart.textContent = MULTIPLAYER ? "RESPAWN" : "RESTART";
+      btnDeathQuit.textContent = tr("btnQuit", "QUIT");
+      btnDeathRestart.textContent = MULTIPLAYER ? tr("btnRespawn", "RESPAWN") : tr("btnRestart", "RESTART");
       btnDeathSettings.style.display = "";
 
       if (MULTIPLAYER && pvp) {
@@ -21391,9 +21626,20 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
       }
 
       deathUI.classList.toggle("death-spectating", pvp);
-      deathScore.textContent = pvp ? "" : `Score: ${state.score}`;
-      deathTitle.textContent = pvp ? "DEFEATED" : "DEFEAT";
-      deathTitle.style.color = "#e53e3e";
+      deathScore.textContent = pvp ? "" : `${tr("hudScore", "Score")}: ${state.score}`;
+      deathTitle.textContent = pvp ? tr("reviveTitle", "DEFEATED") : tr("deathTitle", "DEFEAT");
+      const deathKicker = document.getElementById("deathKicker");
+      if (deathKicker) deathKicker.textContent = tr("deathKicker", "Signal lost");
+      const deathStats = document.getElementById("deathStats");
+      if (deathStats) {
+        const alive = formatHudDuration(performance.now() - hudLifeStartMs);
+        const rows = pvp
+          ? [[String(streakAtDeath), tr("hudStatStreak", "Streak")], [alive, tr("hudStatAlive", "Time alive")]]
+          : isGauntletMap(CURRENT_MAP) || isTrainingMap(CURRENT_MAP)
+            ? [[alive, tr("hudStatAlive", "Time alive")], [String(sessionKillCount), tr("hudStatKills", "Kills")]]
+            : [[String(state.score), tr("hudScore", "Score"), "best"], [String(sessionKillCount), tr("hudStatKills", "Kills")], [alive, tr("hudStatAlive", "Time alive")]];
+        deathStats.innerHTML = hudStatsHtml(rows);
+      }
       btnDeathRestart.style.display = "";
       reviveFlowActive = !pvp && !reviveAdWatchedThisLife && typeof startReviveCountdown === "function";
       deathUI.style.display = reviveFlowActive ? "none" : "flex";
@@ -21425,6 +21671,7 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
 
     function hideDeathScreen() {
       deathAnimStartedAt = null;
+      hudLifeStartMs = performance.now();
       crosshairEl.classList.remove("hidden");
       if (medKitReticleEl) medKitReticleEl.classList.add("hidden");
       document.body.classList.remove("show-cursor");
@@ -21432,7 +21679,7 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
       deathUI.style.display = "none";
       deathFade.style.background = "rgba(0,0,0,0)";
       deathOverlay.style.pointerEvents = "none";
-      btnDeathRestart.textContent = "RESTART";
+      btnDeathRestart.textContent = tr("btnRestart", "RESTART");
       killerEnemy = null;
       weaponRoot.visible = true;
       refreshLocalPlayerLightsForCurrentState();
@@ -21594,6 +21841,7 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
       paused = true;
       releaseAllInput();
       pauseOverlay.style.display = "flex";
+      fillPauseScreen();
       btnResume.focus({ preventScroll: true });
       btnPauseRestart.style.display = isPvpCrossfireMap(CURRENT_MAP) ? "none" : "";
       crosshairEl.classList.add("hidden");
@@ -21608,6 +21856,22 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
         try { if (arenaBgmAudio && !arenaBgmAudio.paused) arenaBgmAudio.pause(); } catch (_) {}
         try { if (bossBgmAudio && !bossBgmAudio.paused) bossBgmAudio.pause(); } catch (_) {}
         gauntletMusic.pause();
+      }
+    }
+
+    /** Mode line, controls reference and a few match facts on the pause screen. */
+    function fillPauseScreen() {
+      const mode = document.getElementById("pauseMode");
+      if (mode) mode.textContent = hudModeLabel() + (CURRENT_MAP === "boss_arena" && BOSS_HELL_MODE ? ` · ${tr("hudHell", "HELL")}` : "");
+      const controls = document.getElementById("pauseControls");
+      if (controls) controls.innerHTML = controlsSheetHtml();
+      const meta = document.getElementById("pauseMeta");
+      if (meta) {
+        const facts = [[tr("hudStatAlive", "Time alive"), formatHudDuration(performance.now() - hudLifeStartMs)]];
+        if (!isTrainingMap(CURRENT_MAP) && !isGauntletMap(CURRENT_MAP)) facts.push([tr("hudScore", "Score"), String(state.score)]);
+        if (sessionKillCount) facts.push([tr("hudStatKills", "Kills"), String(sessionKillCount)]);
+        if (MULTIPLAYER && ROOM_CODE) facts.push([tr("hudRoom", "Room"), ROOM_CODE]);
+        meta.innerHTML = facts.map(([k, v]) => `<span>${hudEsc(k)} <b>${hudEsc(v)}</b></span>`).join("");
       }
     }
 
@@ -25538,6 +25802,7 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
       recentNetworkShots.clear();
       worldAudio.resetSteps(player);
       _invBarIntroHold = true; // hotbar stays up until the first weapon switch this run
+      hudLifeStartMs = performance.now();
       gameBootOverlay.style.display = "flex";
       gameBootOverlay.setAttribute("aria-busy", "true");
       gameBootLabel.textContent = "Building world…";
@@ -27048,6 +27313,12 @@ ${hudMapLabel}: ${mapLabel}${MULTIPLAYER ? hudMpTag : ""}<br>
           syncGameRendererSize();
         },
         unpause() { hidePause(); },
+        /** HUD testing: open the pause screen, flash the hit / kill markers, show a combat line. */
+        pause() { showPause(); },
+        hitFx(kill = false, head = false) { triggerHitFeedback(kill, head); if (kill) markKillConfirm(); },
+        feedback(text = "HEADSHOT", color = "#ffb347") { showCombatFeedback(text, color, 1.5); },
+        hitFrom(x, z) { addHitIndicator(x, z); },
+        chat(who, text) { addChatMessage(who, text); },
         /** Gauntlet Party test hooks: start a party on course 1, deliver a fake remote packet, show the clear card. */
         party: gauntletParty,
         get socket() { return socket; },

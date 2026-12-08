@@ -26,10 +26,8 @@ const finiteOr = (value, fallback, label) => {
   if (!Number.isFinite(value)) throw new RangeError(`Invalid Gauntlet ${label}: ${value}`);
   return value;
 };
-const scaledGap = (requested, maximum) => Math.min(
-  positiveOr(requested, maximum, "gap") * GAUNTLET_GAP_SCALE,
-  maximum * GAUNTLET_GAP_SCALE,
-);
+const scaledGap = (requested, maximum) =>
+  Math.min(positiveOr(requested, maximum, "gap"), maximum) * GAUNTLET_GAP_SCALE;
 
 /** Largest turn (radians) a stretch of walkway can make without its inner edge folding over. */
 export const maxTurn = (len, width) => len / (width / 2 + EDGE_RADIUS);

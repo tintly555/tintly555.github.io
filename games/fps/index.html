@@ -15,7 +15,7 @@
   <link rel="icon" type="image/svg+xml" sizes="any" href="images/icon.svg" />
   <link rel="icon" type="image/png" href="images/tintly555.png" />
   <!-- ── Inventory / Hotbar ───────────────────────────────────────────────── -->
-  <div id="invBar" style="position:fixed;bottom:0;left:50%;transform:translateX(-50%);display:none;flex-direction:row;align-items:flex-end;gap:4px;padding:6px 8px 0 8px;background:rgba(0,0,0,0.0);z-index:44;pointer-events:auto;user-select:none;"></div>
+  <div id="invBar" style="transform:translateX(-50%);display:none;"></div>
 
   <script>
     /** Menu wallpaper + button/settings PNG layouts (GitHub folder vs flat filenames). Probed at runtime; exposed for debugging. */
@@ -277,108 +277,9 @@
       height: 100%;
     }
 
-    /* When pointer lock is released (death screen, menu, settings, etc.) show
-     * the project's mouse.png / mouse-hover.png instead of the OS default. The
-     * native cursor is hidden; two absolutely-positioned <div>s follow the
-     * pointer and cross-fade between the two images (driven by the script
-     * injected at the bottom of this file). In-game FPS gameplay keeps
-     * `cursor: none` since the renderer draws a centered crosshair. */
-    #trainingScoreboard {
-      position: fixed;
-      left: 10px;
-      bottom: 10px;
-      z-index: 42;
-      display: none;
-      min-width: 220px;
-      max-width: 280px;
-      padding: 12px 14px;
-      border-radius: 10px;
-      background: rgba(0, 0, 0, 0.62);
-      border: 1px solid rgba(79, 209, 255, 0.35);
-      backdrop-filter: blur(5px);
-      font-family: var(--game-font-ui);
-      font-size: 12px;
-      line-height: 1.55;
-      color: rgba(232, 238, 252, 0.92);
-      pointer-events: none;
-      user-select: none;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-    }
-    #trainingScoreboard h3 {
-      margin: 0 0 8px 0;
-      font-size: 14px;
-      letter-spacing: 0.14em;
-      color: #c8e8ff;
-    }
-    #trainingScoreboard .train-row {
-      display: flex;
-      justify-content: space-between;
-      gap: 10px;
-    }
-    #trainingScoreboard .train-row b {
-      color: #fff;
-      font-weight: 600;
-    }
-
-    .hud {
-      position: fixed;
-      top: 10px;
-      left: 10px;
-      z-index: 20;
-      background: rgba(0, 0, 0, 0.55);
-      padding: 10px 12px;
-      border-radius: 10px;
-      line-height: 1.5;
-      user-select: none;
-      pointer-events: none;
-      min-width: 240px;
-      max-width: min(620px, calc(100vw - 20px));
-      font-size: 14px;
-      backdrop-filter: blur(4px);
-      border: 1px solid rgba(255,255,255,0.10);
-      border-left: 2px solid rgba(143,216,255,0.55);
-      box-shadow: 0 6px 20px rgba(0,0,0,0.28);
-    }
-    /* Hide the HUD when not in-game (menu screen, boot, etc.). The body gets
-       `game-active` only when the player has entered the world. */
-    body:not(.game-active) #hud { display: none; }
-    .hud .hud-title {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: 18px;
-      letter-spacing: 1.5px;
-      margin-bottom: 2px;
-    }
-    .hud .hud-help-toggle { font-size: 11px; opacity: 0.7; letter-spacing: 0.4px; white-space: nowrap; }
-    .hud .hud-help {
-      font-size: 12px;
-      line-height: 1.55;
-      opacity: 0.9;
-      margin: 4px 0 6px;
-      padding: 6px 0;
-      border-top: 1px solid rgba(255,255,255,0.14);
-      border-bottom: 1px solid rgba(255,255,255,0.14);
-    }
-    .hud .hud-ammo { font-size: 17px; color: #fff; }
-    .hud .hud-ammo-low { color: #ff6a55; text-shadow: 0 0 8px rgba(255,80,60,0.55); }
     /* The credit logos belong to the menu; in a match they sat on top of the hotbar. */
     body.game-active #pageFooter { display: none !important; }
 
-    .hint {
-      position: fixed;
-      left: 50%;
-      top: 50%;
-      transform: translate(-50%, -50%);
-      z-index: 30;
-      background: rgba(0, 0, 0, 0.75);
-      padding: 14px 18px;
-      border-radius: 12px;
-      pointer-events: none;
-      text-align: center;
-      box-shadow: 0 8px 24px rgba(0,0,0,0.35);
-    }
-    body:not(.game-active) #hint { display: none !important; }
 
     .blind-text {
       position: fixed;
@@ -396,45 +297,6 @@
       transition: opacity 0.15s linear;
     }
     .blind-text.show { opacity: 0.92; }
-
-    .crosshair {
-      position: fixed;
-      left: 50%;
-      top: 50%;
-      width: 18px;
-      height: 18px;
-      transform: translate(-50%, -50%);
-      pointer-events: none;
-      z-index: 25;
-      opacity: 1;
-      transition: opacity 0.12s ease;
-    }
-
-    .crosshair.hidden {
-      opacity: 0;
-    }
-
-    .crosshair::before,
-    .crosshair::after {
-      content: "";
-      position: absolute;
-      background: rgba(255,255,255,0.96);
-      box-shadow: 0 0 6px rgba(255,255,255,0.5);
-    }
-
-    .crosshair::before {
-      left: 8px;
-      top: 0;
-      width: 2px;
-      height: 18px;
-    }
-
-    .crosshair::after {
-      left: 0;
-      top: 8px;
-      width: 18px;
-      height: 2px;
-    }
 
     /* Med Kit reticle: no cross; circle ring + HOLD (ring stroke toggled in JS). */
     .medkit-reticle {
@@ -485,308 +347,6 @@
       pointer-events: none;
       margin-left: 0.14em;
     }
-
-    .hitmarker {
-      position: fixed;
-      left: 50%;
-      top: 50%;
-      width: 26px;
-      height: 26px;
-      transform: translate(-50%, -50%);
-      pointer-events: none;
-      z-index: 28;
-      opacity: 0;
-      transition: opacity 0.08s linear;
-    }
-
-    .hitmarker.show {
-      opacity: 1;
-    }
-
-    .hitmarker.critical::before,
-    .hitmarker.critical::after {
-      background: rgba(255, 86, 86, 0.96);
-      box-shadow: 0 0 10px rgba(255, 86, 86, 0.72);
-    }
-
-    .hitmarker::before,
-    .hitmarker::after {
-      content: "";
-      position: absolute;
-      left: 50%;
-      top: 50%;
-      width: 2px;
-      height: 22px;
-      background: rgba(255,255,255,0.9);
-      transform-origin: center center;
-      box-shadow: 0 0 6px rgba(255,255,255,0.45);
-    }
-
-    .hitmarker::before {
-      transform: translate(-50%, -50%) rotate(45deg);
-    }
-
-    .hitmarker::after {
-      transform: translate(-50%, -50%) rotate(-45deg);
-    }
-
-    #combatFeedback {
-      position: fixed;
-      left: 50%;
-      top: calc(50% + 36px);
-      transform: translate(-50%, 0);
-      z-index: 29;
-      pointer-events: none;
-      font-family: var(--game-font-ui);
-      font-size: 18px;
-      letter-spacing: 0.14em;
-      color: rgba(255, 255, 255, 0);
-      text-shadow: 0 0 10px rgba(0, 0, 0, 0.9);
-      transition: opacity 0.09s linear, transform 0.09s linear, color 0.09s linear;
-      opacity: 0;
-    }
-    #combatFeedback.show {
-      opacity: 1;
-      transform: translate(-50%, -7px);
-    }
-
-    /* ── Combat HUD (built by buildGameHud in main.js) ───────────────────────── */
-    :root {
-      --hud-ink: #e9eef2;
-      --hud-dim: rgba(233, 238, 242, 0.55);
-      --hud-glass: linear-gradient(180deg, rgba(14, 17, 21, 0.62), rgba(6, 8, 10, 0.48));
-      --hud-edge: rgba(255, 255, 255, 0.09);
-      --hud-ok: #8fe3a6;
-      --hud-mid: #f2c14e;
-      --hud-low: #ff5a4a;
-      --hud-blue: #7cc8ff;
-      --hud-cluster-bottom: 22px;
-    }
-    /* Retired widgets: superseded by the clusters below. */
-    #healthBarWrap, #needleHud, #castBarWrap, #dashStaminaHud, #bossShakeBar { display: none !important; }
-    .hud-cluster {
-      position: fixed;
-      bottom: var(--hud-cluster-bottom);
-      z-index: 43;
-      pointer-events: none;
-      user-select: none;
-      font-family: var(--game-font-ui);
-      color: var(--hud-ink);
-      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
-    }
-    body:not(.game-active) .hud-cluster,
-    body:not(.game-active) #actionRing,
-    body.results-open .hud-cluster { display: none; }
-    @keyframes hudDeny {
-      0%, 100% { transform: translateX(0); }
-      20% { transform: translateX(-5px); }
-      40% { transform: translateX(4px); }
-      60% { transform: translateX(-3px); }
-      80% { transform: translateX(2px); }
-    }
-
-    #hudVitals {
-      left: 26px;
-      width: 248px;
-      padding: 10px 14px 11px;
-      border-radius: 4px;
-      background: var(--hud-glass);
-      border: 1px solid var(--hud-edge);
-      border-left: 2px solid var(--hud-ok);
-      transition: border-color 0.3s, box-shadow 0.3s;
-    }
-    #hudVitals[data-hp="mid"] { border-left-color: var(--hud-mid); }
-    #hudVitals[data-hp="low"] { border-left-color: var(--hud-low); box-shadow: -6px 0 22px -10px var(--hud-low); }
-    #hudVitals.armor-hit { animation: hudArmor 0.5s ease-out; }
-    @keyframes hudArmor { 0% { box-shadow: 0 0 0 1px var(--hud-blue), 0 0 22px rgba(124, 200, 255, 0.55); } 100% { box-shadow: none; } }
-    .hv-top { display: flex; align-items: center; gap: 8px; line-height: 1; }
-    .hv-ico { width: 15px; height: 15px; color: var(--hud-ok); display: inline-flex; }
-    #hudVitals[data-hp="mid"] .hv-ico { color: var(--hud-mid); }
-    #hudVitals[data-hp="low"] .hv-ico { color: var(--hud-low); animation: hudPulse 0.9s ease-in-out infinite; }
-    @keyframes hudPulse { 50% { opacity: 0.35; } }
-    .hv-ico svg, .g-ico svg { width: 100%; height: 100%; display: block; }
-    #hvHpNum { font-size: 28px; letter-spacing: 1px; font-variant-numeric: tabular-nums; }
-    .hv-track {
-      position: relative;
-      height: 6px;
-      margin-top: 8px;
-      background: rgba(255, 255, 255, 0.08);
-      overflow: hidden;
-      border-radius: 1px;
-    }
-    #hvHpFill, #hvHpLag { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; }
-    #hvHpLag { background: rgba(255, 255, 255, 0.55); transition: width 0.5s ease-in 0.35s; }
-    #hvHpFill { background: var(--hud-ok); transition: width 0.08s linear, background 0.3s; }
-    #hudVitals[data-hp="mid"] #hvHpFill { background: var(--hud-mid); }
-    #hudVitals[data-hp="low"] #hvHpFill { background: var(--hud-low); }
-    .hv-stam { display: flex; gap: 4px; margin-top: 6px; }
-    .hv-stam i {
-      position: relative;
-      flex: 1;
-      height: 3px;
-      background: rgba(255, 255, 255, 0.10);
-      overflow: hidden;
-      border-radius: 1px;
-    }
-    .hv-stam i span { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; background: rgba(150, 205, 235, 0.55); }
-    .hv-stam i.full span { background: #bfe6ff; }
-    .hv-stam.jet i span { background: var(--hud-blue); box-shadow: 0 0 6px var(--hud-blue); }
-    .hv-stam.locked i span { background: linear-gradient(90deg, #6a4a46, #3a2a28); }
-    .hv-stam.deny { animation: hudDeny 0.32s ease-out; }
-    .hv-stam.deny i { background: rgba(255, 90, 74, 0.45); }
-
-    #hudArms {
-      right: 26px;
-      display: flex;
-      flex-direction: column;
-      align-items: flex-end;
-      gap: 2px;
-    }
-    .ha-ammo { display: flex; align-items: baseline; gap: 6px; line-height: 1; }
-    #haAmmo { font-size: 40px; font-variant-numeric: tabular-nums; letter-spacing: 1px; transition: color 0.2s, opacity 0.2s; }
-    #haMag { font-size: 15px; color: var(--hud-dim); }
-    #haWeapon { font-size: 11px; letter-spacing: 3px; text-transform: uppercase; color: var(--hud-dim); }
-    #hudArms[data-ammo="low"] #haAmmo { color: var(--hud-mid); }
-    #hudArms[data-ammo="empty"] #haAmmo { color: var(--hud-low); animation: hudPulse 0.7s ease-in-out infinite; }
-    #hudArms[data-ammo="reload"] #haAmmo { opacity: 0.35; }
-    .ha-gear { display: flex; gap: 10px; margin-bottom: 8px; }
-    .gear { position: relative; width: 44px; height: 44px; color: var(--hud-ink); }
-    .g-ring { position: absolute; inset: 0; }
-    .g-ring circle { fill: rgba(8, 10, 12, 0.55); stroke-width: 2.5; }
-    .g-ring .g-track { stroke: rgba(255, 255, 255, 0.12); }
-    .g-ring .g-prog { fill: none; stroke: rgba(233, 238, 242, 0.85); transition: stroke 0.25s; }
-    .g-ico { position: absolute; left: 12px; top: 12px; width: 20px; height: 20px; }
-    .g-key {
-      position: absolute;
-      left: 50%;
-      bottom: -7px;
-      transform: translateX(-50%);
-      min-width: 14px;
-      padding: 1px 4px;
-      font: 9px/1.2 var(--game-font-ui);
-      text-align: center;
-      color: #0b0d10;
-      background: rgba(233, 238, 242, 0.88);
-      border-radius: 2px;
-      text-shadow: none;
-    }
-    .g-count { position: absolute; right: -2px; top: -4px; font-size: 10px; }
-    .gear[data-mode="empty"], .gear[data-mode="cool"] { color: rgba(233, 238, 242, 0.32); }
-    .gear[data-mode="cool"] .g-prog { stroke: rgba(233, 238, 242, 0.35); }
-    .gear[data-mode="busy"] .g-prog { stroke: var(--hud-blue); }
-    .gear[data-mode="boost"] { color: var(--hud-ok); }
-    .gear[data-mode="boost"] .g-prog { stroke: var(--hud-ok); }
-    .gear[data-mode="weak"] { color: var(--hud-mid); }
-    .gear[data-mode="weak"] .g-prog { stroke: var(--hud-mid); }
-    .gear[data-mode="jet"] { color: var(--hud-blue); }
-    .gear[data-mode="jet"] .g-prog { stroke: var(--hud-blue); }
-    .gear.deny { animation: hudDeny 0.32s ease-out; }
-    .gear.deny .g-ring .g-track { stroke: var(--hud-low); }
-
-    #actionRing {
-      position: fixed;
-      left: 50%;
-      top: 50%;
-      width: 64px;
-      height: 64px;
-      margin: -32px 0 0 -32px;
-      z-index: 26;
-      pointer-events: none;
-      opacity: 0;
-      transition: opacity 0.12s;
-    }
-    #actionRing.on { opacity: 1; }
-    #actionRing svg { width: 100%; height: 100%; display: block; }
-    #actionRing circle { fill: none; stroke-width: 2.5; }
-    #actionRing .ar-track { stroke: rgba(255, 255, 255, 0.14); }
-    #actionRingProg { stroke: rgba(233, 238, 242, 0.92); stroke-linecap: round; }
-    #actionRing[data-mode="inject"] #actionRingProg { stroke: var(--hud-blue); }
-
-    .hitmarker.kill::before, .hitmarker.kill::after {
-      background: #ff4a3a;
-      height: 30px;
-      box-shadow: 0 0 10px rgba(255, 74, 58, 0.8);
-    }
-    .hitmarker.kill { opacity: 1; }
-
-    /* Below this width the hotbar would sit under the side clusters: lift them clear. */
-    @media (max-width: 1180px) {
-      :root { --hud-cluster-bottom: 92px; }
-    }
-
-    /* ── Contextual tutorial prompt ─────────────────────────────────────────── */
-    #tutPrompt {
-      position: fixed;
-      left: 50%;
-      bottom: 132px;
-      transform: translate(-50%, 8px);
-      z-index: 44;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 8px 14px 8px 10px;
-      pointer-events: none;
-      font-family: var(--game-font-ui);
-      color: var(--hud-ink);
-      background: linear-gradient(180deg, rgba(14, 17, 21, 0.72), rgba(6, 8, 10, 0.6));
-      border: 1px solid rgba(255, 255, 255, 0.10);
-      border-radius: 4px;
-      opacity: 0;
-      transition: opacity 0.2s, transform 0.2s;
-    }
-    #tutPrompt.on { opacity: 1; transform: translate(-50%, 0); }
-    body:not(.game-active) #tutPrompt { display: none; }
-    #tutPrompt .tp-keys { display: flex; gap: 4px; align-items: center; }
-    #tutPrompt kbd {
-      min-width: 26px;
-      height: 26px;
-      padding: 0 7px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font: 12px var(--game-font-ui);
-      color: #0b0d10;
-      background: linear-gradient(180deg, #f3f6f8, #c9d0d6);
-      border-radius: 4px;
-      box-shadow: 0 2px 0 #7f8890, 0 3px 6px rgba(0, 0, 0, 0.5);
-    }
-    #tutPrompt .tp-plus { font-style: normal; color: var(--hud-dim); padding: 0 2px; }
-    #tutPrompt .tp-ico { width: 22px; height: 22px; color: #9fd8ff; display: inline-flex; }
-    #tutPrompt .tp-ico svg { width: 100%; height: 100%; }
-    #tutPrompt .tp-verb { font-size: 12px; letter-spacing: 3px; }
-
-    /* ── End-of-level results card ─────────────────────────────────────────── */
-    #gauntletClear {
-      position: fixed;
-      inset: 0;
-      z-index: 120;
-      display: none;
-      align-items: center;
-      justify-content: center;
-      background: radial-gradient(ellipse at center, rgba(6, 10, 12, 0.55), rgba(2, 4, 6, 0.88));
-      font-family: var(--game-font-ui);
-      color: var(--hud-ink);
-    }
-    #gauntletClear .gc-card {
-      min-width: 360px;
-      padding: 28px 34px 26px;
-      background: linear-gradient(180deg, rgba(18, 23, 28, 0.92), rgba(9, 12, 15, 0.94));
-      border: 1px solid rgba(255, 255, 255, 0.1);
-      border-top: 2px solid #62ffb0;
-      border-radius: 6px;
-      box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
-      text-align: center;
-      animation: gcIn 0.35s cubic-bezier(.2,.8,.2,1);
-    }
-    @keyframes gcIn { from { opacity: 0; transform: translateY(14px) scale(0.98); } }
-    #gauntletClear .gc-kicker { font-size: 11px; letter-spacing: 4px; color: var(--hud-dim); }
-    #gauntletClear .gc-title { font-size: 30px; letter-spacing: 3px; color: #62ffb0; margin: 6px 0 18px; }
-    #gauntletClear .gc-stats { display: flex; justify-content: center; gap: 28px; margin-bottom: 22px; }
-    #gauntletClear .gc-stat b { display: block; font-size: 22px; font-weight: 400; color: #fff; }
-    #gauntletClear .gc-stat span { font-size: 10px; letter-spacing: 2px; color: var(--hud-dim); }
-    #gauntletClear .gc-stat.best b { color: #f2c14e; }
-    #gauntletClear .gc-btns { display: flex; gap: 10px; justify-content: center; }
-    #gauntletClear .overlay-btn { width: auto; min-width: 118px; font-size: 13px; padding: 10px 16px; }
 
     /* Full-screen boot: map gen + asset preload before gameplay */
     #gameBootOverlay {
@@ -1940,60 +1500,6 @@
         );
     }
   
-    /* ── Inventory / Hotbar ─────────────────────────────────────────────────── */
-    /* v4: the hotbar is no longer permanently parked at the bottom of the screen. It sits
-       just off-frame and slides up whenever the player switches (or tries to switch) weapons,
-       then drops back down. JS drives the transform/opacity; the transition lives here. */
-    #invBar {
-      font-family: 'Audiowide', sans-serif;
-      transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
-      will-change: transform, opacity;
-    }
-    .inv-slot {
-      position: relative;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      cursor: pointer;
-      border-radius: 6px 6px 0 0;
-      background: rgba(8,10,16,0.82);
-      border: 1.5px solid rgba(255,255,255,0.10);
-      border-bottom: none;
-      padding: 3px 3px 0 3px;
-      transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
-      flex-shrink: 0;
-    }
-    .inv-slot:hover { border-color: rgba(255,255,255,0.28); background: rgba(20,24,34,0.88); }
-    .inv-slot.inv-active {
-      transform: translateY(-7px) scale(1.18);
-      border-color: rgba(120,200,255,0.75);
-      background: rgba(20,40,70,0.92);
-      box-shadow: 0 0 12px rgba(80,160,255,0.35), 0 -2px 8px rgba(80,160,255,0.15);
-      z-index: 2;
-    }
-    .inv-slot.inv-active .inv-key { color: #7ec8ff; }
-    .inv-slot.inv-locked { opacity: 0.32; pointer-events: none; }
-    .inv-slot canvas { display: block; image-rendering: pixelated; }
-    .inv-key {
-      font-size: 8px;
-      color: rgba(255,255,255,0.45);
-      letter-spacing: 0.5px;
-      margin-bottom: 2px;
-      line-height: 1;
-    }
-    .inv-name {
-      font-size: 7px;
-      color: rgba(255,255,255,0.40);
-      letter-spacing: 0.3px;
-      margin-top: 2px;
-      margin-bottom: 4px;
-      white-space: nowrap;
-      overflow: hidden;
-      max-width: 70px;
-      text-align: center;
-    }
-    .inv-slot.inv-active .inv-name { color: rgba(180,220,255,0.75); }
-
     /* Hotbar settings drag-to-reorder */
     .hb-order-slot {
       display: flex;
@@ -2156,7 +1662,8 @@
     #needleHud.nh-inject .nh-label { color: #88ccff; text-shadow: 0 0 6px #88ccff88; }
     #needleHud.nh-inject .nh-bar-fill { background: #88ccff; }
 </style>
-  <link rel="stylesheet" href="interface.css?v=30-menu-route-connector">
+  <link rel="stylesheet" href="interface.css?v=20261207-hud-v1">
+  <link rel="stylesheet" href="hud.css?v=20261207-hud-v1">
   <script>
     (function () {
       function normBase(b) {
@@ -2427,7 +1934,6 @@
     </main>
   </div>
 
-  <div id="gauntletObjective" hidden></div>
   <div id="app"></div>
   <div id="gameBootOverlay" aria-live="polite" aria-busy="true" style="display:none;">
     <div class="game-boot-spinner" role="status" data-i18n-aria-label="ariaLoading" aria-label="Loading"></div>
@@ -2445,8 +1951,9 @@
     <div class="nh-label" id="needleLabel" data-i18n="needleHudReady">Q · Speed Needle</div>
     <div class="nh-bar-wrap"><div class="nh-bar-fill" id="needleBarFill"></div></div>
   </div>
-  <div id="questHud" style="position:fixed;bottom:60px;left:14px;z-index:46;pointer-events:none;font-family:var(--game-font-ui);font-size:13px;color:rgba(255,255,255,0.85);text-shadow:0 1px 4px rgba(0,0,0,0.9);line-height:1.5;display:none;background:rgba(0,0,0,0.35);padding:6px 12px;border-radius:6px;"></div>
-  <div class="hud" id="hud"></div>
+  <div id="questHud"></div>
+  <div class="hud" id="hud" aria-live="polite"></div>
+  <div id="hudControls" aria-hidden="true"></div>
   <div id="trainingScoreboard" aria-live="polite">
     <h3 id="trainingScoreTitle" data-i18n="trainingScoreTitle">TRAINING</h3>
     <div class="train-row"><span id="trainingLblYou">You</span><b id="trainYouPts">0</b></div>
@@ -2457,19 +1964,27 @@
     <div class="train-row"><span id="trainingLblLeg">Legs</span><b id="trainYouLeg">0</b></div>
     <div class="train-row"><span id="trainingLblAcc">Accuracy</span><b id="trainYouAcc">—</b></div>
   </div>
-  <div id="fpsOverlay" style="position:fixed;top:10px;right:14px;z-index:45;pointer-events:none;text-align:right;font-family:var(--game-font-ui);font-size:13px;color:rgba(245,248,255,0.92);text-shadow:0 1px 5px rgba(0,0,0,0.85);line-height:1.4;">
-    <div id="fpsValue">— FPS</div>
-    <div id="fpsChatHint" style="opacity:0.72;font-size:11px;margin-top:3px;letter-spacing:0.02em;" data-i18n="hudHelpChat">Press T to chat</div>
-    <div id="fpsHintFlash" style="opacity:0.72;font-size:11px;margin-top:3px;letter-spacing:0.02em;" data-i18n="hudHelpLight">Press L to toggle light &amp; flashlight</div>
+  <div id="fpsOverlay">
+    <div id="fpsValue"><b>—</b> FPS</div>
+    <div id="fpsChatHint" class="fps-hint"></div>
+    <div id="fpsHintFlash" class="fps-hint"></div>
   </div>
-  <div id="cameraRecordOSD" aria-hidden="true">
-    <span class="camera-record-state"><i></i>REC</span>
-    <span class="camera-record-mode">HD&nbsp;·&nbsp;60</span>
+  <div id="hudTop">
+    <div id="cameraRecordOSD" aria-hidden="true">
+      <span class="camera-record-state"><i></i>REC</span>
+      <span class="camera-record-mode">HD&nbsp;·&nbsp;60</span>
+    </div>
+    <div id="gauntletObjective" role="status" hidden>
+      <span class="obj-text" id="gauntletObjectiveText"></span>
+      <span class="obj-dist" id="gauntletObjectiveDist"></span>
+      <div class="obj-bar" id="gauntletObjectiveBar"><i></i></div>
+    </div>
+    <div id="bossBars" aria-live="polite"></div>
   </div>
-  <div class="hint" id="hint" data-i18n="hintClick">Click anywhere</div>
+  <div class="hint" id="hint"><span class="hint-mouse" aria-hidden="true"><i></i></span><span class="hint-body"><b id="hintText" data-i18n="hintClick">Click anywhere</b><small id="hintSub" data-i18n="hintClickSub">to take control</small></span></div>
   <div id="impactFx" aria-hidden="true" hidden><div class="impact-vignette"></div><canvas></canvas></div>
   <div class="blind-text" id="blindText" data-i18n="hudSlowed" aria-hidden="true">IMMOBILIZED</div>
-  <div class="crosshair" id="crosshair"></div>
+  <div class="crosshair" id="crosshair"><i class="ch-t"></i><i class="ch-b"></i><i class="ch-l"></i><i class="ch-r"></i><i class="ch-dot"></i></div>
   <div id="amrScopeOverlay" class="amr-scope-overlay" aria-hidden="true"></div>
   <div id="medkitReticle" class="medkit-reticle hidden" aria-hidden="true">
     <svg width="120" height="120" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
@@ -2493,7 +2008,7 @@
     </svg>
     <span class="medkit-hold-txt" data-i18n="medkitHold">HOLD F</span>
   </div>
-  <div class="hitmarker" id="hitmarker"></div>
+  <div class="hitmarker" id="hitmarker"><i></i><i></i><i></i><i></i></div>
   <div id="combatFeedback"></div>
   <div id="bossShakeBar" style="position:fixed;bottom:88px;left:50%;transform:translateX(-50%);display:none;width:240px;pointer-events:none;z-index:40;font-family:'Audiowide',sans-serif;">
     <div data-i18n="bossShakeLabel" style="font-size:9px;color:#aaa;text-align:center;margin-bottom:3px;letter-spacing:1px;opacity:0.8;">━ SHAKE CYCLE ━</div>
@@ -2505,13 +2020,18 @@
   </div>
   <div id="deathOverlay" style="position:fixed;inset:0;z-index:50;pointer-events:none;display:none;">
     <div id="deathFade" style="position:absolute;inset:0;background:rgba(0,0,0,0);transition:none;"></div>
-    <div id="deathUI" style="position:absolute;inset:0;display:none;flex-direction:column;justify-content:center;align-items:center;gap:14px;pointer-events:auto;">
-      <div class="intermission-card">
-      <h1 id="deathTitle" data-i18n="deathTitle" style="font-family:'Audiowide',sans-serif;font-size:52px;margin:0 0 6px 0;color:#e53e3e;text-shadow:0 0 30px rgba(229,62,62,0.5);letter-spacing:4px;">DEFEAT</h1>
-      <p id="deathScore" style="font-family:'Audiowide',sans-serif;font-size:16px;margin:0 0 18px 0;opacity:0.8;">Score: 0</p>
-      <button type="button" class="overlay-btn" id="btnDeathRestart" data-i18n="btnRestart">RESTART</button>
-      <button type="button" class="overlay-btn overlay-btn-accent" id="btnDeathSettings" data-i18n="btnSettings">SETTINGS</button>
-      <button type="button" class="overlay-btn" id="btnDeathQuit" data-i18n="btnQuit">QUIT</button>
+    <div id="deathUI" role="dialog" aria-modal="true" aria-labelledby="deathTitle" style="position:absolute;inset:0;display:none;flex-direction:column;justify-content:center;align-items:center;pointer-events:auto;">
+      <div class="dz-card">
+        <div class="dz-kicker" id="deathKicker" data-i18n="deathKicker">Signal lost</div>
+        <h1 id="deathTitle" data-i18n="deathTitle">DEFEAT</h1>
+        <div class="dz-rule"></div>
+        <div class="dz-stats" id="deathStats"></div>
+        <p id="deathScore">Score: 0</p>
+        <div class="dz-actions">
+          <button type="button" class="zn-btn primary" id="btnDeathRestart" data-i18n="btnRestart">RESTART</button>
+          <button type="button" class="zn-btn" id="btnDeathSettings" data-i18n="btnSettings">SETTINGS</button>
+          <button type="button" class="zn-btn danger" id="btnDeathQuit" data-i18n="btnQuit">QUIT</button>
+        </div>
       </div>
     </div>
     <!--
@@ -2522,22 +2042,25 @@
       takes over. Clicking REVIVE launches the configured ad provider and the player
       is restored on ad completion (or after game-ad-duration-ms, whichever is first).
     -->
-    <div id="revivePrompt" style="position:absolute;inset:0;display:none;flex-direction:column;justify-content:center;align-items:center;gap:18px;pointer-events:auto;">
-      <div class="intermission-card">
-        <h1 data-i18n="reviveTitle" style="font-family:'Audiowide',sans-serif;font-size:38px;margin:0;color:#fff;text-shadow:0 0 18px rgba(229,62,62,0.4);letter-spacing:3px;">DEFEATED</h1>
-        <p data-i18n="revivePrompt" style="font-family:'Audiowide',sans-serif;font-size:14px;margin:0 0 4px 0;opacity:0.85;letter-spacing:1px;">WATCH AN AD TO REVIVE</p>
-        <div style="position:relative;width:96px;height:96px;display:flex;align-items:center;justify-content:center;">
-          <svg width="96" height="96" viewBox="0 0 96 96" style="transform:rotate(-90deg);">
-            <circle cx="48" cy="48" r="42" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="6"/>
-            <circle id="reviveRing" cx="48" cy="48" r="42" fill="none" stroke="#4fd1ff" stroke-width="6" stroke-linecap="round" stroke-dasharray="263.89" stroke-dashoffset="0" style="filter:drop-shadow(0 0 6px rgba(79,209,255,0.6));transition:none;"/>
+    <div id="revivePrompt" role="dialog" aria-modal="true" aria-labelledby="reviveTitle" style="position:absolute;inset:0;display:none;flex-direction:column;justify-content:center;align-items:center;pointer-events:auto;">
+      <div class="dz-card">
+        <div class="dz-kicker" data-i18n="deathKicker">Signal lost</div>
+        <h1 class="dz-title" id="reviveTitle" data-i18n="reviveTitle">DEFEATED</h1>
+        <p class="rv-sub" data-i18n="revivePrompt">WATCH AN AD TO REVIVE</p>
+        <div class="rv-ring">
+          <svg width="104" height="104" viewBox="0 0 96 96" aria-hidden="true">
+            <circle cx="48" cy="48" r="42" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="4"/>
+            <circle id="reviveRing" cx="48" cy="48" r="42" fill="none" stroke-width="4" stroke-linecap="round" stroke-dasharray="263.89" stroke-dashoffset="0" style="transition:none;"/>
           </svg>
-          <span id="reviveCountdownNum" style="position:absolute;font-family:'Audiowide',sans-serif;font-size:30px;color:#fff;text-shadow:0 0 10px rgba(79,209,255,0.5);">5</span>
+          <span id="reviveCountdownNum">5</span>
         </div>
-        <button type="button" class="overlay-btn overlay-btn-accent" id="btnReviveWatchAd" style="display:flex;align-items:center;gap:10px;padding:12px 22px;">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
-          <span data-i18n="btnReviveWatchAd">REVIVE</span>
-        </button>
-        <button type="button" class="overlay-btn" id="btnReviveGiveUp" data-i18n="btnGiveUp">GIVE UP</button>
+        <div class="dz-actions">
+          <button type="button" class="zn-btn primary" id="btnReviveWatchAd">
+            <span class="zb-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg></span>
+            <span data-i18n="btnReviveWatchAd">REVIVE</span>
+          </button>
+          <button type="button" class="zn-btn" id="btnReviveGiveUp" data-i18n="btnGiveUp">GIVE UP</button>
+        </div>
       </div>
     </div>
     <!-- AdSense slot container: hidden until the revive flow injects an ad here. -->
@@ -2545,19 +2068,29 @@
       <div id="reviveAdSlotInner" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-family:'Audiowide',sans-serif;color:#fff;letter-spacing:2px;">AD LOADING…</div>
     </div>
   </div>
-  <div id="pauseOverlay" role="dialog" aria-modal="true" aria-labelledby="pauseTitle" style="position:fixed;inset:0;z-index:55;display:none;flex-direction:column;justify-content:center;align-items:center;gap:14px;background:rgba(0,0,0,0.5);">
-    <div class="intermission-card">
-    <h1 id="pauseTitle" data-i18n="pausedTitle" style="font-family:'Audiowide',sans-serif;font-size:48px;margin:0 0 10px 0;color:#fff;letter-spacing:4px;">PAUSED</h1>
-    <button type="button" class="overlay-btn" id="btnResume" data-i18n="btnResume">RESUME</button>
-    <button type="button" class="overlay-btn overlay-btn-accent" id="btnPauseSettings" data-i18n="btnSettings">SETTINGS</button>
-    <button type="button" class="overlay-btn" id="btnPauseRestart" data-i18n="btnRestart" style="display:none;">RESTART</button>
-    <button type="button" class="overlay-btn" id="btnPauseQuit" data-i18n="btnQuit">QUIT</button>
+  <div id="pauseOverlay" role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
+    <div class="po-wrap">
+      <section class="po-main">
+        <div class="po-kicker" id="pauseMode"></div>
+        <h1 id="pauseTitle" data-i18n="pausedTitle">PAUSED</h1>
+        <nav class="po-menu">
+          <button type="button" class="zn-btn primary" id="btnResume" data-i18n="btnResume">RESUME</button>
+          <button type="button" class="zn-btn" id="btnPauseSettings" data-i18n="btnSettings">SETTINGS</button>
+          <button type="button" class="zn-btn" id="btnPauseRestart" data-i18n="btnRestart" style="display:none;">RESTART</button>
+          <button type="button" class="zn-btn danger" id="btnPauseQuit" data-i18n="btnQuit">QUIT</button>
+        </nav>
+        <div class="po-meta" id="pauseMeta"></div>
+      </section>
+      <aside class="po-controls" aria-labelledby="pauseControlsTitle">
+        <h2 id="pauseControlsTitle" data-i18n="hudControlsTitle">CONTROLS</h2>
+        <div id="pauseControls"></div>
+      </aside>
     </div>
   </div>
-  <div id="chatBox" style="position:fixed;bottom:calc(var(--hud-cluster-bottom, 22px) + 112px);left:26px;z-index:46;pointer-events:none;font-family:'Audiowide',sans-serif;display:flex;flex-direction:column;justify-content:flex-end;">
-    <div id="chatMessages" style="display:flex;flex-direction:column;gap:2px;margin-bottom:6px;overflow:hidden;"></div>
-    <div id="chatInputWrap" style="display:none;pointer-events:auto;">
-      <input id="chatInput" type="text" maxlength="200" placeholder="Type a message..." style="font-family:'Audiowide',sans-serif;width:280px;padding:6px 10px;font-size:13px;border:1px solid rgba(79,209,255,0.5);border-radius:6px;background:rgba(13,17,27,0.8);color:#fff;outline:none;">
+  <div id="chatBox">
+    <div id="chatMessages" role="log" aria-live="polite"></div>
+    <div id="chatInputWrap" style="display:none;">
+      <label><span data-i18n="chatSay">SAY</span><input id="chatInput" type="text" maxlength="200" placeholder="Type a message..." data-i18n-placeholder="chatPlaceholder" autocomplete="off"></label>
     </div>
   </div>
   <div id="hitDirContainer" style="position:fixed;inset:0;z-index:35;pointer-events:none;display:flex;justify-content:center;align-items:center;"></div>
@@ -3835,7 +3368,7 @@ if (typeof window !== "undefined") {
     {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.182.0/build/three.module.js"}}
   </script>
   <script type="module" src="js/game-cursor.js?v=1"></script>
-  <script type="module" src="js/main.js?v=20261122-double-movement-gauntlet-gaps-v16"></script>
+  <script type="module" src="js/main.js?v=20261207-hud-v1"></script>
   <footer id="pageFooter" style="position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;align-items:center;gap:16px;padding:10px 14px;background:transparent;backdrop-filter:none;z-index:101;pointer-events:auto;">
     <img src="images/tintly555.png" alt="Tintly555" style="height:28px;width:auto;display:block;opacity:0.75;" />
     <img src="images/jimmyqrg.png" alt="JimmyQrg" style="height:32px;width:auto;display:block;margin-bottom:2px;opacity:0.75;" />

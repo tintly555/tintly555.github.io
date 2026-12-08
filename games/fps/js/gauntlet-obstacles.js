@@ -1,4 +1,4 @@
-import { GAUNTLET_GAP_SCALE } from "./gauntlet-legs.js?v=11-double-gap-layout";
+import { GAUNTLET_GAP_SCALE } from "./gauntlet-legs.js?v=12-simplify";
 
 /*
  * Layouts use X for width, Y for height above the entrance deck, and positive Z
@@ -746,22 +746,15 @@ function expandWalkableGaps(pieces, length) {
       : [Math.max(0, piece.z - piece.d / 2), Math.min(length, piece.z + piece.d / 2)])
     .filter(([start, end]) => end > start)
     .sort((first, second) => first[0] - second[0]);
-  const merged = [];
-  for (const interval of intervals) {
-    const previous = merged[merged.length - 1];
-    if (previous && interval[0] <= previous[1] + 1e-6) previous[1] = Math.max(previous[1], interval[1]);
-    else merged.push(interval.slice());
-  }
+  // One sweep over the sorted walkable spans: anything between the covered reach and the
+  // next span is a gap. With no walkable piece at all, nothing is stretched.
   const gaps = [];
-  if (merged.length && merged[0][0] > 1e-6) gaps.push([0, merged[0][0]]);
-  for (let index = 1; index < merged.length; index++) {
-    if (merged[index][0] > merged[index - 1][1] + 1e-6) {
-      gaps.push([merged[index - 1][1], merged[index][0]]);
-    }
+  let covered = 0;
+  for (const [start, end] of intervals) {
+    if (start > covered + 1e-6) gaps.push([covered, start]);
+    covered = Math.max(covered, end);
   }
-  if (merged.length && length > merged[merged.length - 1][1] + 1e-6) {
-    gaps.push([merged[merged.length - 1][1], length]);
-  }
+  if (intervals.length && length > covered + 1e-6) gaps.push([covered, length]);
   const mapDistance = distance => {
     let added = 0;
     for (const [start, end] of gaps) {

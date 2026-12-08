@@ -2615,6 +2615,43 @@ for (const [locale, strings] of Object.entries(GRAPHICS_CONTROL_STATE_I18N)) {
   _addIfMissing(GAME_I18N[locale], strings);
 }
 
+// In-match interface (hud.css): match card, controls sheet, boss bars, death and pause screens.
+const HUD_V2_I18N = {
+  en: {
+    hintClickSub: "to take control", deathKicker: "Signal lost", hudControlsTitle: "CONTROLS", chatSay: "SAY",
+    chatPlaceholder: "Type a message…", hudMpTagShort: "MP", hudHell: "HELL", hudLblControls: "Controls",
+    hudGrpMove: "Movement", hudGrpCombat: "Combat", hudGrpGear: "Gear", hudGrpSystem: "System",
+    hudBossLabel: "BOSS", hudBossWeak: "Armour broken · ×2 damage", hudBossRage: "Enraged", hudModeBoss: "Boss Fight",
+    hudModeMelee: "MELEE", hudModeHeal: "HEAL", hudModeAuto: "AUTO", hudModePump: "PUMP", hudModeSemi: "SEMI",
+    hudReloading: "Reloading", hudStatTime: "Time", hudStatBosses: "Bosses", hudStatKills: "Kills",
+    hudStatAlive: "Time alive", hudStatStreak: "Streak", hudVictory: "Victory", hudBossHellVictory: "Hell mode · Victory",
+    hudAltLethal: "Lethal drop", hudAltDrop: "Drop", btnRespawn: "RESPAWN",
+  },
+  zh: {
+    hintClickSub: "开始操控", deathKicker: "信号中断", hudControlsTitle: "操作", chatSay: "发言",
+    chatPlaceholder: "输入消息…", hudMpTagShort: "联机", hudHell: "地狱", hudLblControls: "操作说明",
+    hudGrpMove: "移动", hudGrpCombat: "战斗", hudGrpGear: "装备", hudGrpSystem: "系统",
+    hudBossLabel: "BOSS", hudBossWeak: "护甲破裂 · 伤害 ×2", hudBossRage: "狂暴", hudModeBoss: "Boss战",
+    hudModeMelee: "近战", hudModeHeal: "治疗", hudModeAuto: "全自动", hudModePump: "泵动", hudModeSemi: "半自动",
+    hudReloading: "装填中", hudStatTime: "用时", hudStatBosses: "Boss", hudStatKills: "击杀",
+    hudStatAlive: "存活时间", hudStatStreak: "连杀", hudVictory: "胜利", hudBossHellVictory: "地狱模式 · 胜利",
+    hudAltLethal: "致命高度", hudAltDrop: "落差", btnRespawn: "重生",
+  },
+  "zh-Hant": {
+    hintClickSub: "開始操控", deathKicker: "訊號中斷", hudControlsTitle: "操作", chatSay: "發言",
+    chatPlaceholder: "輸入訊息…", hudMpTagShort: "連線", hudHell: "地獄", hudLblControls: "操作說明",
+    hudGrpMove: "移動", hudGrpCombat: "戰鬥", hudGrpGear: "裝備", hudGrpSystem: "系統",
+    hudBossLabel: "BOSS", hudBossWeak: "護甲破裂 · 傷害 ×2", hudBossRage: "狂暴", hudModeBoss: "Boss戰",
+    hudModeMelee: "近戰", hudModeHeal: "治療", hudModeAuto: "全自動", hudModePump: "泵動", hudModeSemi: "半自動",
+    hudReloading: "裝填中", hudStatTime: "用時", hudStatBosses: "Boss", hudStatKills: "擊殺",
+    hudStatAlive: "存活時間", hudStatStreak: "連殺", hudVictory: "勝利", hudBossHellVictory: "地獄模式 · 勝利",
+    hudAltLethal: "致命高度", hudAltDrop: "落差", btnRespawn: "重生",
+  },
+};
+for (const [locale, strings] of Object.entries(HUD_V2_I18N)) {
+  if (GAME_I18N[locale]) _addIfMissing(GAME_I18N[locale], strings);
+}
+
 export function translate(lang, key, fallback = "") {
   const code = GAME_I18N[lang] ? lang : "en";
   const dict = GAME_I18N[code] || GAME_I18N.en;
