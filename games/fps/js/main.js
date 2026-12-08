@@ -4158,6 +4158,161 @@
       });
     }
 
+    /**
+     * Startup preload. The menu, HUD and settings panels paint from very large
+     * textures (button.png alone is ~22 MB), and the audio tracks are 2–11 MB each.
+     * Loading them lazily meant a panel could open — or the player could return to the
+     * menu — before its texture had arrived, so it showed for a moment as a flat,
+     * untextured rectangle. Everything the UI needs is therefore fetched and decoded
+     * while the startup gate is up; later matches only ever read from the HTTP cache.
+     */
+    const STARTUP_PRELOAD_IMAGES = [
+      "images/background.png?v=4x-20261112",
+      "images/button.png?v=4x-20261112",
+      "images/modal-bg.png?v=4x-20261112",
+      "images/bulkhead-key-art.jpg?v=4x-20261112",
+      "images/walls-hd.jpg?v=4x-20261112",
+      "images/water/waternormals.jpg?v=4x-20261112",
+      "images/maps/crossfire.jpg",
+      "images/maps/crossfire_grid.jpg",
+      "images/maps/pvp_ruins.jpg",
+      "images/maps/pvp_town.jpg",
+      "images/logo.svg",
+      "images/icon.svg",
+      "images/tintly555.png",
+      "images/jimmyqrg.png",
+      "images/cursor-1x.png",
+      "images/cursor-2x.png",
+      "images/cursor-hover-1x.png",
+      "images/cursor-hover-2x.png",
+      "images/mouse.png",
+      "images/mouse-hover.png",
+    ];
+
+    // The menu's own track blocks with the textures. The per-mode soundtracks and SFX are
+    // ~40 MB that a solo player may never use, so they are prefetched once the menu is up
+    // (see prefetchDeferredAudio) instead of holding the loader closed.
+    const STARTUP_PRELOAD_AUDIO = ["media/menu.mp3"];
+
+    const STARTUP_DEFERRED_AUDIO = [
+      "media/pvp.mp3",
+      "media/zombie-arena.mp3",
+      "media/boss.mp3",
+      "media/boss-hell.mp3",
+      "media/g-factory.mp3",
+      "media/g-highwind.mp3",
+      "media/g-sandy.mp3",
+      "media/g-sandywind.mp3",
+      "media/g-uneasylight.mp3",
+      "media/g-winter.mp3",
+      "media/dash.ogg",
+      "media/flashlight.ogg",
+      "media/knife.ogg",
+      "media/medpack.ogg",
+      "media/medpack-5s.ogg",
+      "media/medpack-8s.ogg",
+    ];
+
+    const startupGateFill = document.getElementById("startupGateFill");
+    const startupGatePct = document.getElementById("startupGatePct");
+    const startupGateLabel = document.getElementById("startupGateLabel");
+    const startupGateSkip = document.getElementById("startupGateSkip");
+
+    function setStartupProgress(done, total, label) {
+      const p = total > 0 ? Math.min(1, done / total) : 0;
+      if (startupGateFill) startupGateFill.style.width = `${(p * 100).toFixed(1)}%`;
+      if (startupGatePct) startupGatePct.textContent = `${Math.round(p * 100)}%`;
+      if (label && startupGateLabel) startupGateLabel.textContent = label;
+    }
+
+    /** Try each asset-base candidate in turn, like the other boot preloads. */
+    function preloadStartupImage(rel) {
+      return new Promise((resolve) => {
+        const urls = assetUrlList(rel);
+        let i = 0;
+        const next = () => {
+          if (i >= urls.length) { resolve(false); return; }
+          const img = new Image();
+          img.decoding = "async";
+          img.onload = () => {
+            // decode() moves the work off the first paint, so the texture is already
+            // rasterised when the menu (or the pause panel) asks for it.
+            if (typeof img.decode === "function") img.decode().then(() => resolve(true), () => resolve(true));
+            else resolve(true);
+          };
+          img.onerror = () => { i++; next(); };
+          img.src = urls[i];
+        };
+        next();
+      });
+    }
+
+    function preloadStartupAudio(rel, lowPriority = false) {
+      return new Promise((resolve) => {
+        const urls = assetUrlList(rel);
+        let i = 0;
+        const next = () => {
+          if (i >= urls.length) { resolve(false); return; }
+          fetch(urls[i], {
+            cache: "force-cache",
+            credentials: "same-origin",
+            priority: lowPriority ? "low" : "auto",
+          })
+            .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+            .then(() => resolve(true))
+            .catch(() => { i++; next(); });
+        };
+        next();
+      });
+    }
+
+    /** Warm the remaining soundtracks once the menu is usable; two at a time. */
+    let deferredAudioStarted = false;
+    function prefetchDeferredAudio() {
+      if (deferredAudioStarted) return;
+      deferredAudioStarted = true;
+      const queue = [...STARTUP_DEFERRED_AUDIO];
+      const pump = () => {
+        const rel = queue.shift();
+        if (!rel) return;
+        preloadStartupAudio(rel, true).then(pump);
+      };
+      pump();
+      pump();
+    }
+
+    let startupAssetsPromise = null;
+    function preloadStartupAssets() {
+      if (startupAssetsPromise) return startupAssetsPromise;
+      const imageCount = STARTUP_PRELOAD_IMAGES.length;
+      const total = imageCount + STARTUP_PRELOAD_AUDIO.length;
+      let done = 0;
+      const step = () => {
+        done++;
+        // Textures paint the UI, so they go first; the label follows the phase.
+        const label = done < imageCount
+          ? tr("startupLoadingTextures", "Loading textures…")
+          : tr("startupLoadingAudio", "Loading audio…");
+        setStartupProgress(done, total, label);
+      };
+      const jobs = [];
+      for (const rel of STARTUP_PRELOAD_IMAGES) {
+        jobs.push(preloadStartupImage(rel).then(() => { step(); }));
+      }
+      for (const rel of STARTUP_PRELOAD_AUDIO) {
+        jobs.push(preloadStartupAudio(rel).then(() => { step(); }));
+      }
+      setStartupProgress(0, total, tr("startupLoadingTextures", "Loading textures…"));
+      // A stalled asset must never lock the game; after a minute the gate lifts anyway.
+      startupAssetsPromise = Promise.race([
+        Promise.all(jobs),
+        new Promise((resolve) => setTimeout(resolve, 60000)),
+      ]).then(() => {
+        setStartupProgress(total, total, tr("startupReady", "Ready"));
+      });
+      return startupAssetsPromise;
+    }
+
     function waitForMenuImage(img, timeoutMs = 8000) {
       return new Promise((resolve) => {
         let settled = false;
@@ -4183,6 +4338,15 @@
       });
     }
 
+    function liftStartupGate() {
+      document.body.classList.add("menu-ready");
+      if (menuStartupGate) {
+        menuStartupGate.setAttribute("aria-busy", "false");
+        setTimeout(() => menuStartupGate.remove(), 240);
+      }
+      prefetchDeferredAudio();
+    }
+
     async function revealMenuWhenReady(uiLayersReady) {
       const menuImages = [...document.querySelectorAll("#menu img, #pageFooter img, #menuBg")];
       await Promise.all([
@@ -4190,9 +4354,16 @@
         menuBackdropLoaded,
         Promise.all(menuImages.map((img) => waitForMenuImage(img))),
         document.fonts?.ready || Promise.resolve(),
+        preloadStartupAssets(),
       ]);
-      document.body.classList.add("menu-ready");
-      if (menuStartupGate) setTimeout(() => menuStartupGate.remove(), 240);
+      liftStartupGate();
+    }
+
+    // A slow connection should never trap the player on the loader: offer a way past it
+    // after a few seconds. The preload keeps running in the background either way.
+    if (startupGateSkip) {
+      setTimeout(() => { startupGateSkip.hidden = false; }, 6000);
+      startupGateSkip.addEventListener("click", () => liftStartupGate());
     }
 
     function tryLoadWallsTexture(urls, index) {
@@ -26751,8 +26922,17 @@
 
     btnPvpMapBack.addEventListener("click", () => showMenuPanel("menuStart"));
 
+    function roomRequestPayload(name) {
+      // The relay knows two PVP maps; the other two are named by the share code like the rest.
+      return {
+        mode: _pendingServerMode,
+        map: pendingLobbyMode === "crossfire" && !(PENDING_PVP_MAP === "crossfire" || PENDING_PVP_MAP === "crossfire_grid") ? "crossfire" : lobbyMapFromPending(),
+        bosses: BOSS_FIGHT_COUNT, hell: BOSS_HELL_MODE, name,
+      };
+    }
+
     /** Emit a lobby room request only after the player has supplied a name. */
-    function emitRoomRequest(eventName, name) {
+    function emitRoomRequest(eventName, name, opts = {}) {
       clearLobbyErr();
       if (!pendingLobbyMode) {
         nameModal.style.display = "none";
@@ -26764,36 +26944,46 @@
       // The relay only knows predefined modes; the chosen map travels in the share code we hand
       // back, so a friend who joins by that code lands on the same map.
       _pendingServerMode = relayModeFor(pendingLobbyMode);
-      socket.emit(eventName, {
-        // The relay knows two PVP maps; the other two are named by the share code like the rest.
-        mode: _pendingServerMode, map: pendingLobbyMode === "crossfire" && !(PENDING_PVP_MAP === "crossfire" || PENDING_PVP_MAP === "crossfire_grid") ? "crossfire" : lobbyMapFromPending(),
-        bosses: BOSS_FIGHT_COUNT, hell: BOSS_HELL_MODE, name,
-      }, (res) => {
+      const gauntletQuickplay = pendingLobbyMode === "gauntlet-party" && eventName === "quickplay";
+      socket.emit(eventName, roomRequestPayload(name), (res) => {
+        const closeNameModal = () => {
+          nameModal.style.display = "none";
+          pendingNameAction = null;
+          btnNameOk.disabled = false;
+        };
+        // QUICK PLAY for a gauntlet party has nothing to join unless another party is open.
+        // Instead of sending the player back to CREATE A ROOM, open one here and drop them in,
+        // so the button always ends in a game.
+        const openPartyRoomInstead = () => {
+          if (opts.afterCreate) {
+            closeNameModal();
+            showLobbyErr(tr("mpNoGauntletRoom", "No multiplayer gauntlet game is open right now. Create a room instead."));
+            return;
+          }
+          if (nameError) nameError.textContent = "";
+          emitRoomRequest("createRoom", name, { afterCreate: true });
+        };
         if (res == null) {
+          if (gauntletQuickplay) { openPartyRoomInstead(); return; }
           if (nameError) nameError.textContent = tr("mpNoServerAck", "No response from server.");
           btnNameOk.disabled = false;
           return;
         }
         const norm = normalizeMatchAck(res);
         if (norm.error) {
-          nameModal.style.display = "none";
-          pendingNameAction = null;
-          btnNameOk.disabled = false;
+          if (gauntletQuickplay) { openPartyRoomInstead(); return; }
+          closeNameModal();
           showLobbyErr(norm.error);
           return;
         }
         // A multiplayer quick play must land in a gauntlet room. The relay only knows "crossfire"
-        // rooms, so if it matched us into a PVP room, refuse rather than start a mismatched run.
-        if (pendingLobbyMode === "gauntlet-party" && eventName === "quickplay" && norm.map && norm.map !== "gauntlet_party") {
-          nameModal.style.display = "none";
-          pendingNameAction = null;
-          btnNameOk.disabled = false;
-          showLobbyErr(tr("mpNoGauntletRoom", "No multiplayer gauntlet game is open right now. Create a room instead."));
+        // rooms, so if it matched us into a PVP room we would start a mismatched run — build our
+        // own party room instead.
+        if (gauntletQuickplay && norm.map && norm.map !== "gauntlet_party") {
+          openPartyRoomInstead();
           return;
         }
-        nameModal.style.display = "none";
-        pendingNameAction = null;
-        btnNameOk.disabled = false;
+        closeNameModal();
         beginMultiplayerGame(norm.map || lobbyMapFromPending(), norm);
       });
     }

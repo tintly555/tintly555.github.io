@@ -381,7 +381,8 @@
       text-shadow: 0 2px 16px rgba(0, 0, 0, 0.65);
     }
 
-    /* Opaque startup cover: the menu is revealed only after its first complete frame. */
+    /* Opaque startup cover: the menu is revealed only after every texture and the
+       audio set are downloaded, so no panel paints untextured later in a match. */
     #menuStartupGate {
       position: fixed;
       inset: 0;
@@ -391,12 +392,70 @@
       visibility: visible;
       pointer-events: auto;
       transition: opacity 180ms ease, visibility 0s linear 180ms;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #e8eefc;
+      font-family: Barlow, "Noto Sans", system-ui, sans-serif;
     }
     body.menu-ready #menuStartupGate {
       opacity: 0;
       visibility: hidden;
       pointer-events: none;
     }
+    .startup-gate-inner {
+      width: min(420px, 76vw);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      text-align: center;
+    }
+    .startup-gate-title {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.42em;
+      text-transform: uppercase;
+      color: rgba(232, 238, 252, 0.72);
+    }
+    .startup-gate-bar {
+      position: relative;
+      height: 3px;
+      background: rgba(232, 238, 252, 0.12);
+      overflow: hidden;
+    }
+    #startupGateFill {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 0%;
+      background: linear-gradient(90deg, #4fd1ff, #9fe8ff);
+      box-shadow: 0 0 12px rgba(79, 209, 255, 0.7);
+      transition: width 160ms ease-out;
+    }
+    .startup-gate-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 11px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: rgba(232, 238, 252, 0.55);
+    }
+    #startupGatePct { color: rgba(232, 238, 252, 0.9); font-variant-numeric: tabular-nums; }
+    #startupGateSkip {
+      align-self: center;
+      margin-top: 6px;
+      padding: 8px 18px;
+      border: 1px solid rgba(232, 238, 252, 0.24);
+      border-radius: 3px;
+      background: transparent;
+      color: rgba(232, 238, 252, 0.7);
+      font: 700 11px/1 Barlow, system-ui, sans-serif;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+    #startupGateSkip[hidden] { display: none; }
+    #startupGateSkip:hover { border-color: rgba(79, 209, 255, 0.75); color: #fff; }
 
     /* Full-screen WebGL wall (same texture + Lambert as in-game); sits under #menu */
     #menuWallBackdrop {
@@ -1794,7 +1853,18 @@
   </script>
 </head>
 <body>
-  <div id="menuStartupGate" aria-hidden="true"></div>
+  <noscript><style>#menuStartupGate { display: none; }</style></noscript>
+  <div id="menuStartupGate" role="status" aria-live="polite" aria-busy="true">
+    <div class="startup-gate-inner">
+      <div class="startup-gate-title">Zone No Light</div>
+      <div class="startup-gate-bar"><div id="startupGateFill"></div></div>
+      <div class="startup-gate-row">
+        <span id="startupGateLabel" data-i18n="startupLoadingTextures">Loading textures…</span>
+        <span id="startupGatePct">0%</span>
+      </div>
+      <button type="button" id="startupGateSkip" hidden>Skip</button>
+    </div>
+  </div>
   <canvas id="menuWallBackdrop" aria-hidden="true"></canvas>
   <img id="menuBg" alt="" aria-hidden="true" src="images/bulkhead-key-art.jpg?v=4x-20261112" fetchpriority="high" />
   <div id="menu" class="menu">
