@@ -5,7 +5,7 @@
  * course never disposes them. Per-piece materials (anything the runtime recolours) are
  * created fresh and disposed with the piece.
  */
-import { fbm } from "./gauntlet-surfaces.js?v=3";
+import { fbm } from "./gauntlet-surfaces.js?v=20261220-court-v3";
 
 const TAU = Math.PI * 2;
 const cache = new Map();

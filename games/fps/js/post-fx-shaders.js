@@ -161,18 +161,23 @@ export const METER = `
   void main(){
     vec3 col=texture2D(tScene,vUv).rgb;
     float l=max(.002,dot(col,vec3(.2126,.7152,.0722)));
-    gl_FragColor=vec4(clamp((log2(l)+8.)/12.,0.,1.),0.,0.,1.);
+    gl_FragColor=vec4(clamp((log2(l)+8.)/12.,0.,1.),smoothstep(1.,4.,l),0.,1.);
   }
 `;
 
 export const ADAPT = `
   uniform sampler2D tMeter,tPrevious;
-  uniform float uDelta,uReset;
+  uniform float uDelta,uReset,uHighlightGuard;
   void main(){
-    float logAverage=textureLod(tMeter,vec2(.5),5.).r*12.-8.;
+    vec2 meter=textureLod(tMeter,vec2(.5),5.).rg;
+    float logAverage=meter.r*12.-8.;
     // Meter the whole frame around middle gray: brighter average luminance must
     // produce a smaller exposure multiplier; darker luminance must produce a larger one.
     float target=clamp(exp2(-2.473931-logAverage),.12,1.7);
+    // A small luminous strip against a dark ceiling hardly changes the log mean.
+    // Also meter the proportion of bright pixels before the bloom pass.
+    float coverage = smoothstep(.004,.09,meter.g) * uHighlightGuard;
+    target = min(target, mix(1.7,.38,coverage));
     float prev=texture2D(tPrevious,vec2(.5)).r;
     // Let exposure settle gently as the view moves between lamps and darker spaces.
     // Darkening stays quicker than brightening so a bright frame cannot wash out the scene.

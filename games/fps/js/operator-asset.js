@@ -9,7 +9,7 @@ const v = () => new THREE.Vector3();
 const q = () => new THREE.Quaternion();
 const scenePoint = v(), targetWrist = v(), targetElbow = v(), shoulderPoint = v(), endDirection = v(), pole = v();
 const jointPosition = v(), oldDirection = v(), newDirection = v(), jointWorld = q(), parentWorld = q(), handWorld = q();
-const crouchRotation = q(), airRotation = q();
+const forwardAxis = v(), ankle = v(), footWorld = q(), lean = q(), localX = v().set(1, 0, 0);
 let pending, asset;
 
 function boneAliases(scene) {
@@ -163,6 +163,11 @@ function solveArm(rig, side, wrist, elbowHint, wristRotation) {
   const { bones } = rig;
   const upper = bones[side + "Arm"], forearm = bones[side + "ForeArm"], hand = bones[side + "Hand"];
   if (!upper || !forearm || !hand) return;
+  solveLimb(upper, forearm, hand, wrist, elbowHint, wristRotation);
+}
+
+// Solve in world units. Imported bones do not share the avatar's local axes.
+function solveLimb(upper, forearm, hand, wrist, elbowHint, wristRotation) {
   upper.getWorldPosition(shoulderPoint);
   forearm.getWorldPosition(jointPosition);
   const upperLength = shoulderPoint.distanceTo(jointPosition);
@@ -203,19 +208,35 @@ export function animateImportedOperator(rp, dt, now, aim) {
   for (const [bone, position] of rig.bindPositions) bone.position.copy(position);
   rig.mixer.update(dt);
   const crouch = THREE.MathUtils.clamp(rp.crouchAmt || 0, 0, 1);
-  rig.bones.Hips.position.y -= .17 * crouch;
-  for (const side of sides) {
-    const thigh = rig.bones[side + "UpLeg"], calf = rig.bones[side + "Leg"];
-    if (thigh && calf) {
-      crouchRotation.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -.34 * crouch);
-      airRotation.setFromAxisAngle(new THREE.Vector3(1, 0, 0), airborne ? -.12 : 0);
-      thigh.quaternion.multiply(crouchRotation).multiply(airRotation);
-      crouchRotation.setFromAxisAngle(new THREE.Vector3(1, 0, 0), .72 * crouch);
-      airRotation.setFromAxisAngle(new THREE.Vector3(1, 0, 0), airborne ? .28 : 0);
-      calf.quaternion.multiply(crouchRotation).multiply(airRotation);
-    }
-  }
+  // Save the animated ankle positions before lowering the body. Move the
+  // rig root in metres, then flex each knee forward and plant the same foot.
+  rig.root.position.set(0, 0, 0);
   rig.root.updateWorldMatrix(true, true);
+  if (crouch > 0 && rig.bones.LeftFoot && rig.bones.RightFoot) {
+    const feet = rig.feet ||= sides.map(() => ({ at: v(), rotation: q() }));
+    for (const [i, side] of sides.entries()) {
+      const foot = rig.bones[side + "Foot"];
+      foot.getWorldPosition(feet[i].at);
+      foot.getWorldQuaternion(feet[i].rotation);
+    }
+    rig.root.position.set(0, -.56 * crouch, -.17 * crouch);
+    const spine = rig.bones.Spine;
+    if (spine) {
+      // Tilt toward the weapon around the operator's right axis.
+      spine.parent.getWorldQuaternion(parentWorld).invert();
+      rp.group.getWorldQuaternion(jointWorld);
+      forwardAxis.copy(localX).applyQuaternion(jointWorld).applyQuaternion(parentWorld);
+      spine.quaternion.premultiply(lean.setFromAxisAngle(forwardAxis, .32 * crouch));
+    }
+    rig.root.updateWorldMatrix(true, true);
+    forwardAxis.set(0, 0, 1).transformDirection(rig.root.matrixWorld);
+    for (const [i, side] of sides.entries()) {
+      const upper = rig.bones[side + "UpLeg"], shin = rig.bones[side + "Leg"];
+      upper.getWorldPosition(ankle).addScaledVector(forwardAxis, .6);
+      solveLimb(upper, shin, rig.bones[side + "Foot"], feet[i].at, ankle, feet[i].rotation);
+    }
+    rig.root.updateWorldMatrix(false, true);
+  }
   if (!rp.primarySocket) return;
   const sockets = [rp.primarySocket, rp.supportSocket?.visible ? rp.supportSocket : null];
   const armLengths = rig.armLengths ||= sides.map(side => {

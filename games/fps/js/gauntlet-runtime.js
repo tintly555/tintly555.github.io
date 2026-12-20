@@ -1,5 +1,5 @@
 import { makeGauntletObstacle } from "./gauntlet-obstacles.js?v=23-simplify";
-import { createGauntletArt } from "./gauntlet-art.js?v=22-glass-catwalk-grounded-field";
+import { createGauntletArt } from "./gauntlet-art.js?v=20261220-court-v3";
 
 const EYE_HEIGHT = 1.65;
 const PLAYER_RADIUS = .34;

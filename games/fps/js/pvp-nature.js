@@ -8,7 +8,7 @@
  * roots, forks into limbs, and carries clumps of leaves — never a cone.
  */
 import { mergeGeometries } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/BufferGeometryUtils.js";
-import { fbm, rngFor } from "./gauntlet-surfaces.js?v=3";
+import { fbm, rngFor } from "./gauntlet-surfaces.js?v=20261220-court-v3";
 import { TEMPLE_WATER_GLSL, TEMPLE_WATER_Y, templeWaterBank, templeWaterGeometry } from "./water-shape.js";
 import { makeFoliageFx, enhanceFoliage } from "./foliage-realism.js?v=20261117-foliage-backlit-v5";
 
@@ -848,9 +848,10 @@ export function createNature(THREE) {
     let m;
     if (name === "leaf") m = enhanceFoliage(windify(new THREE.MeshStandardMaterial({ map: leafAtlas(), alphaTest: 0.5, side: THREE.DoubleSide, vertexColors: true, roughness: 0.78, metalness: 0 }), 0.06, 2), THREE, leafFx, { kind: "leaf", cellRows: 2, cellCols: 2 });
     else if (name === "ground") m = enhanceFoliage(windify(new THREE.MeshStandardMaterial({ map: groundAtlas(), alphaTest: 0.5, side: THREE.DoubleSide, vertexColors: true, roughness: 0.85, metalness: 0 }), 0.05), THREE, leafFx, { kind: "ground", cellRows: 1, cellCols: 2 });
-    else if (name === "cactus") m = new THREE.MeshStandardMaterial({ map: canvasTexture("cactus", 64, 128, (g, W, H) => {
+    else if (name === "cactus") m = new THREE.MeshStandardMaterial({ map: canvasTexture("cactus-v2", 64, 128, (g, W, H) => {
+      // Saguaro skin is a dusty grey-green, darker in the grooves between the ribs.
       const rnd = rngFor(8);
-      for (let x = 0; x < W; x++) { const rib = 0.5 + 0.5 * Math.cos(x / W * TAU * 8); g.fillStyle = `rgb(${52 + rib * 34 | 0},${98 + rib * 52 | 0},${54 + rib * 24 | 0})`; g.fillRect(x, 0, 1, H); }
+      for (let x = 0; x < W; x++) { const rib = Math.pow(0.5 + 0.5 * Math.cos(x / W * TAU * 8), 0.7); g.fillStyle = `rgb(${62 + rib * 46 | 0},${76 + rib * 52 | 0},${54 + rib * 36 | 0})`; g.fillRect(x, 0, 1, H); }
       for (let y = 4; y < H; y += 7) for (let r = 0; r < 8; r++) { const x = (r + 0.5) / 8 * W; g.fillStyle = "rgba(235,225,180,.85)"; g.fillRect(x - 1, y + (rnd() - 0.5) * 2, 2, 1.5); g.fillStyle = "rgba(235,225,180,.45)"; g.fillRect(x - 3, y + 1, 1, 1); g.fillRect(x + 2, y + 1, 1, 1); }
     }, { repeat: true }), roughness: 0.85, metalness: 0, vertexColors: true });
     else if (name === "bark") m = new THREE.MeshStandardMaterial({ map: barkTexture(), roughness: 0.95, metalness: 0, vertexColors: true });
@@ -1535,6 +1536,7 @@ const float PHASE[10] = float[10](${waves.map(([,,,, ph]) => ph.toFixed(5)).join
   }
 
   // ── Sky ──────────────────────────────────────────────────────────────────────────
+  const SKY_ORDER = 1e6;
   const SKY_VERT = `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 p = modelViewMatrix * vec4(position, 0.0); gl_Position = (projectionMatrix * vec4(p.xyz, 1.0)).xyww; }`;
   const SKY_FRAG = `
     varying vec3 vDir;
@@ -1649,7 +1651,8 @@ const float PHASE[10] = float[10](${waves.map(([,,,, ph]) => ph.toFixed(5)).join
       },
     });
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), m);
-    mesh.frustumCulled = false; mesh.raycast = () => {}; mesh.renderOrder = -1000;
+    // Drawn after the opaque scene (pinned to the far plane), so the depth test skips every pixel already covered.
+    mesh.frustumCulled = false; mesh.raycast = () => {}; mesh.renderOrder = SKY_ORDER;
     return mesh;
   }
 
@@ -1658,11 +1661,14 @@ const float PHASE[10] = float[10](${waves.map(([,,,, ph]) => ph.toFixed(5)).join
     varying vec3 vDir;
     uniform vec3 uSun, uPlanet;
     uniform float uTime, uRadius;
+    uniform mat3 uSpin;
+    uniform sampler2D uEarth;
     float hash(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
     float noise(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
       return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
                  mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z); }
     float fbm(vec3 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 6; i++) { s += a * noise(p); p = p * 2.07 + 3.1; a *= 0.5; } return s; }
+    float fbm3(vec3 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 3; i++) { s += a * noise(p); p = p * 2.07 + 3.1; a *= 0.5; } return s * 1.143; }
     vec3 stars(vec3 d, float scale, float density, float size){
       vec3 p = d * scale, id = floor(p), f = fract(p) - 0.5;
       float h = hash(id);
@@ -1674,7 +1680,10 @@ const float PHASE[10] = float[10](${waves.map(([,,,, ph]) => ph.toFixed(5)).join
       return mix(vec3(1.0), tint, 0.65) * k;
     }
     void main(){
-      vec3 d = normalize(vDir), sun = normalize(uSun), pl = normalize(uPlanet);
+      vec3 d0 = normalize(vDir), sun = normalize(uSun), pl = normalize(uPlanet);
+      // A spinning station turns the stars and the planet past its windows (uSpin); the sun stays put (it is on the
+      // spin axis, or the image in the station's mirror), so it is drawn from the unturned direction.
+      vec3 d = normalize(uSpin * d0);
       vec3 col = vec3(0.004, 0.006, 0.012);
       // Milky way: a band of mottled glow with dark dust lanes.
       vec3 axis = normalize(vec3(0.35, 0.8, -0.25));
@@ -1684,54 +1693,121 @@ const float PHASE[10] = float[10](${waves.map(([,,,, ph]) => ph.toFixed(5)).join
       col += vec3(0.1, 0.06, 0.05) * band * pow(fbm(d * 3.0), 3.0) * 0.8;
       col += stars(d, 70.0, 0.9, 0.18) * 1.7 + stars(d, 140.0, 0.93, 0.14) * 1.3 + stars(d, 300.0, 0.95, 0.22) * 0.9 + stars(d, 28.0, 0.985, 0.2) * 3.2;
       col += stars(d, 120.0, 0.9, 0.2) * band * 1.4;
-      // The planet: ray against a sphere sat in front of the camera.
-      float D = 20.0, rr = D * sin(uRadius);
+      // The planet: ray against a sphere sat in front of the camera, inside a thin shell of air (100 km on 6371).
+      float D = 20.0, rr = D * sin(uRadius), Ha = rr * 0.016, ra = rr + Ha;
       vec3 c = pl * D;
-      float b = dot(d, c), disc = b * b - (dot(c, c) - rr * rr);
-      float limb = acos(clamp(dot(d, pl), -1.0, 1.0)) / uRadius;      // 1 at the edge
+      float b = dot(d, c), cc = dot(c, c), disc = b * b - (cc - rr * rr), discA = b * b - (cc - ra * ra);
+      // Scattering of air per unit of path, by colour (Rayleigh goes as the inverse fourth power of wavelength).
+      vec3 beta = vec3(0.17, 0.40, 1.0);
+      float mu = dot(sun, d);
+      float phaseR = 0.75 * (1.0 + mu * mu);
+      float g = 0.76, phaseM = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * mu, 1.5) * 0.08;
       if (disc > 0.0 && b > 0.0) {
         float t = b - sqrt(disc);
-        vec3 n = normalize(d * t - c);
-        float lat = n.y, lon = atan(n.z, n.x);
-        vec3 q = vec3(n.x, n.y * 1.35, n.z) * 2.4 + vec3(0.0, 0.0, 0.0);
-        float land = smoothstep(0.52, 0.58, fbm(q + 7.0) + (fbm(q * 3.0) - 0.5) * 0.18);
-        float ice = smoothstep(0.78, 0.92, abs(lat) + (fbm(q * 4.0) - 0.5) * 0.2);
-        float desert = smoothstep(0.45, 0.62, fbm(q * 1.7 + 20.0));
-        vec3 sea = mix(vec3(0.015, 0.07, 0.2), vec3(0.04, 0.22, 0.36), smoothstep(0.35, 0.58, fbm(q + 7.0)));
-        vec3 ground = mix(vec3(0.12, 0.22, 0.08), vec3(0.45, 0.36, 0.22), desert);
-        vec3 base = mix(sea, ground, land);
-        base = mix(base, vec3(0.9, 0.95, 1.0), ice);
-        vec3 cq = n * 3.0 + vec3(uTime * 0.004, 0.0, 0.0);
-        float cloud = smoothstep(0.52, 0.78, fbm(cq) + (fbm(cq * 4.0) - 0.5) * 0.25);
-        vec3 surf = mix(base, vec3(1.0), cloud * 0.9);
-        float ndl = dot(n, sun), lit = smoothstep(-0.08, 0.35, ndl);
-        float spec = pow(max(dot(reflect(-sun, n), -d), 0.0), 40.0) * (1.0 - land) * (1.0 - cloud) * 0.7;
-        vec3 night = vec3(1.0, 0.8, 0.5) * step(0.74, noise(n * 90.0)) * land * (1.0 - cloud) * 0.35 * (1.0 - lit);
-        vec3 lightC = vec3(1.0, 0.97, 0.9) * (0.08 + lit * 1.5);
-        float rim = pow(1.0 - clamp(dot(n, -d), 0.0, 1.0), 3.0);
-        vec3 atmo = vec3(0.25, 0.5, 1.0) * rim * (0.2 + lit * 1.5);
-        col = surf * lightC + vec3(spec) * lit + night + atmo;
-      } else {
-        // Glow of the atmosphere seen past the edge, brightest on the sunlit side.
-        float past = max(limb - 1.0, 0.0);
-        vec3 toEdge = normalize(d - pl * dot(d, pl));
-        float sunSide = clamp(dot(toEdge, normalize(sun - pl * dot(sun, pl))) * 0.5 + 0.55, 0.0, 1.0);
-        col += vec3(0.22, 0.45, 1.0) * exp(-past * 24.0) * 0.7 * sunSide;
+        vec3 n = (d * t - c) / rr;
+        // Map coordinates: longitude turns under the orbit (one turn in 7200 s, the shader clock's period).
+        float lon = atan(n.z, n.x) * 0.15915494 + 0.86 + uTime / 7200.0;
+        vec2 uv = vec2(lon, asin(clamp(n.y, -1.0, 1.0)) * 0.31830989 + 0.5);
+        // Gradients that do not jump where the longitude wraps (no seam of the smallest mip).
+        float lonB = fract(lon + 0.5);
+        vec2 gx = dFdx(uv), gy = dFdy(uv);
+        float bx = dFdx(lonB), by = dFdy(lonB);
+        if (abs(bx) < abs(gx.x)) gx.x = bx;
+        if (abs(by) < abs(gy.x)) gy.x = by;
+        vec3 tex = textureGrad(uEarth, uv, gx, gy).rgb;
+        // Water in the mosaic is one flat navy; shallows are turquoise. Deep ocean seen from orbit is nearly black-blue.
+        float ocean = smoothstep(0.018, 0.04, tex.b - max(tex.r, tex.g));
+        float shallow = smoothstep(0.06, 0.3, tex.g) * ocean;
+        float fine = fbm(n * 90.0);
+        vec3 land = tex * (0.86 + 0.28 * fine);
+        vec3 sea = mix(vec3(0.0028, 0.0075, 0.019) * (0.9 + 0.2 * fine), tex * 0.7, shallow);
+        vec3 albedo = mix(land, sea, ocean);
+        float desert = (1.0 - ocean) * smoothstep(0.25, 0.45, tex.r) * smoothstep(0.05, -0.05, tex.b - tex.r * 0.45);
+        // Clouds, as they look from orbit. They ride on the turning ground (earth-fixed coordinates) and churn on a
+        // loop of the shader clock's period, so the wrap never jumps. A weather field gathers them (the equatorial
+        // convergence and the storm tracks; little over the subtropical highs and the deserts), storms wind them into
+        // spirals (anticlockwise in the north), fronts trail out west-east in the storm belts, small cells break every
+        // edge, and trade-wind cumulus speckles the subtropical oceans. Thin cloud is grey and lets the ground through.
+        // Detail finer than a pixel fades out, so nothing shimmers as the globe turns.
+        float spin = 6.2831853 * (uTime / 7200.0 + 0.86), cyc = 6.2831853 * uTime / 7200.0;
+        vec3 q = vec3(n.x * cos(spin) - n.z * sin(spin), n.y, n.x * sin(spin) + n.z * cos(spin));
+        for (int i = 0; i < 6; i++) {
+          float fi = float(i), hs = mod(fi, 2.0) < 0.5 ? 1.0 : -1.0;
+          float slat = hs * (0.7 + 0.25 * hash(vec3(fi, 1.7, 2.9))), slon = fi * 2.17 + 0.25 * sin(cyc + fi);
+          vec3 sc = vec3(cos(slat) * cos(slon), sin(slat), cos(slat) * sin(slon));
+          float tw = -hs * (2.3 + 0.5 * sin(cyc * 2.0 + fi)) * exp(-dot(q - sc, q - sc) / 0.045);
+          q = q * cos(tw) + cross(sc, q) * sin(tw) + sc * dot(sc, q) * (1.0 - cos(tw));
+        }
+        float lat = asin(clamp(n.y, -1.0, 1.0)), al = abs(lat);
+        vec3 w = vec3(fbm3(q * 2.3 + 7.1), fbm3(q * 2.3 + 2.3), fbm3(q * 2.3 + 5.7)) - 0.5;
+        w += 0.1 * vec3(sin(cyc + q.y * 3.0), 0.0, cos(cyc + q.x * 3.0));
+        float belt = exp(-pow((al - 0.8) / 0.25, 2.0));
+        float weather = fbm3(q * 1.7 + 11.0 + w * 0.6);
+        float cover = 0.4 + 0.2 * exp(-pow(lat / 0.1, 2.0)) - 0.2 * exp(-pow((al - 0.42) / 0.14, 2.0))
+                    + 0.12 * belt + 0.1 * exp(-pow((al - 1.25) / 0.2, 2.0)) - 0.18 * desert + (weather - 0.5) * 0.75;
+        float px = length(fwidth(n));
+        float ampC = 1.0 - smoothstep(0.15, 0.35, px * 30.0), ampU = 1.0 - smoothstep(0.15, 0.35, px * 85.0);
+        float mass = fbm(q * vec3(5.5, 5.5 * (1.0 + 1.3 * belt), 5.5) + w * 2.2);
+        float cells = fbm(q * 30.0 + w * 3.0);
+        float dens = mass + (cells - 0.5) * 0.3 * ampC, th = 1.0 - cover;
+        float thick = smoothstep(th, th + 0.26, dens);
+        float cloud = smoothstep(th - 0.05, th + 0.09, dens) * (0.6 + 0.4 * thick);
+        float trades = ocean * exp(-pow((al - 0.3) / 0.15, 2.0)) * smoothstep(0.42, 0.6, weather + 0.1);
+        cloud = max(cloud, smoothstep(0.6, 0.72, fbm(q * 85.0 + w * 4.0)) * trades * ampU * 0.7);
+        // Sunlight at the ground, reddened by the long path through the air near the terminator.
+        float ndl = dot(n, sun), ms = max(ndl, 0.0);
+        vec3 sunT = exp(-beta * 0.1 / (ms + 0.05));
+        vec3 ground = albedo * sunT * (1.9 * ms) + albedo * 0.006;
+        float shade = 0.6 + 0.4 * thick + (cells - 0.5) * 0.25 * ampC;   // tops catch the light, thin parts are grey
+        vec3 cloudCol = vec3(0.8, 0.81, 0.83) * shade * sunT * 1.9 * smoothstep(-0.06, 0.25, ndl) * (0.45 + 0.55 * ms);
+        vec3 surf = mix(ground, cloudCol, cloud);
+        // The sun's glint off open water.
+        vec3 h = normalize(sun - d);
+        float nh = max(dot(n, h), 0.0), nv = max(dot(n, -d), 0.0);
+        float fres = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
+        surf += ocean * (1.0 - shallow) * (1.0 - cloud) * sunT * (pow(nh, 1400.0) * 40.0 + pow(nh, 160.0) * 0.6) * fres * step(0.0, ndl);
+        // The air between us and the ground: it dims and blues the surface, most toward the limb.
+        float airV = 1.0 / (nv + 0.03);
+        vec3 viewT = exp(-beta * 0.032 * airV);
+        float litAir = smoothstep(-0.2, 0.12, ndl);
+        vec3 sunA = exp(-beta * 0.1 / (ms + 0.12));
+        vec3 inscatter = (1.0 - viewT) * (phaseR * 0.9 + phaseM) * sunA * litAir;
+        col = surf * viewT + inscatter;
+      } else if (discA > 0.0 && b > 0.0) {
+        // The limb: a ray through the shell that misses the ground. Thickest just above the surface.
+        float closest = sqrt(max(cc - b * b, 0.0));
+        float alt = clamp((closest - rr) / Ha, 0.0, 1.0);
+        float chord = 2.0 * sqrt(discA) / Ha;
+        float od = chord * exp(-alt * 3.2) * 0.065;
+        vec3 m = normalize(d * b - c);
+        float ndlL = dot(m, sun);
+        vec3 sunA = exp(-beta * 0.1 / (max(ndlL, 0.0) + 0.12));
+        float litAir = smoothstep(-0.25, 0.1, ndlL);
+        col = col * exp(-beta * od) + (1.0 - exp(-beta * od)) * (phaseR * 1.1 + phaseM) * sunA * litAir;
       }
-      float sd = max(dot(d, sun), 0.0);
-      col += vec3(1.0, 0.96, 0.88) * (pow(sd, 3000.0) * 60.0 + pow(sd, 220.0) * 1.4 + pow(sd, 24.0) * 0.14);
+      float sd = max(dot(d0, sun), 0.0);
+      col += vec3(1.0, 0.96, 0.88) * (pow(sd, 3000.0) * 11.0 + pow(sd, 220.0) * 1.4 + pow(sd, 24.0) * 0.14);
       gl_FragColor = vec4(col, 1.0);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }`;
   /** A sky of space: `look` = { sun: [x,y,z] direction, planet: [x,y,z] direction, radius (radians) }. */
+  // NASA Goddard Scientific Visualization Studio, Blue Marble, SVS 2915.
+  // Shared by the sky and reflection environment across map changes.
+  let earthMap;
   function space(look) {
+    if (!earthMap) {
+      earthMap = new THREE.TextureLoader().load(new URL("../images/maps/earth.jpg?v=20261220-court-v3", import.meta.url).href);
+      earthMap.colorSpace = THREE.SRGBColorSpace;
+      earthMap.wrapS = THREE.RepeatWrapping;
+      earthMap.anisotropy = 8;
+    }
     const m = new THREE.ShaderMaterial({
       vertexShader: SKY_VERT, fragmentShader: SPACE_FRAG, side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { uSun: { value: new THREE.Vector3(...look.sun) }, uPlanet: { value: new THREE.Vector3(...look.planet) }, uTime: { value: 0 }, uRadius: { value: look.radius ?? 0.5 } },
+      uniforms: { uSun: { value: new THREE.Vector3(...look.sun) }, uPlanet: { value: new THREE.Vector3(...look.planet) }, uTime: { value: 0 }, uRadius: { value: look.radius ?? 0.5 }, uSpin: { value: new THREE.Matrix3() }, uEarth: { value: earthMap } },
     });
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 20), m);
-    mesh.frustumCulled = false; mesh.raycast = () => {}; mesh.renderOrder = -1000;
+    mesh.frustumCulled = false; mesh.raycast = () => {}; mesh.renderOrder = SKY_ORDER;
     return mesh;
   }
 

@@ -1721,7 +1721,7 @@
     #needleHud.nh-inject .nh-label { color: #88ccff; text-shadow: 0 0 6px #88ccff88; }
     #needleHud.nh-inject .nh-bar-fill { background: #88ccff; }
 </style>
-  <link rel="stylesheet" href="interface.css?v=20261207-hud-v1">
+  <link rel="stylesheet" href="interface.css?v=20261220-court-v3">
   <link rel="stylesheet" href="hud.css?v=20261207-hud-v1">
   <script>
     (function () {
@@ -1962,26 +1962,31 @@
     </div>
     <div id="menuPvpMaps" class="menu-subpanel menu-subpanel--wide">
       <h2 data-i18n="selectMap" class="menu-subtitle" style="margin:0 0 4px 0">SELECT MAP</h2>
-      <div style="display:flex;gap:16px;justify-content:center;flex-wrap:wrap;">
+      <div>
         <button type="button" id="btnPvpMapClassic" class="btn-texture pvp-map-card">
-          <img class="pvp-map-cover" src="images/maps/crossfire.jpg?v=4x-20261112" alt="" width="440" height="260" decoding="async" draggable="false" style="border-radius:6px;background:#1a2233;" />
+          <img class="pvp-map-cover" src="images/maps/crossfire.jpg?v=20261220-court-v3" alt="" width="440" height="260" decoding="async" draggable="false" style="border-radius:6px;background:#1a2233;" />
           <span style="font-family:var(--game-font-ui);font-size:13px;letter-spacing:1px;color:#e8ecf2;" data-i18n="pvpMapFoundry">CINDERWORKS</span>
-          <small class="pvp-map-tag" data-i18n="pvpTagFoundry">Foundry · lava, lifts, steam</small>
+          <small class="pvp-map-tag" data-i18n="pvpTagFoundry">Ironworks · furnace, cast house, slag bank</small>
         </button>
         <button type="button" id="btnPvpMapGrid" class="btn-texture pvp-map-card">
-          <img class="pvp-map-cover" src="images/maps/crossfire_grid.jpg?v=4x-20261112" alt="" width="440" height="260" decoding="async" draggable="false" style="border-radius:6px;background:#1a2233;" />
+          <img class="pvp-map-cover" src="images/maps/crossfire_grid.jpg?v=20261220-court-v3" alt="" width="440" height="260" decoding="async" draggable="false" style="border-radius:6px;background:#1a2233;" />
           <span style="font-family:var(--game-font-ui);font-size:13px;letter-spacing:1px;color:#e8ecf2;" data-i18n="pvpMapStation">HALCYON RING</span>
-          <small class="pvp-map-tag" data-i18n="pvpTagStation">Orbital station · airlocks, low gravity</small>
+          <small class="pvp-map-tag" data-i18n="pvpTagStation">Habitat ring · park, terraces, sector doors</small>
         </button>
         <button type="button" id="btnPvpMapRuins" class="btn-texture pvp-map-card">
-          <img class="pvp-map-cover" src="images/maps/pvp_ruins.jpg?v=4x-20261112" alt="" width="440" height="260" decoding="async" draggable="false" style="border-radius:6px;background:#1a2233;" />
+          <img class="pvp-map-cover" src="images/maps/pvp_ruins.jpg?v=20261220-court-v3" alt="" width="440" height="260" decoding="async" draggable="false" style="border-radius:6px;background:#1a2233;" />
           <span style="font-family:var(--game-font-ui);font-size:13px;letter-spacing:1px;color:#e8ecf2;" data-i18n="pvpMapRuins">SUNKEN TEMPLE</span>
-          <small class="pvp-map-tag" data-i18n="pvpTagRuins">Jungle ruins · stream, rolling boulder</small>
+          <small class="pvp-map-tag" data-i18n="pvpTagRuins">Jungle valley · river, pyramid, ball court</small>
         </button>
         <button type="button" id="btnPvpMapTown" class="btn-texture pvp-map-card">
-          <img class="pvp-map-cover" src="images/maps/pvp_town.jpg?v=4x-20261112" alt="" width="440" height="260" decoding="async" draggable="false" style="border-radius:6px;background:#1a2233;" />
+          <img class="pvp-map-cover" src="images/maps/pvp_town.jpg?v=20261220-court-v3" alt="" width="440" height="260" decoding="async" draggable="false" style="border-radius:6px;background:#1a2233;" />
           <span style="font-family:var(--game-font-ui);font-size:13px;letter-spacing:1px;color:#e8ecf2;" data-i18n="pvpMapTown">DUSTFALL</span>
-          <small class="pvp-map-tag" data-i18n="pvpTagTown">Frontier town · the 12:40 train</small>
+          <small class="pvp-map-tag" data-i18n="pvpTagTown">Desert valley · town, mine, the 12:40 train</small>
+        </button>
+        <button type="button" id="btnPvpMapBright" class="btn-texture pvp-map-card">
+          <img class="pvp-map-cover" src="images/maps/pvp_bright.jpg?v=20261220-court-v3" alt="" width="440" height="260" decoding="async" draggable="false" style="border-radius:6px;background:#1a2233;" />
+          <span style="font-family:var(--game-font-ui);font-size:13px;letter-spacing:1px;color:#e8ecf2;" data-i18n="pvpMapBright">SUNCOURT</span>
+          <small class="pvp-map-tag" data-i18n="pvpTagBright">Botanical garden · palm houses, skywalks</small>
         </button>
       </div>
       <button type="button" id="btnPvpMapBack" class="menu-float-icon menu-back-btn"><svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg></button>
@@ -3438,7 +3443,7 @@ if (typeof window !== "undefined") {
     {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.182.0/build/three.module.js"}}
   </script>
   <script type="module" src="js/game-cursor.js?v=1"></script>
-  <script type="module" src="js/main.js?v=20261207-hud-v1"></script>
+  <script type="module" src="js/main.js?v=20261220-fit-v8"></script>
   <footer id="pageFooter" style="position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;align-items:center;gap:16px;padding:10px 14px;background:transparent;backdrop-filter:none;z-index:101;pointer-events:auto;">
     <img src="images/tintly555.png" alt="Tintly555" style="height:28px;width:auto;display:block;opacity:0.75;" />
     <img src="images/jimmyqrg.png" alt="JimmyQrg" style="height:32px;width:auto;display:block;margin-bottom:2px;opacity:0.75;" />

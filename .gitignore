@@ -1,3 +1,6 @@
 
 # Editor lock files from parallel edits
 *.edit.lock
+
+# A local copy of main.js with a cheat block (loaded by nothing): kept on disk, never published
+games/fps/hacked-main.js

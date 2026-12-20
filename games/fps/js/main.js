@@ -3,25 +3,26 @@
     import { RoundedBoxGeometry } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/geometries/RoundedBoxGeometry.js";
     import { mergeGeometries, toCreasedNormals } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/BufferGeometryUtils.js";
     import { clone as cloneSkinnedModel } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/SkeletonUtils.js";
-    import { createPvpMaps } from "./pvp-maps.js?v=foundry-fire-v1";
+    import { createOperatorShadow } from "./operator-shadow.js?v=20261220-court-v3";
+    import { createPvpMaps } from "./pvp-maps.js?v=20261220-fit-v8";
     import { createPvpWorld } from "./pvp-world.js?v=4";
     import { createBossNavigation } from "./boss-navigation.js?v=2";
     import { BOSS_ATTACK_BY_ID, chooseBossAttack } from "./boss-attacks.js?v=2";
-    import { BOSS_ARENA_HALF, createCombatEnvironment } from "./combat-environments.js?v=7";
+    import { BOSS_ARENA_HALF, createCombatEnvironment } from "./combat-environments.js?v=20261220-ring-v3";
     import { createTrainingWallMaterial, createTrainingDust } from "./training-realism.js?v=20261112-train-v2";
     import { createArenaRealism } from "./arena-realism.js?v=20261112-arena-v1";
     import { createBossCreature, BOSS_RADIUS, CLAW_STRIKE_S, QUAKE_SLAM_S, LOB_RELEASE_S, DURATIONS as BOSS_DURATIONS } from "./boss-creature.js?v=11";
     import { buildOperatorShell, OPERATOR, operatorSleeveMaterial } from "./operator-model.js?v=field-rig";
-    import { animateImportedOperator, createImportedOperator, loadOperatorAsset } from "./operator-asset.js?v=male-rig-hands-v5";
+    import { animateImportedOperator, createImportedOperator, loadOperatorAsset } from "./operator-asset.js?v=20261220-court-v3";
     import { advanceOperatorGait, buildOperatorGlove, buildOperatorViewSleeve, operatorEnvelope,
       operatorShot, operatorStride, poseOperatorFoot, poseOperatorViewSleeve, solveOperatorLimb } from "./operator-hands.js?v=shot-recovery-v5";
     import { extendGauntletCourses, GAUNTLET_CHAPTERS, GAUNTLET_CHAPTER_SIZE } from "./gauntlet-courses.js?v=authored-200-routes-v17-simplify";
-    import { createGauntletRuntime } from "./gauntlet-runtime.js?v=44-simplify";
+    import { createGauntletRuntime } from "./gauntlet-runtime.js?v=20261220-court-v3";
     import { createWorldAudio } from "./world-audio.js?v=6-balanced-footsteps";
-    import { createGauntletThemes } from "./gauntlet-themes.js?v=19-segmented-foundry-channels";
+    import { createGauntletThemes } from "./gauntlet-themes.js?v=20261220-court-v3";
     import { createGauntletMusic } from "./gauntlet-music.js?v=1";
-    import { templeWaterBank, TEMPLE_WATER_Y } from "./water-shape.js?v=3-footsteps";
-    import { createPostFx, applyDisplayTone } from "./post-fx.js?v=16-gauntlet-light-balance";
+    import { waterAt, waterJumpSpeed, wetObject, waterShot, wakeAt } from "./water-contact.js?v=20261220-court-v3";
+    import { createPostFx, applyDisplayTone } from "./post-fx.js?v=20261220-court-v3";
     import { DEFAULT_FX, loadFxSettings, mountFxSettings } from "./post-fx-settings.js?v=6";
     // Built once: the "post effects off" settings used by renderWorld, and the weapon-to-water-splash table.
     const NEUTRAL_FX = { ...DEFAULT_FX, bloom: 0, ao: "off", aoStrength: 0, ssr: 0, shafts: 0, flare: 0, adapt: 0,
@@ -38,7 +39,7 @@
     // import + catch is kept so a missing/renamed i18n file still lets the menu boot with a minimal stub.
     let GAME_I18N, LANG_META, translateGame;
     try {
-      const _i18n = await import("./translation.js?v=20261207-hud-v1");
+      const _i18n = await import("./translation.js?v=20261220-court-v3");
       GAME_I18N     = _i18n.GAME_I18N;
       LANG_META     = _i18n.LANGUAGE_OPTIONS;
       translateGame = _i18n.translate;
@@ -84,6 +85,7 @@
     const btnPvpMapClassic = document.getElementById("btnPvpMapClassic");
     const btnPvpMapGrid = document.getElementById("btnPvpMapGrid");
     const btnPvpMapRuins = document.getElementById("btnPvpMapRuins");
+    const btnPvpMapBright = document.getElementById("btnPvpMapBright");
     const btnPvpMapTown = document.getElementById("btnPvpMapTown");
     const btnPvpMapBack = document.getElementById("btnPvpMapBack");
     const gameBootOverlay = document.getElementById("gameBootOverlay");
@@ -840,45 +842,21 @@
     }
 
     let CURRENT_MAP = "arena";
+    /**
+     * The land of an outdoor map (js/terrain.js Heightfield), or null where the floor is the flat y = 0 plane.
+     * The player stands on it, walks its slopes (up to TERRAIN_MAX_SLOPE), and hears its surface underfoot.
+     */
+    let groundField = null;
+    /** (x, z) -> footstep surface name for the land, set with groundField. */
+    let groundSurfaceAt = null;
     /** Set from PVP map picker; used when `pendingLobbyMode === "crossfire"`. */
     let PENDING_PVP_MAP = "crossfire";
 
-    const PVP_SPAWN_POINTS = {
-      crossfire: [
-        { x: 0, z: 34 }, { x: 0, z: -34 },
-        { x: 34, z: 0 }, { x: -34, z: 0 },
-        { x: 28, z: 28 }, { x: -28, z: -28 },
-        { x: 32, z: -24 }, { x: -32, z: 24 },
-        { x: 15, z: 34 }, { x: -15, z: -34 },
-        { x: 34, z: 15 }, { x: -34, z: -15 },
-        { x: 38, z: 38 }, { x: -38, z: -38 },
-        { x: -38, z: 38 }, { x: 38, z: -38 },
-      ],
-      crossfire_grid: [
-        { x: 0, z: 22 }, { x: 0, z: -22 },
-        { x: 22, z: 0 }, { x: -22, z: 0 },
-        { x: 18, z: 18 }, { x: -18, z: -18 },
-        { x: 18, z: -18 }, { x: -18, z: 18 },
-        { x: 10, z: 24 }, { x: -10, z: -24 },
-        { x: 24, z: 10 }, { x: -24, z: -10 },
-        { x: 26, z: 26 }, { x: -26, z: -26 },
-        { x: -26, z: 26 }, { x: 26, z: -26 },
-      ],
-      pvp_bright: [
-        { x: 0, z: 34 }, { x: 0, z: -34 },
-        { x: 34, z: 0 }, { x: -34, z: 0 },
-        { x: 28, z: 28 }, { x: -28, z: -28 },
-        { x: 28, z: -28 }, { x: -28, z: 28 },
-        { x: 18, z: 36 }, { x: -18, z: -36 },
-        { x: 36, z: 18 }, { x: -36, z: -18 },
-        { x: 38, z: 38 }, { x: -38, z: -38 },
-        { x: -38, z: 38 }, { x: 38, z: -38 },
-      ],
-    };
     let _lastPvpSpawnIdx = -1;
     function pickPvpSpawn(mapName) {
       const themed = pvpMaps.MAPS[mapName];
-      const pts = themed ? themed.spawns.map(([x, z]) => ({ x, z })) : PVP_SPAWN_POINTS[mapName];
+      // A spawn may give the height of the floor it is on (a terrace under a roof): [x, z, feet].
+      const pts = themed?.spawns.map(([x, z, y]) => ({ x, z, y }));
       if (!pts || pts.length === 0) return { x: 0, z: 22 };
       let idx;
       do { idx = (Math.random() * pts.length) | 0; } while (idx === _lastPvpSpawnIdx && pts.length > 1);
@@ -886,11 +864,11 @@
       return pts[idx];
     }
 
-    /** The four themed PVP maps (see js/pvp-maps.js): crossfire, crossfire_grid, pvp_ruins, pvp_town. */
+    /** All selectable PVP maps are registered in js/pvp-maps.js. */
     const pvpMaps = createPvpMaps(THREE);
     const pvpDef = (m) => pvpMaps.MAPS[m] || null;
     function isPvpCrossfireMap(m) {
-      return !!pvpMaps.MAPS[m] || m === "pvp_bright";
+      return !!pvpMaps.MAPS[m];
     }
     function isTrainingMap(m) {
       return m === "training";
@@ -903,7 +881,7 @@
     }
     function isBrightIndoorMap(m) {
       const d = pvpMaps.MAPS[m];
-      return m === "training" || m === "pvp_bright" || !!(d && d.env.bright);
+      return m === "training" || !!(d && d.env.bright);
     }
     let TRAINING_COOP = false;
     const TRAINING_POINTS = { head: 100, body: 50, leg: 25 };
@@ -1758,6 +1736,12 @@
       }
       if (data.sx != null && data.sy != null && data.sz != null
           && data.x != null && data.y != null && data.z != null) {
+        if (pvpWaterMirrors.length) {
+          const from = new THREE.Vector3(data.sx, data.sy, data.sz);
+          const delta = new THREE.Vector3(data.x, data.y, data.z).sub(from);
+          const length = delta.length();
+          waterShot(pvpWaterMirrors, from, delta.normalize(), length, WATER_SPLASH_BY_WEAPON[weapons[data.weaponIndex]?.name] ?? .6, Date.now() / 1000);
+        }
         createBulletTrail(
           new THREE.Vector3(data.sx, data.sy, data.sz),
           new THREE.Vector3(data.x, data.y, data.z),
@@ -2929,7 +2913,7 @@
       group.add(muzzleFlash);
 
       group.userData.operator = true;
-      group.traverse(o => { if (o.isMesh) { o.castShadow = !isTrainingMap(CURRENT_MAP); o.receiveShadow = true; } });
+      group.traverse(o => { if (o.isMesh) { o.castShadow = !isTrainingMap(CURRENT_MAP) && !pvpDef(CURRENT_MAP); o.receiveShadow = true; } });
       group.visible = false;
       return {
         group,
@@ -3111,9 +3095,10 @@
       shaderCompileQueued = true;
       queueMicrotask(() => {
         shaderCompileQueued = false;
-        if (typeof renderer.compileAsync === "function") {
-          void renderer.compileAsync(scene, camera).catch(error => console.warn("[shader preload]", error));
-        }
+        // A tier change can queue this just before bootGame retires the old
+        // scene. Do not start polling materials that are about to be disposed.
+        // The new scene queues its own preload when boot finishes.
+        if (gameWorldReady) renderer.compile(scene, camera);
       });
     }
 
@@ -3376,7 +3361,7 @@
       // maze is 100% fogged (pixel-identical to the background), so the old +48 band
       // only added invisible overdraw. Only shrink where fog fully engages.
       camera.far = themedPvp
-        ? THREE.MathUtils.clamp(far + 30, 60, 400)
+        ? (themedPvp.env.camFar ? Math.max(far + 30, themedPvp.env.camFar) : THREE.MathUtils.clamp(far + 30, 60, 400))
         : isBrightIndoorMap(CURRENT_MAP)
         ? THREE.MathUtils.clamp(far + 48, 52, 280)
         : isGauntletMap(CURRENT_MAP)
@@ -3411,7 +3396,10 @@
         && gameSettings.motionBlur !== false && gameSettings.effects.motion > 0;
       return gameSettings.postFx !== false && !postFxBroken && (getQualityId() !== "potato" || potatoMotionPass);
     }
+    const operatorShadow = createOperatorShadow();
+    let operatorSun = null;
     function renderWorld(dt) {
+      operatorShadow.update(renderer, gameWorldReady && player.health > 0 ? viewAvatar : null, operatorSun);
       // Water reflections are drawn first, from a mirrored camera; the potato tier keeps the sky colour instead.
       if (pvpWaterMirrors.length) {
         const mirrorOn = getQualityId() !== "potato";
@@ -3419,9 +3407,21 @@
         for (const mirror of pvpWaterMirrors) {
           // Splashes: wading, falling in, and the graphics tier that sets how many rings and drops there are.
           mirror.setQuality(getQualityId());
-          mirror.step(now, { x: player.position.x, z: player.position.z, vy: player.velocityY ?? 0, grounded: player.onGround });
+          mirror.step(now);
           mirror.uniforms.uMirrorOn.value = mirrorOn ? 1 : 0;
-          if (mirrorOn) mirror.render(renderer, scene, camera);
+          if (mirrorOn) {
+            // The mirror sees the body, never the view model (see wantsMirrorBody).
+            const viewModel = [weaponRoot, needleRoot, jetRoot].filter((o) => o.visible);
+            const body = viewMode === 0 && viewAvatar ? viewAvatar.group : null;
+            for (const o of viewModel) o.visible = false;
+            if (body) body.visible = true;
+            try {
+              mirror.render(renderer, scene, camera);
+            } finally {
+              if (body) body.visible = false;
+              for (const o of viewModel) o.visible = true;
+            }
+          }
         }
       }
       if (showcaseRp?.group.visible) {
@@ -3519,9 +3519,10 @@
       applyDisplayTone(THREE, renderer, gameSettings.effects, FAIR_PRESENTATION.exposure);
       // POTATO draws no shadow maps at all: no shadow pass over every shadow-casting mesh, no 2048 map on themed maps.
       renderer.shadowMap.enabled = getQualityId() !== "potato";
-      renderer.shadowMap.type = p.shadowSoft ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+      // r182 uses PCF for filtered shadows. Radius below controls softness.
+      renderer.shadowMap.type = THREE.PCFShadowMap;
       const themedSun = pvpMaps.MAPS[CURRENT_MAP] && pvpMaps.MAPS[CURRENT_MAP].env.shadow;
-      const shadowSize = themedSun ? Math.max(p.shadowSz, 2048) : p.shadowSz;
+      const shadowSize = themedSun ? Math.max(p.shadowSz, themedShadowSize(pvpMaps.MAPS[CURRENT_MAP].env)) : p.shadowSz;
       moon.shadow.mapSize.set(shadowSize, shadowSize);
       moon.shadow.bias = p.bias;
       moon.shadow.normalBias = p.normalBias;
@@ -4173,10 +4174,11 @@
       "images/bulkhead-key-art.jpg?v=4x-20261112",
       "images/walls-hd.jpg?v=4x-20261112",
       "images/water/waternormals.jpg?v=4x-20261112",
-      "images/maps/crossfire.jpg",
-      "images/maps/crossfire_grid.jpg",
-      "images/maps/pvp_ruins.jpg",
-      "images/maps/pvp_town.jpg",
+      "images/maps/crossfire.jpg?v=20261220-court-v3",
+      "images/maps/crossfire_grid.jpg?v=20261220-court-v3",
+      "images/maps/pvp_ruins.jpg?v=20261220-court-v3",
+      "images/maps/pvp_town.jpg?v=20261220-court-v3",
+      "images/maps/pvp_bright.jpg?v=20261220-court-v3",
       "images/logo.svg",
       "images/icon.svg",
       "images/tintly555.png",
@@ -5845,6 +5847,7 @@
     }
 
     function clearMap() {
+      operatorSun = null;
       removeBossFxLights();
       clearPvpThemed();
       // Boss Fight uses arena lighting and does not enable the player flashlight.
@@ -5859,7 +5862,7 @@
           mesh.geometry?.dispose();
           mesh.material?.map?.dispose();
           mesh.material?.dispose();
-          if (mesh.isInstancedMesh) mesh.dispose();
+          if (mesh.isInstancedMesh || mesh.isBatchedMesh) mesh.dispose();
         });
         combatScenery = null;
       }
@@ -5881,6 +5884,8 @@
       }
       wallBoxes.length = 0;
       pvpWallBoxGrid = null;
+      groundField = null;
+      groundSurfaceAt = null;
     }
 
     function addWindowWallX(centerX, centerZ, totalW, wallH = 4.5, thick = 1.0, windowW = 4, windowBottom = 1.4, windowTop = 3.0) {
@@ -5966,6 +5971,13 @@
     const pvpGlassShotMeshes = [];
     /** The sun of a themed map is the game's moon light, with a static shadow baked over the whole map. */
     let pvpMoonSaved = null;
+    /** The baked sun shadow map for a themed map: big outdoor maps ask for more (`env.shadowSize`). It is drawn once
+     *  per match, so a bigger map costs memory, not frame time: REGULAR gets the full size as well. */
+    function themedShadowSize(env) {
+      const want = env && env.shadowSize ? env.shadowSize : 2048;
+      const id = getQualityId();
+      return id === "regular" || id === "high" || id === "extreme" ? want : Math.min(want, 2048);
+    }
     function setMoonShadowSize(size) {
       moon.shadow.mapSize.set(size, size);
       if (moon.shadow.map) { moon.shadow.map.dispose(); moon.shadow.map = null; }
@@ -5990,6 +6002,7 @@
         try { flashlight.castShadow = true; } catch (_) {}   // other maps use it as before
         scene.remove(pvpMapRoot);
         pvpMapRoot.traverse((o) => {
+          if (o.isBatchedMesh || o.isInstancedMesh) o.dispose();
           if (o.geometry) o.geometry.dispose();
           const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
           for (const m of mats) {
@@ -6001,7 +6014,9 @@
       }
       if (pvpWorld) { pvpWorld.clear(); pvpWorld = null; }
       pvpGlassShotMeshes.length = 0;
+      for (const body of pvpWaterMirrors) body.dispose();
       pvpWaterMirrors.length = 0;
+      player.waterContact = null;
     }
     function buildPvpThemed(id) {
       clearPvpMapLights();
@@ -6032,8 +6047,13 @@
       scene.add(pvpMapRoot);
       const host = {
         scene: pvpMapRoot, world: pvpWorld, renderer,
+        camera: () => camera.position,
+        /** The map's land: the player walks it (see worldFloorEyeY / terrainBlocks). */
+        ground(field, surfaceAt) { groundField = field; groundSurfaceAt = surfaceAt || null; },
+        /** An invisible object that answers bullet and sight-line rays (terrain, merged scenery). */
+        rayProxy(mesh) { pvpMapRoot.add(mesh); wallMeshes.push(mesh); },
         tier: () => ({ potato: 0, regular: 1, high: 2, extreme: 3 })[getQualityId()] ?? 1,
-        quality: () => ({ potato: 0, regular: 1, high: 2, extreme: 2 })[getQualityId()] ?? 1,
+        quality: () => ({ potato: 0, regular: 2, high: 2, extreme: 2 })[getQualityId()] ?? 2,   // plants: wind and the player's push from REGULAR up
         shotBlocker(mesh) { pvpGlassShotMeshes.push(mesh); },
         waterMirror(mirror) { pvpWaterMirrors.push(mirror); },
         environment(texture, intensity) {
@@ -6083,7 +6103,9 @@
         c.left = -e; c.right = e; c.top = e; c.bottom = -e; c.near = 20; c.far = 300; c.updateProjectionMatrix();
         // Nothing but doors and lifts moves, and those cast none: one render of the shadows serves the whole match.
         moon.shadow.autoUpdate = false;
-        setMoonShadowSize(2048);
+        operatorSun = moon.position;
+        operatorShadow.receive(pvpMapRoot);
+        setMoonShadowSize(themedShadowSize(env));
         moon.shadow.needsUpdate = true;
       } else if (env.sun) {
         const sun = new THREE.DirectionalLight(env.sun[0], env.sun[1]);
@@ -6092,44 +6114,24 @@
       }
       floor.visible = false;
       ceiling.visible = false;
+      settlePlayerOnMap();
     }
 
-    function buildMapPvpBright() {
-      clearPvpMapLights();
-      const half = 42;
-      const H = 5.5;
-      const PH = 3.4;
-      const thick = 1.0;
-      const col = 0x8a9ab0;
-
-      addWallBox(half * 2, H, thick, 0, H / 2, -half);
-      addWallBox(half * 2, H, thick, 0, H / 2,  half);
-      addWallBox(thick, H, half * 2, -half, H / 2, 0);
-      addWallBox(thick, H, half * 2,  half, H / 2, 0);
-
-      // Corner pillars
-      for (const [px, pz] of [[-26,-26],[26,-26],[-26,26],[26,26]])
-        addWallBox(2.8, PH, 2.8, px, PH / 2, pz, col);
-      // Mid-ring pillars
-      for (const [px, pz] of [[-36,0],[36,0],[0,-36],[0,36]])
-        addWallBox(2.2, PH, 2.2, px, PH / 2, pz, col);
-      // Inner corner pillars
-      for (const [px, pz] of [[-14,-14],[14,-14],[-14,14],[14,14]])
-        addWallBox(2.4, PH, 2.4, px, PH / 2, pz, col);
-      // Off-axis pillars
-      for (const [px, pz] of [[-32,-14],[32,14],[14,-32],[-14,32]])
-        addWallBox(2.0, PH, 2.0, px, PH / 2, pz, col);
-      // Center cluster
-      for (const [px, pz] of [[-5,0],[5,0],[0,-5],[0,5]])
-        addWallBox(2.0, PH, 2.0, px, PH / 2, pz, col);
-
-      const amb = new THREE.AmbientLight(0xd8e8f5, 3.2);
-      scene.add(amb); pvpMapLights.push(amb);
-      const hemi = new THREE.HemisphereLight(0xeef6ff, 0x887766, 5.5);
-      scene.add(hemi); pvpMapLights.push(hemi);
-      const sun = new THREE.DirectionalLight(0xfff8e8, 13.0);
-      sun.position.set(20, 55, 15); sun.castShadow = false;
-      scene.add(sun); pvpMapLights.push(sun);
+    /**
+     * Spawns are chosen before the map exists (positionPlayerForCurrentMap runs first), at floor height. On a map
+     * with land or a spawn on a deck, stand the player on whatever is really under that spot.
+     */
+    function settlePlayerOnMap() {
+      const x = player.position.x, z = player.position.z, hint = player._spawnFeet;
+      let feet = groundField ? groundField.heightAt(x, z) : 0;
+      // The highest thing under the spawn, unless it names its floor: then nothing above that (a roof, a bridge).
+      const deck = highestSupportTop(x, z, feet - 0.5, Number.isFinite(hint) ? hint + 0.5 : feet + 40);
+      if (Number.isFinite(deck) && deck > feet) feet = deck;
+      player.position.y = feet + 1.65;
+      player.velocityY = 0;
+      player.onGround = true;
+      player.fallApexY = null;
+      camera.position.copy(player.position);
     }
 
     function buildMapBossArena() {
@@ -6740,7 +6742,11 @@
       const fill = new THREE.DirectionalLight(0xb9cce4, 0.55);
       fill.position.set(-26, 20, -44);
       scene.add(sky, sun, fill);
-      pvpMapLights.push(sky, sun, fill);
+      pvpMapLights.push(sky, sun, fill, sun.target);
+      operatorSun = sunDir;
+      operatorShadow.receive(combatScenery);
+      // Patrol targets and the demo mannequin need a live sun in Training.
+      for (const mesh of wallMeshes) if (mesh.visible) operatorShadow.receive(mesh);
 
       // ── Airborne dust over the firing court ──
       trainingRealism = createTrainingDust(THREE, tier, sunDir);
@@ -6754,10 +6760,10 @@
      * create/join). Instead the room still uses the plain "crossfire" mode, and we tag the *display*
      * code a player shares with the chosen map variant. A friend who types that code joins the same
      * server room (plain code) AND learns which map to build — so both sides always match.
-     * Classic code stays the raw server code (back-compatible); grid gets a "-G" tag.
+     * Cinderworks uses -C, Halcyon Ring uses -G. Bare codes remain valid.
      */
     /** Which map a shared room code names (the relay only knows the one "crossfire" mode). */
-    const PVP_SHARE_TAGS = { crossfire_grid: "G", pvp_ruins: "R", pvp_town: "T", gauntlet_party: "P" };
+    const PVP_SHARE_TAGS = { crossfire: "C", crossfire_grid: "G", pvp_ruins: "R", pvp_town: "T", pvp_bright: "B", gauntlet_party: "P" };
     function makePvpShareCode(realCode, variant) {
       const c = String(realCode || "");
       if (!c) return c;
@@ -6771,8 +6777,6 @@
       for (const [variant, tag] of Object.entries(PVP_SHARE_TAGS)) {
         if (up.endsWith("-" + tag)) return { code: up.slice(0, -2), variant };
       }
-      if (up.endsWith("-G")) return { code: up.slice(0, -2), variant: "crossfire_grid" };
-      if (up.endsWith("-C")) return { code: up.slice(0, -2), variant: "crossfire" };
       return { code: up, variant: "" };
     }
 
@@ -8400,6 +8404,10 @@
         (fn) => gauntletTicks.push(fn)
       );
 
+      operatorSun = key.position;
+      for (const mesh of wallMeshes.slice(meshStart)) operatorShadow.receive(mesh);
+      for (const prop of gauntletProps) operatorShadow.receive(prop);
+
       gauntletCourse = {
         finishX, finishZ, finishY: y, length: pen.arc, finishArc: pen.arc - finishLen / 2,
         checkpoints, spots, rooms: roomBoundsList, bossSpot, spec, hints, path: centreline, bounds,
@@ -8427,7 +8435,7 @@
       crossfire_grid: () => buildPvpThemed("crossfire_grid"),
       pvp_ruins: () => buildPvpThemed("pvp_ruins"),
       pvp_town: () => buildPvpThemed("pvp_town"),
-      pvp_bright: buildMapPvpBright,
+      pvp_bright: () => buildPvpThemed("pvp_bright"),
       training: buildMapTraining,
       gauntlet: buildMapGauntlet,
     };
@@ -8594,6 +8602,8 @@
         x = THREE.MathUtils.clamp(x, -S, S);
         z = THREE.MathUtils.clamp(z, -S, S);
         if (enemyCollidesWall(x, z, 0.5)) continue;
+        // A map whose edge is a cliff or a wall, not the square, says which points are inside it.
+        if (pvpMaps.MAPS[CURRENT_MAP]?.inside && !pvpMaps.MAPS[CURRENT_MAP].inside(x, z)) continue;
         if (attempt < 40 && inPlayerViewCone(x, z)) continue;
         let tooClose = false;
         for (const p of players) {
@@ -10364,13 +10374,13 @@
       return best;
     }
 
-    function collidesWithWalls(pos) {
+    function collidesWithWalls(pos, eyeY = player.position.y, grounded = player.onGround, crouch = crouchAmt) {
       _playerWallSphere.radius = player.radius;
-      const pBottom = player.position.y - 1.65;
+      const pBottom = eyeY - 1.65;
       // Head height must follow the crouch, otherwise crouching is cosmetic: a slab you
       // can duck under visually would still stop you, because pTop stayed at the standing
       // eye. This is what makes "crouch to get through" a real mechanic.
-      const pTop = player.position.y - CROUCH_EYE_DROP * crouchAmt;
+      const pTop = eyeY - CROUCH_EYE_DROP * crouch;
       let hit = false;
       forEachNearbyWallBox(pos.x, pos.z, (box) => {
         if (hit || box.enemyOnly) return;
@@ -10378,7 +10388,7 @@
         if (pBottom > box.max.y + 0.02 || pTop < box.min.y) return;
         // A low ledge is a step, not a wall. This is what stops walking and dashing catching on
         // the lip where two floors (or the treads of a slope) meet at slightly different heights.
-        if (box.max.y - pBottom <= STEP_UP && (player.onGround || performance.now() < state.dashActiveUntil)) return;
+        if (box.max.y - pBottom <= STEP_UP && (grounded || performance.now() < state.dashActiveUntil)) return;
         // If feet are at or near box top, check whether the player is currently
         // standing ON this box (current x-z within footprint). If so, skip
         // horizontal collision — they're on top and must be free to walk.
@@ -10402,8 +10412,27 @@
      * ground at 0, which is why pits were impossible; the gauntlet pushes it far below the
      * course so the only real support is a platform top.
      */
-    function worldFloorEyeY() {
+    function worldFloorEyeY(x = player.position.x, z = player.position.z) {
+      if (groundField) return groundField.heightAt(x, z) + 1.65;
       return isGauntletMap(CURRENT_MAP) ? GAUNTLET_FLOOR_EYE_Y : 1.65;
+    }
+
+    /** Steepest ground a player can walk up (rise over run, ~46 degrees). Steeper land is climbed only with steps or a jet. */
+    const TERRAIN_MAX_SLOPE = 1.04;
+    /**
+     * True when the land itself stops a move from `from` to `to`: a slope too steep to walk, or ground rising above
+     * the feet of a player in the air (no clipping into a hillside mid-jump). Land falling away never blocks.
+     */
+    function terrainBlocks(from, to) {
+      if (!groundField) return false;
+      const feet = player.position.y - 1.65;
+      const g1 = groundField.heightAt(to.x, to.z);
+      if (g1 <= feet + 0.02) return false;
+      if (!player.onGround) return g1 > feet + 0.12;
+      const g0 = groundField.heightAt(from.x, from.z);
+      const run = Math.hypot(to.x - from.x, to.z - from.z);
+      if (run < 1e-5) return false;
+      return g1 - feet > STEP_UP || (g1 - g0) / run > TERRAIN_MAX_SLOPE;
     }
 
     function highestSupportTop(x, z, minY, maxY) {
@@ -10415,14 +10444,16 @@
       return top;
     }
 
-    /**
-     * Water breaks the fall: up to 30% less damage, scaled by how deep the water is where you land (the deepest
-     * point of the pool, 3 m or more from the shore, gets the full 30%; the shallows get little).
-     */
+    function playerWater() {
+      const {x,y,z} = player.position;
+      return waterAt(pvpWaterMirrors, x, y - 1.65, z);
+    }
     function waterFallReduction() {
-      let depth = 0;
-      for (const m of pvpWaterMirrors) depth = Math.max(depth, m.depth(player.position.x, player.position.z));
-      return 0.3 * THREE.MathUtils.clamp(depth / 3, 0, 1);
+      const m = playerWater();
+      return m ? .75 * THREE.MathUtils.clamp((m.level() - player.position.y + 1.65) / 1.3, 0, 1) : 0;
+    }
+    function waterEntrySound(pos, volume) {
+      worldAudio.play("waterEntry", pos, { local: true, volume });
     }
     function fallDamage(drop, reduction = 0) {
       if (drop <= SAFE_FALL_DROP + 1e-5) return 0;
@@ -10498,20 +10529,20 @@
         const targetZ = start.z + (nextZ - start.z) * fraction;
         const tryX = previous.clone();
         tryX.x = targetX;
-        const xClear = !collidesWithWalls(tryX);
+        const xClear = !collidesWithWalls(tryX) && !terrainBlocks(previous, tryX);
         const tryZ = previous.clone();
         tryZ.z = targetZ;
-        const zClear = !collidesWithWalls(tryZ);
+        const zClear = !collidesWithWalls(tryZ) && !terrainBlocks(previous, tryZ);
         if (xClear) result.x = targetX;
         if (zClear) result.z = targetZ;
 
-        if (xClear && zClear && collidesWithWalls(result)) {
+        if (xClear && zClear && (collidesWithWalls(result) || terrainBlocks(previous, result))) {
           const onlyX = previous.clone();
           onlyX.x = targetX;
           const onlyZ = previous.clone();
           onlyZ.z = targetZ;
-          if (!collidesWithWalls(onlyX)) result.copy(onlyX);
-          else if (!collidesWithWalls(onlyZ)) result.copy(onlyZ);
+          if (!collidesWithWalls(onlyX) && !terrainBlocks(previous, onlyX)) result.copy(onlyX);
+          else if (!collidesWithWalls(onlyZ) && !terrainBlocks(previous, onlyZ)) result.copy(onlyZ);
           else result.copy(previous);
         }
       }
@@ -12363,7 +12394,7 @@
     }
 
     function footstepSurfaceAt(x, z, feet) {
-      if (CURRENT_MAP === "pvp_ruins" && templeWaterBank(x, z) > 0) return "water";
+      for (const m of pvpWaterMirrors) if (m.wading && m.wading(x, z, feet)) return "water";
       let found = null, bestGap = 0.34;
       forEachNearbyWallBox(x, z, box => {
         if (box.enemyOnly || !box.footstepSurface) return;
@@ -12373,6 +12404,7 @@
         bestGap = gap;
         found = box.footstepSurface;
       });
+      if (!found && groundField && groundSurfaceAt && Math.abs(feet - groundField.heightAt(x, z)) < 0.35) return groundSurfaceAt(x, z);
       return found || defaultFootstepSurface();
     }
 
@@ -15644,8 +15676,10 @@
           p.life -= dt;
           if (p.life <= 0) continue;
           alive++;
+          const previousY = p.mesh.position.y;
           p.mesh.position.addScaledVector(p.vel, dt);
           p.vel.y -= 5.5 * dt;
+          if (pvpWaterMirrors.length) wetObject(pvpWaterMirrors, p, previousY, dt, true);
           p.mesh.rotation.x += p.spin * dt;
           p.mesh.rotation.y += p.spin * 0.7 * dt;
           const fade = Math.max(0, p.life / p.maxLife);
@@ -17959,7 +17993,9 @@
         const s = state.shellCasings[i];
         s.life -= dt;
         s.vel.y -= 9.5 * dt;
+        const previousY = s.mesh.position.y;
         s.mesh.position.addScaledVector(s.vel, dt);
+        if (pvpWaterMirrors.length) wetObject(pvpWaterMirrors, s, previousY, dt, false);
         s.mesh.rotation.x += s.rv.x * dt;
         s.mesh.rotation.y += s.rv.y * dt;
         s.mesh.rotation.z += s.rv.z * dt;
@@ -18794,6 +18830,7 @@
       if (isPvpCrossfireMap(CURRENT_MAP)) {
         const sp = pickPvpSpawn(CURRENT_MAP);
         player.position.set(sp.x, 1.65, sp.z);
+        player._spawnFeet = Number.isFinite(sp.y) ? sp.y : null;
         player.yaw = Math.random() * Math.PI * 2;
         floor.visible = false;     // every PVP map lays its own ground and roof
         ceiling.visible = false;
@@ -20796,7 +20833,7 @@
         const wallDist = obstacleHit ? obstacleHit.distance : Infinity;
         // Bullet splash size by weapon: a heavier round throws more water.
         const waterSplash = WATER_SPLASH_BY_WEAPON[w?.name] ?? .6;
-        for (const mirror of pvpWaterMirrors) mirror.shot(ray.ray.origin, ray.ray.direction, wallDist, Date.now() / 1000, waterSplash);
+
 
         let bestEnemy = null;
         let bestEnemyHitT = Infinity;
@@ -20854,6 +20891,14 @@
         const projDist = bestProjIdx >= 0 ? bestProjT : Infinity;
         const showcaseHit = isTrainingMap(CURRENT_MAP) ? hitAnimationShowcase(ray) : null;
         const closestDist = Math.min(enemyDist, rpDist, wallDist, projDist, showcaseHit?.distance ?? Infinity);
+        const liquid = pvpWaterMirrors.length && waterShot(pvpWaterMirrors, ray.ray.origin, ray.ray.direction,
+          Math.min(closestDist, ray.far), waterSplash, Date.now() / 1000);
+        if (liquid && liquid.stop < Math.min(closestDist, ray.far)) {
+          const stop = ray.ray.at(liquid.stop, new THREE.Vector3());
+          createPortalAwareShotTrail(muzzleStart, stop, w.color, portalPath);
+          emitPortalAwareShot(muzzleStart, stop, w.color, "miss", {}, portalPath);
+          continue;
+        }
         if (showcaseHit && closestDist === showcaseHit.distance) {
           showAnimationShowcaseHit(showcaseHit);
           createPortalAwareShotTrail(muzzleStart, showcaseHit.point, w.color, portalPath);
@@ -20946,6 +20991,7 @@
           let dmg = w.damageBody;
           if (bestRpZone === "head") dmg = w.damageHead;
           else if (bestRpZone === "leg") dmg = w.damageLegs;
+          if (liquid) dmg = Math.max(1, Math.round(dmg * liquid.factor));
           // Raw damage goes on the wire. Pricing it here (v18) could never work: the relay
           // forwards ONLY id/x/y/z/yaw/name/weapon from `move` and drops every custom field,
           // so `arm` never arrived and every opponent looked unarmoured. Measured with two
@@ -20980,6 +21026,10 @@
           const wp = obstacleHit.point.clone();
           const normal = obstacleHit.face.normal.clone().transformDirection(obstacleHit.object.matrixWorld);
           createPortalAwareShotTrail(muzzleStart, wp, w.color, portalPath);
+          if (waterAt(pvpWaterMirrors, wp.x, wp.y, wp.z)) {
+            emitPortalAwareShot(muzzleStart, wp, w.color, "miss", {}, portalPath);
+            continue;
+          }
           createSparks(wp.clone(), w.color);
           createBulletMark(wp.clone(), normal, obstacleHit.object);
           emitPortalAwareShot(muzzleStart, wp, w.color, "spark", {
@@ -21327,6 +21377,9 @@
       }
 
       const healLock = isMedKitHoldHealing();
+      const water = playerWater();
+      const wetDepth = water ? Math.max(0, water.level() - player.position.y + 1.65) : 0;
+      const immersion = Math.min(1, wetDepth / 1.1);
       const terrain = gauntletRuntime ? gauntletRuntime.modifiers(player) : pvpWorld ? pvpWorld.modifiers() : undefined;
 
       const forward = new THREE.Vector3(0, 0, -1)
@@ -21377,7 +21430,8 @@
         move.normalize();
         state.lastMoveX = move.x;
         state.lastMoveZ = move.z;
-        const speed = player.speed * _ndMult * (terrain?.speed ?? 1) * (healLock ? 2 / 3 : 1);
+        // Water holds you back by depth: about two thirds of your pace at the knee, two fifths from the waist down.
+        const speed = player.speed * _ndMult * (1 - .6 * Math.pow(immersion, .8)) * (terrain?.speed ?? 1) * (healLock ? 2 / 3 : 1);
         _wishX = move.x * speed;
         _wishZ = move.z * speed;
       }
@@ -21389,7 +21443,7 @@
           || _nowMs < (state.wallJumpCarryUntil || 0);
         const _jetFlying = isJetActive() && !player.onGround;
         const steering = player.onGround ? (_hasWish ? 22 : 17) : _jetFlying ? (_hasWish ? 10 : 2.4) : carryingMomentum ? 1.2 : (_hasWish ? 7 : 1.2);
-        const grip = steering * (terrain?.grip ?? 1);
+        const grip = (steering + immersion * 4) * (terrain?.grip ?? 1);
         state.velX = dampScalar(state.velX, _wishX, dt, grip);
         state.velZ = dampScalar(state.velZ, _wishZ, dt, grip);
         if (!_hasWish && state.velX * state.velX + state.velZ * state.velZ < 0.0025) {
@@ -21421,7 +21475,17 @@
       const _spacePressed = keys.space && !state.spaceWasDown;
       state.spaceWasDown = keys.space;
       let _jumped = false;
-      if (!_dashing && !healLock && !moveLocked && keys.space && (player.onGround || _canCoyote) && crouchAmt < 0.5) {
+      // Take priority over both the ordinary jump and wall kick. A fresh press
+      // works even while floating, without needing contact with a wall or bed.
+      if (water && _spacePressed && !_dashing && !healLock && !moveLocked && !isJetActive() && !lowCeilingAbove()) {
+        const { x,y,z } = player.position;
+        player.velocityY = waterJumpSpeed(water, x, y - 1.65, z);
+        player.onGround = false;
+        state.jumpedSinceGround = true;
+        _jumped = true;
+        addCamKick({ pitch: .014 });
+      }
+      if (!water && !_dashing && !healLock && !moveLocked && keys.space && (player.onGround || _canCoyote) && crouchAmt < 0.5) {
         // Dustfall's crates, planters and steps reach 1.2–1.4 m, just past a 1.2 m jump. Its jump is
         // 15% stronger (apex about 1.6 m) so those tops can be jumped without changing the boxes.
         player.velocityY = 5.8 * (terrain?.jump ?? 1) * (CURRENT_MAP === "pvp_town" ? 1.15 : 1);
@@ -21468,7 +21532,12 @@
           player.velocityY += (target - player.velocityY) * Math.min(1, dt * (climbing ? 5.2 : 4));
           _jetThrust = climbing ? 1 : 0.4;
         } else {
-          player.velocityY += acceleration * dt;
+          // Drag brakes a plunge. In deep water the body settles at chest
+          // depth. Leave upward jump velocity alone through the surface.
+          if (water && !_jumped && player.velocityY < 2.5) {
+            const buoyancy = Math.min(22, wetDepth * 14);
+            player.velocityY = (player.velocityY + (acceleration + buoyancy) * dt) * Math.exp(-6 * immersion * dt);
+          } else player.velocityY += acceleration * dt;
         }
         if (terrain?.lift) player.velocityY = Math.min(player.velocityY, 7.2);
         const lift = player.velocityY * dt;
@@ -21519,7 +21588,12 @@
         // landing crossed in one frame during a long drop.
         const feet = player.position.y - 1.65;
         const previousFeet = beforeMoveY - 1.65;
-        const landing = highestSupportTop(player.position.x, player.position.z, feet - _stickDown, previousFeet + _stepRise);
+        let landing = highestSupportTop(player.position.x, player.position.z, feet - _stickDown, previousFeet + _stepRise);
+        // Rolling ground: walking downhill keeps the feet on the slope instead of hopping down it.
+        if (groundField) {
+          const gy = _floorEyeY - 1.65;
+          if (gy >= feet - _stickDown && gy <= previousFeet + _stepRise && !(gy <= landing)) landing = gy;
+        }
         player.onGround = Number.isFinite(landing);
         if (player.onGround) {
           player.position.y = landing + 1.65;
@@ -21545,33 +21619,13 @@
           const damage = fallDamage(drop, waterFallReduction());
           if (damage > 0) damagePlayer(damage, null, "body", -1, true, "fall");
         }
-        if (_wasAirborne && CURRENT_MAP === "pvp_ruins" && templeWaterBank(player.position.x, player.position.z) > 0
-            && _impactVy < -1.8) {
-          worldAudio.play("waterEntry", {
-            x: player.position.x, y: TEMPLE_WATER_Y, z: player.position.z,
-          }, { local: true, volume: THREE.MathUtils.clamp(0.62 + (-_impactVy) * 0.045, 0.7, 1.25) });
-        }
         player.fallApexY = null;
       }
-
-      // Temple pool: a splash also when you wade in on foot and when you climb out (onto the causeway, a
-      // ledge or the bank). The landing sound above covers falls, so this only adds the crossings it misses.
-      if (CURRENT_MAP === "pvp_ruins") {
-        const inPool = templeWaterBank(player.position.x, player.position.z) > 0
-          && (player.position.y - 1.65) < TEMPLE_WATER_Y + 0.25;
-        const _pool = !!state.inTemplePool;
-        if (inPool !== _pool) {
-          const exiting = !inPool;
-          const fromFall = !exiting && _wasAirborne && _impactVy < -1.8;
-          if (!fromFall) {
-            const sx = player.position.x, sz = player.position.z;
-            worldAudio.play("waterEntry", { x: sx, y: TEMPLE_WATER_Y, z: sz }, {
-              local: true, volume: exiting ? 0.46 : 0.5,
-            });
-            for (const m of pvpWaterMirrors) m.splash(sx, sz, exiting ? 0.45 : 0.3, Date.now() / 1000);
-          }
-          state.inTemplePool = inPool;
-        }
+      if (pvpWaterMirrors.length) {
+        const wet = playerWater();
+        wakeAt(player, wet, player.position.x, player.position.z, _impactVy, Date.now() / 1000, waterEntrySound);
+        if (wet && wet.level() - player.position.y + 1.65 > .85 && player.velocityY < 0)
+          player.fallApexY = player.position.y;
       }
 
       // Stride follows real ground speed, so the bob slows with a crouch or a heavy vest and
@@ -21641,13 +21695,24 @@
       });
       return hit;
     }
+    function ensureViewAvatar() {
+      if (viewAvatar) return viewAvatar;
+      viewAvatar = createRemotePlayer("you", true);
+      viewAvatar.nameSprite.visible = false;
+      scene.add(viewAvatar.group);
+      return viewAvatar;
+    }
     function setViewMode(mode) {
       viewMode = ((mode % 3) + 3) % 3;
-      if (viewMode > 0 && !viewAvatar) {
-        viewAvatar = createRemotePlayer("you", true);
-        viewAvatar.nameSprite.visible = false;
-        scene.add(viewAvatar.group);
-      }
+      if (viewMode > 0) ensureViewAvatar();
+    }
+    /**
+     * Water reflects the player's whole body, not the first-person gun and arm (they hang off the camera, so a
+     * mirrored camera saw them alone, from underneath). In first person the third-person body is posed every frame
+     * but drawn only in the mirror pass (see renderWorld).
+     */
+    function wantsMirrorBody() {
+      return viewMode === 0 && pvpWaterMirrors.length > 0 && getQualityId() !== "potato";
     }
     function applyViewMode(dt, now) {
       const firstPerson = viewMode === 0;
@@ -21656,13 +21721,22 @@
       weaponRoot.visible = firstPerson && !injecting && !strapping;
       needleRoot.visible = firstPerson && injecting;
       jetRoot.visible = firstPerson && strapping;
+      const needBody = wantsMirrorBody() || (operatorSun && renderer.shadowMap.enabled);
+      if (needBody) ensureViewAvatar();
       if (!viewAvatar) return;
       viewAvatar.group.visible = !firstPerson;
-      if (firstPerson) return;
+      if (firstPerson && !needBody) return;
       const avatar = viewAvatar;
       avatar.group.position.set(player.position.x, player.position.y - 1.65, player.position.z);
       avatar.group.rotation.y = player.yaw + Math.PI;
+      const changed = avatar.currentWeapon !== state.weaponIndex;
       equipRemotePlayerWeapon(avatar, state.weaponIndex);
+      // The separate player pass owns these shadows. Other maps retain
+      // their normal third-person shadow when the avatar is reused.
+      if (changed || avatar.separateShadow !== !!operatorSun) {
+        avatar.separateShadow = !!operatorSun;
+        avatar.group.traverse(o => { if (o.isMesh) o.castShadow = !operatorSun; });
+      }
       avatar.setArmorLook(armorHelmet, armorVest);
       avatar.crouchAmt = crouchAmt;
       avatar.remotePitch = player.pitch;
@@ -21694,8 +21768,9 @@
       applyRemoteJetPack(avatar);
       updateRemoteJetPack(avatar, dt);
       updateRemoteOperator(avatar, dt, Math.sin(avatar.walkPhase) * .52 * stride, avatar.adsBlend, now);
+      if (firstPerson) return;
       const behind = viewMode === 1;
-      const target = new THREE.Vector3(player.position.x, player.position.y - 0.55, player.position.z);
+      const target = new THREE.Vector3(player.position.x, player.position.y - 0.55 - crouchAmt * .52, player.position.z);
       const pitch = THREE.MathUtils.clamp(player.pitch, -1.1, 1.1);
       const viewForward = new THREE.Vector3(
         -Math.sin(player.yaw) * Math.cos(pitch),
@@ -25569,11 +25644,15 @@
             rp.visX += dxRp * k;
             rp.visZ += dzRp * k;
           }
-          rp.visY = (rp.visY || 1.65) + ((rp.y ?? 1.65) - (rp.visY || 1.65)) * Math.min(1, k * 2.2);
+          const lastY = rp.visY ?? 1.65;
+          rp.visY = lastY + ((rp.y ?? 1.65) - lastY) * Math.min(1, k * 2.2);
           rp.visYaw = dampAngle(rp.visYaw, rp.yaw + Math.PI, dt, 18);
-          // Lift group off ground when airborne (rp.y=1.65 = floor level)
-          const rpGroundOffset = Math.max(0, (rp.visY || 1.65) - 1.65);
+          // A river bed can be metres below zero. Keep the relayed height
+          // for both the visible body and its contact with the water.
+          const rpGroundOffset = rp.visY - 1.65;
           rp.group.position.set(rp.visX, rpGroundOffset, rp.visZ);
+          if (pvpWaterMirrors.length) wakeAt(rp, waterAt(pvpWaterMirrors, rp.visX, rpGroundOffset, rp.visZ),
+            rp.visX, rp.visZ, (rp.visY - lastY) / Math.max(.001, dt), Date.now() / 1000);
           rp.group.rotation.y = rp.visYaw;
           // Crouch posture, eased locally so a laggy packet stream still looks smooth.
           rp.crouchAmt = dampScalar(rp.crouchAmt || 0, rp.crouch || 0, dt, 13);
@@ -26915,6 +26994,11 @@
       PENDING_PVP_MAP = "pvp_ruins";
       showLobby("crossfire", tr("lobbyCrossfire", "PVP"));
     });
+    btnPvpMapBright.addEventListener("click", () => {
+      PENDING_PVP_MAP = "pvp_bright";
+      showLobby("crossfire", tr("lobbyCrossfire", "PVP"));
+    });
+
     btnPvpMapTown.addEventListener("click", () => {
       PENDING_PVP_MAP = "pvp_town";
       showLobby("crossfire", tr("lobbyCrossfire", "PVP"));
@@ -26923,7 +27007,7 @@
     btnPvpMapBack.addEventListener("click", () => showMenuPanel("menuStart"));
 
     function roomRequestPayload(name) {
-      // The relay knows two PVP maps; the other two are named by the share code like the rest.
+      // The relay knows two PVP maps; the others are named by the share code like the rest.
       return {
         mode: _pendingServerMode,
         map: pendingLobbyMode === "crossfire" && !(PENDING_PVP_MAP === "crossfire" || PENDING_PVP_MAP === "crossfire_grid") ? "crossfire" : lobbyMapFromPending(),
@@ -27493,6 +27577,17 @@
     // and read the course back, so levels can be checked without playing them through.
     if (new URLSearchParams(location.search).get("debug") === "1") {
       window.__zn = {
+        get map() { return CURRENT_MAP; },
+        get avatar() { return viewAvatar; },
+        get water() { return pvpWaterMirrors; },
+        get sunShadow() { return moon.shadow; },
+        setViewMode,
+        stepPlayer(dt = .016) {
+          updatePlayer(dt);
+          applyViewMode(dt, performance.now());
+        },
+        makePvpShareCode, parsePvpShareCode,
+        get ready() { return gameWorldReady; },
         THREE, player, camera, state, keys, scene, renderer,
         get course() { return gauntletCourse; },
         get progress() { return gauntletState; },
@@ -27545,9 +27640,13 @@
         },
         look(yaw, pitch = 0) { player.yaw = yaw; player.pitch = pitch; },
         tp(x, y, z, yaw = 0, pitch = 0) { player.position.set(x, y + 1.65, z); player.velocityY = 0; player.yaw = yaw; player.pitch = pitch; camera.position.copy(player.position); },
+        /** Height of the map's land at (x, z) (0 on maps without land). */
+        ground(x, z) { return groundField ? groundField.heightAt(x, z) : 0; },
+        /** Stand at (x, z) on the land, `up` metres above it (a viewpoint for screenshots). */
+        view(x, z, yaw = 0, pitch = 0, up = 0) { this.tp(x, (groundField ? groundField.heightAt(x, z) : 0) + up, z, yaw, pitch); },
         get pvp() { return pvpWorld; },
         get spawns() { const d = pvpDef(CURRENT_MAP); return d ? d.spawns : null; },
-        collidesAt(x, y, z) { return collidesWithWalls(new THREE.Vector3(x, y + 1.65, z)); },
+        collidesAt(x, y, z) { return collidesWithWalls(new THREE.Vector3(x, y + 1.65, z), y + 1.65, true, 0); },
         /** Collision boxes as [minX, minY, minZ, maxX, maxY, maxZ] (debug: audit ledge heights). */
         boxes() { return wallBoxes.filter(b => !b.enemyOnly).map(b => [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].map(v => +v.toFixed(3))); },
         collides(dx = 0, dz = 0) { return collidesWithWalls(new THREE.Vector3(player.position.x + dx, player.position.y, player.position.z + dz)); },

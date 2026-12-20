@@ -8,7 +8,7 @@ import { Pass, FullScreenQuad } from "https://cdn.jsdelivr.net/npm/three@0.182.0
 import { ShaderPass } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/postprocessing/ShaderPass.js";
 import { OutputPass } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/postprocessing/OutputPass.js";
 import { FXAAShader } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/shaders/FXAAShader.js";
-import { VERTEX, LIGHTING, REFLECTION, METER, ADAPT, COMPOSITE, GRADE } from "./post-fx-shaders.js?v=15-steady-exposure";
+import { VERTEX, LIGHTING, REFLECTION, METER, ADAPT, COMPOSITE, GRADE } from "./post-fx-shaders.js?v=20261220-court-v3";
 import { DEFAULT_FX } from "./post-fx-settings.js?v=7-no-edge-outline";
 
 const wrap = values => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { value }]));
@@ -50,7 +50,7 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
   const lightU = { ...matrices, ...sunlight, ...wrap({ tScene: null, uAO: 0, uShafts: 0 }) };
   const reflectionU = { ...matrices, ...water, ...wrap({ tScene: null, uWaterTime: 0, uRaySteps: 18 }) };
   const meterU = wrap({ tScene: null });
-  const adaptU = wrap({ tMeter: meterTarget.texture, tPrevious: exposures[0].texture, uDelta: 0, uReset: 1 });
+  const adaptU = wrap({ tMeter: meterTarget.texture, tPrevious: exposures[0].texture, uDelta: 0, uReset: 1, uHighlightGuard: 0 });
   const material = (fragmentShader, uniforms) => new THREE.ShaderMaterial({
     vertexShader: VERTEX, fragmentShader, uniforms, depthWrite: false, depthTest: false, toneMapped: false,
   });
@@ -205,6 +205,7 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
     },
     configure(settings, quality, environment) {
       cfg = settings;
+      adaptU.uHighlightGuard.value = environment?.highlightGuard ? 1 : 0;
       if (quality !== tier) {
         tier = quality;
         resizeAnalysis();

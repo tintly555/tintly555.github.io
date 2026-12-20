@@ -388,6 +388,88 @@ export function createSurfaces(THREE) {
         cracks(c, 5, .45, 1.4);
       }, { rough: true });
     },
+    /**
+     * Brickwork in stretcher bond: `courses` rows of bricks (8 to a row) over the tile, each brick its own tone
+     * (a few burnt dark, a few pale), recessed mortar, chipped arrises, soot and efflorescence. A brick and its
+     * joint are 225 × 75 mm, so a 1.8 m tile holds 24 courses.
+     */
+    brick(name, { base = [146, 70, 50], mortar = [168, 160, 146], courses = 24, soot = .3, salts = .15, size = 512 } = {}) {
+      return S("brick:" + name, size, c => {
+        const per = 8, bh = size / courses, bw = size / per, joint = Math.max(1.5, bh * .14);
+        const n = c.noise(5, 4, .55), s = c.noise(3, 2, .6, 2), grit = c.noise(2, 96, .7, 4), salt = c.noise(4, 6, .6, 6);
+        const tone = Array.from({ length: courses * per }, () => {
+          const r = c.rnd();
+          return r < .08 ? [.55, .5, .52] : r < .16 ? [1.18, 1.12, 1.0] : [.82 + c.rnd() * .3, .82 + c.rnd() * .26, .84 + c.rnd() * .22];
+        });
+        const cell = (x, y) => {
+          const row = Math.min(courses - 1, Math.floor(y / bh)), off = (row % 2) * bw / 2;
+          const xx = (x + off) % size, col = Math.floor(xx / bw);
+          const fx = xx - col * bw, fy = y - row * bh;
+          const edge = Math.min(fx, bw - fx, fy, bh - fy);
+          return { id: row * per + (col % per), edge };
+        };
+        c.fill((x, y, i) => {
+          const { id, edge } = cell(x, y);
+          const dirt = s[i] * soot;
+          if (edge < joint * .5) {
+            const v = .86 + n[i] * .2 + (grit[i] - .5) * .25;
+            return [mortar[0] * v * (1 - dirt * .5), mortar[1] * v * (1 - dirt * .5), mortar[2] * v * (1 - dirt * .45)];
+          }
+          const t = tone[id], v = (.84 + n[i] * .26) + (grit[i] - .5) * .14;
+          let r = base[0] * t[0] * v, g = base[1] * t[1] * v, b = base[2] * t[2] * v;
+          r *= 1 - dirt * .55; g *= 1 - dirt * .55; b *= 1 - dirt * .5;
+          const k = Math.max(0, salt[i] - .62) * salts * 4;
+          return [mix(r, 222, k), mix(g, 218, k), mix(b, 206, k)];
+        }, (x, y, i) => {
+          const { edge } = cell(x, y);
+          const face = Math.min(1, edge / (joint * .9));
+          return .2 + face * (.55 + n[i] * .15 + grit[i] * .1);
+        }, (x, y, i) => (cell(x, y).edge < joint * .5 ? .95 : .82 + n[i] * .12));
+        pits(c, 220, .6, 1.8, .35);
+        cracks(c, 3, .4, 1.1);
+      }, { rough: true, normal: 3.4 });
+    },
+    /**
+     * Profiled steel cladding: trapezoidal ribs running up the sheet (`ribs` across the tile), painted (`paint`)
+     * and faded, a lap where one sheet overlaps the next, fixings in the troughs, and rust that bleeds down from
+     * the laps and fixings in streaks (`rust`).
+     */
+    sheeting(name, { paint = [96, 110, 104], rust = .5, ribs = 10, laps = 1, size = 512 } = {}) {
+      return S("sheeting:" + name, size, c => {
+        const pitch = size / ribs, n = c.noise(5, 3, .55), fade = c.noise(3, 2, .6, 3), streakSeed = c.noise(2, 48, .6, 7);
+        const profile = (x) => {   // 0 in the trough, 1 on the crown, sloping webs between
+          const f = (x % pitch) / pitch;
+          return f < .18 ? 0 : f < .3 ? (f - .18) / .12 : f < .58 ? 1 : f < .7 ? 1 - (f - .58) / .12 : 0;
+        };
+        // Rust streaks: run down from the laps and from a fixing in some troughs.
+        const streak = new Float32Array(size * size);
+        const lapY = Array.from({ length: laps }, (_, k) => Math.round((k + .35) * size / laps));
+        for (let r = 0; r < ribs; r++) for (const ly of lapY) {
+          if (c.rnd() > .7) continue;
+          const x0 = r * pitch + pitch * (c.rnd() < .5 ? .09 : .82), len = size * (.15 + c.rnd() * .45), w = 2 + c.rnd() * 5, a = .4 + c.rnd() * .6;
+          for (let y = 0; y < len; y++) {
+            const yy = (ly + y) % size, k = a * (1 - y / len) * (.6 + .4 * streakSeed[yy * size + (x0 | 0) % size]);
+            for (let dx = -w; dx <= w; dx++) {
+              const xx = (((x0 + dx + Math.sin(y * .05) * 1.5) | 0) + size) % size, idx = yy * size + xx;
+              streak[idx] = Math.max(streak[idx], k * (1 - Math.abs(dx) / (w + 1)));
+            }
+          }
+        }
+        c.fill((x, y, i) => {
+          const p = profile(x), lit = .9 + p * .08 + n[i] * .14, f = .82 + fade[i] * .3;
+          let r = mix(paint[0], 170, (fade[i] - .4) * .25) * lit * f, g = mix(paint[1], 168, (fade[i] - .4) * .25) * lit * f, b = mix(paint[2], 160, (fade[i] - .4) * .25) * lit * f;
+          const k = Math.min(.9, streak[i] * rust * 1.6 + Math.max(0, n[i] - .72) * rust * 1.5);
+          r = mix(r, 122, k); g = mix(g, 62, k); b = mix(b, 34, k);
+          for (const ly of lapY) if (Math.abs(y - ly) < 2) { r *= .55; g *= .55; b *= .55; }
+          return [r, g, b];
+        }, (x, y) => {
+          let h = .2 + profile(x) * .7;
+          for (const ly of lapY) if (y >= ly && y < ly + 3) h += .08;
+          return h;
+        }, (x, y, i) => .5 + streak[i] * .35 + n[i] * .1);
+        for (let r = 0; r < ribs; r++) for (const ly of lapY) rivet(c, r * pitch + pitch * .09, ly + 6, 2.2);
+      }, { rough: true, normal: 4.5 });
+    },
   };
 }
 

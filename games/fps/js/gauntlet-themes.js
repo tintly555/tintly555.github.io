@@ -7,8 +7,9 @@
  * 4 orbital relay, 5 causeway above a maze, 6 missile silos, 7 alien outpost, 8 starship hangar,
  * 9 weapon factory.
  */
+import { ridgeline } from "./landscape.js?v=20261220-court-v3";
 import { mergeGeometries } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/BufferGeometryUtils.js";
-import { createSurfaces, rngFor, fbm } from "./gauntlet-surfaces.js?v=3";
+import { createSurfaces, rngFor, fbm } from "./gauntlet-surfaces.js?v=20261220-court-v3";
 
 const TAU = Math.PI * 2;
 const glowCache = new Map();
@@ -617,7 +618,7 @@ export function createGauntletThemes(THREE) {
       clearcoat: 1, clearcoatRoughness: .08, ior: 1.31, color: 0xd9eefa,
     });
     lake.material.userData.shared = lake.material.userData._cachedShared = true;
-    const dam = new Batch(8), gates = new Batch(5), rock = new Batch(10), snow = new Batch(10);
+    const dam = new Batch(8), gates = new Batch(5);
     const dx = ctx.cx - ctx.wx - 70, crest = ctx.lowY + 18, span = ctx.length + 420;
     // The dam: a stepped, buttressed wall with a crest road, spillway bays and towers.
     dam.box(26, crest - g, span, dx - 8, g + (crest - g) / 2, ctx.mid).box(14, crest - g - 22, span, dx + 14, g + (crest - g - 22) / 2, ctx.mid).box(9, 30, span, dx + 24, g + 15, ctx.mid);
@@ -627,15 +628,8 @@ export function createGauntletThemes(THREE) {
       dam.box(11, crest - g - 10, 5, dx + 24, g + (crest - g - 10) / 2, z).box(2.6, 9, 2.6, dx - 2.5, crest + 5.5, z);
       gates.box(8.4, 22, 1.2, dx + 8.2, crest - 14, z + 10.5).box(.8, 22, .8, dx + 11.5, crest - 14, z + 10.5);
     }
-    for (let i = 0; i < 26; i++) {
-      const s = ctx.rnd() < .7 ? 1 : -1, x = ctx.cx + (s > 0 ? ctx.wx + 150 : -ctx.wx - 230) + ctx.rnd() * 260 * s, z = rz(ctx) - ctx.rnd() * 200, r = 40 + ctx.rnd() * 90, h = 60 + ctx.rnd() * 150;
-      rock.cyl(r * .1, r, h, x, g + h / 2, z, 9, 0, (ctx.rnd() - .5) * .08);
-      snow.cyl(r * .06, r * .36, h * .38, x, g + h - h * .19, z, 9, 0, 0);
-    }
     place(dam.mesh(wallMaterial("dam", { base: [138, 140, 142], stain: .6, ash: .25, wet: .4, crack: 10 })), ctx);
     place(gates.mesh(steelMaterial("sluice", { base: [74, 82, 90], paint: [64, 84, 104], rust: .35 })), ctx);
-    place(rock.mesh(wallMaterial("peak", { base: [96, 100, 106], stain: .8, crack: 18 }, { rough: 1 })), ctx);
-    place(snow.mesh(new THREE.MeshStandardMaterial({ color: 0xf2f6fb, roughness: .9, metalness: 0 })), ctx);
     const bergs = new Batch(6);
     for (let i = 0; i < 46; i++) {
       const bx = ctx.scatterX(160), bz = ctx.z0 - ctx.rnd() * (ctx.length + 120), r = 3 + ctx.rnd() * 12;
@@ -650,7 +644,23 @@ export function createGauntletThemes(THREE) {
 
   function orbitalRelay(ctx) {
     ctx.add(stars(ctx.rnd, 3600, 3000));
-    planet(ctx, 1500, ctx.cx + 380, ctx.lowY - 1750, ctx.mid - 200, planetTexture("earthlike", [[10, 30, 80], [20, 70, 140], [30, 120, 150], [74, 130, 80], [150, 140, 100], [236, 240, 244]], 6, 11));
+    const map = new THREE.TextureLoader().load(new URL("../images/maps/earth.jpg?v=20261220-court-v3", import.meta.url).href);
+    map.colorSpace = THREE.SRGBColorSpace;
+    const earth = planet(ctx, 1500, ctx.cx + 380, ctx.lowY - 1750, ctx.mid - 200, map);
+    earth.rotation.set(.92, -.34, .23);
+    earth.material.emissive.setHex(0x051329);
+    // Thin blue limb. The day side follows the chapter's directional light.
+    const air = new THREE.Mesh(new THREE.SphereGeometry(1518, 72, 48), new THREE.ShaderMaterial({
+      transparent:true, depthWrite:false, blending:THREE.AdditiveBlending,
+      vertexShader: `varying float rim;
+        void main(){vec4 p=modelViewMatrix*vec4(position,1.);
+        rim=pow(1.-clamp(dot(normalMatrix*normal,normalize(-p.xyz)),0.,1.),4.);
+        gl_Position=projectionMatrix*p;}`,
+      fragmentShader: `varying float rim;
+        void main(){gl_FragColor=vec4(.12,.46,1.,rim*.7);}`,
+    }));
+    air.raycast = () => {};
+    earth.add(air);
     const spine = new Batch(2.6), mods = new Batch(2.6), panels = new Batch(2.2), radiators = new Batch(2.2), dishes = new Batch(2);
     // A station running alongside the course: truss backbone, pressurised modules, solar wings, radiators.
     for (const side of [-1, 1]) {
@@ -1294,6 +1304,70 @@ export function createGauntletThemes(THREE) {
    * Build a theme's scenery. `bounds` = { z0, z1, lowY, highY }. Returns { objects, ticks, lights }
    * where `add` hands every object to the caller for disposal and `tick(fn)` registers per-frame work.
    */
+  const ridgePalette = {
+    "ashen-city": [0x332f2e,0x695d54], foundry:[0x342521,0x755142],
+    switchyard:[0x202e29,0x445760], "frozen-dam":[0x465163,0xe6f3fc],
+    "maze-causeway":[0x1e3227,0x434943], "missile-silos":[0x2e2525,0x735448],
+    "alien-outpost":[0x753d2b,0xcb8354],
+  };
+
+  function surroundings(ctx, id, seed) {
+    const palette = ridgePalette[id], snow = id === "frozen-dam";
+    if (palette) ctx.add(ridgeline(THREE, {
+      cx:ctx.cx, cz:ctx.mid, rx:ctx.wx + (snow ? 78 : 25), rz:ctx.length/2+30,
+      base:ctx.groundY, height:snow ? 195 : 102, width:snow ? 128 : 92,
+      rock:palette[0], summit:palette[1], seed, snow,
+    }));
+    if (id === "orbital-relay" || id === "alien-outpost" || id === "maze-causeway") return;
+    const steel = new Batch(4), lights = new Batch(3), style = traverses[id];
+    if (id === "weapon-factory" || id === "starship-hangar") {
+      // Suspended cable trays, hung from the existing cross girders.
+      const hangar = id === "starship-hangar", y = ctx.highY + (hangar ? 64 : 50);
+      const step = hangar ? 34 : (ctx.length+120)/12;
+      const start = ctx.z0 + (hangar ? 50 : 30);
+      const count = hangar ? Math.ceil((ctx.length+200)/34)-1 : 12;
+      for (const side of [-1,1]) {
+        const x = ctx.cx + side * 18;
+        for (let i=0;i<=count;i++) {
+          const z = start-i*step;
+          steel.box(.4,9,.4,x,y-4.5,z).box(4,.32,.5,x,y-9,z);
+          if (i===count) continue;
+          for (const dx of [-1.5,0,1.5]) steel.box(.42,.5,step,x+dx,y-8.65,z-step/2);
+          lights.box(.7,.16,step*.52,x,y-8.98,z-step/2);
+        }
+      }
+    } else {
+      // Lattice service cranes stand clear of the entire route. Reserve
+      // the jib as well as the footprint so it cannot cut through a tower.
+      for (let i=0;i<ctx.path.length;i+=55) {
+        const pt = ctx.path[i], side = ctx.rnd()<.5 ? -1 : 1;
+        const x = pt.x + side*(32+ctx.rnd()*16), z = pt.z;
+        if (!ctx.claim(x,z,16)) continue;
+        const g = ctx.groundY, y = pt.y+8+ctx.rnd()*8;
+        steel.box(6,2,6,x,g+1,z);
+        for (const dx of [-1.6,1.6]) for (const dz of [-1.6,1.6])
+          steel.box(.46,y-g,.46,x+dx,(g+y)/2,z+dz);
+        for (let j=0;j<10;j++) {
+          const y0=g+(y-g)*j/10, y1=g+(y-g)*(j+1)/10, a=j%2 ? 1.6 : -1.6;
+          for (const k of [-1.6,1.6]) {
+            steel.beam([x+a,y0,z+k],[x-a,y1,z+k],.26);
+            steel.beam([x+k,y0,z+a],[x+k,y1,z-a],.26);
+          }
+        }
+        steel.box(24,1.1,2,x-3*side,y,z).box(3,2.5,3,x+7*side,y-1,z);
+        steel.box(1,6,1,x,y+3,z).beam([x,y+6,z],[x-14*side,y,z],.23);
+        steel.beam([x,y+6,z],[x+8*side,y,z],.23);
+        steel.box(.15,6,.15,x-12*side,y-3,z).box(1.1,1.4,1.1,x-12*side,y-6,z);
+        lights.box(.72,.52,.72,x,y+6.25,z);
+      }
+    }
+    if (steel.parts.length) {
+      const base = [style.brace >> 16, (style.brace >> 8) & 255, style.brace & 255];
+      ctx.add(steel.mesh(steelMaterial("service-"+id,{base,rust:.22})));
+      ctx.add(lights.mesh(new THREE.MeshBasicMaterial({color:style.lamp})));
+    }
+  }
+
   function buildScenery(theme, bounds, seed, add, tick) {
     const claimed = [];
     const path = bounds.path || [];
@@ -1330,6 +1404,7 @@ export function createGauntletThemes(THREE) {
       length: Math.abs(bounds.z1 - bounds.z0), mid: (bounds.z0 + bounds.z1) / 2,
     };
     theme.scenery(ctx);
+    surroundings(ctx, theme.id, seed);
   }
 
   return { THEMES, themeFor, styleFor, buildScenery, boxUv, buildSupports: (theme, info) => buildSupports(theme, styleFor(theme), info) };

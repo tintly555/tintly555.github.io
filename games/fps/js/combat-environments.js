@@ -1,6 +1,9 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.182.0/build/three.module.js";
 import { BOSS_WATER_GLSL, BOSS_WATER_Y, bossWaterGeometry } from "./water-shape.js";
 
+import { ridgeline } from "./landscape.js?v=20261220-court-v3";
+import { createFlora } from "./flora.js?v=20261220-ring-v3";
+
 export const BOSS_ARENA_HALF = 50;
 
 export function createCombatEnvironment(kind, wall, targets = []) {
@@ -48,36 +51,43 @@ export function createCombatEnvironment(kind, wall, targets = []) {
   if (training) {
     // An open firing court framed by covered booths, a target gantry and a reinforced backstop.
     root.add(trainingSky());
+    // The visible steelwork stays batched. The matching simple shapes also
+    // block movement and fire, including from above with the jet harness.
+    function fixture(material, w, h, d, x, y, z) {
+      box(material,w,h,d,x,y,z);
+      const mesh = wall(w,h,d,x,y,z,0);
+      if (mesh) mesh.visible = false;
+    }
     wall(68, 7, 1.8, 0, 3.5, -48, 0x62727a);
     wall(68, 4.5, 1, 0, 2.25, 26, 0x66777e);
     for (const side of [-1, 1]) {
       wall(1.2, 5.4, 74, side * 34, 2.7, -11, 0x52636a);
-      for (const z of [-38, -25, -12, 1, 14]) {
+      for (const z of [-19, -11]) {
         wall(2.8, 0.95, 3.2, side * 28, 0.475, z, 0x64777b);
-        box("frame", 0.50, 5.9, 1.2, side * 32.8, 2.95, z);
+        fixture("frame", 0.50, 5.9, 1.2, side * 32.8, 2.95, z);
         box("signal", 0.12, 2.5, 0.12, side * 32.5, 3.55, z + .64);
-        box("skin", 4.1, 0.16, 3.7, side * 28, 1.02, z);
+        fixture("skin", 4.1, 0.16, 3.7, side * 28, 1.02, z);
       }
     }
     for (const x of [-31, -20, -10, 0, 10, 20, 31]) {
-      box("frame", 0.6, 7.8, 0.9, x, 3.9, -46.7);
-      box("recess", 7.4, 2.35, 0.45, x, 1.42, -46.7);
+      fixture("frame", 0.6, 7.8, 0.9, x, 3.9, -46.7);
+      fixture("recess", 7.4, 2.35, 0.45, x, 1.42, -46.7);
       for (let i = 0; i < 5; i++) box("skin", 7.1, 0.14, 0.33, x, 0.54 + i * 0.43, -46.41);
     }
     for (const x of [-24, -14, -3, 8, 19, 29]) {
       wall(0.40, 4.7, 0.42, x, 2.35, 23.7, 0x62767a);
       box("stripe", 0.46, 0.60, 0.47, x, 0.44, 23.7);
     }
-    box("frame", 62, 0.32, 5.5, 0, 4.55, 23.1);
-    box("skin", 63, 0.14, 6, 0, 4.81, 23.1);
+    fixture("frame", 62, 0.32, 5.5, 0, 4.55, 23.1);
+    fixture("skin", 63, 0.14, 6, 0, 4.81, 23.1);
     box("signal", 57, 0.07, 0.12, 0, 4.43, 20.36);
-    box("frame", 63, 0.23, 5.3, 0, 4.87, 17.72);
-    box("skin", 64, 0.49, 0.35, 0, 4.91, 15.10);
+    fixture("frame", 63, 0.23, 5.3, 0, 4.87, 17.72);
+    fixture("skin", 64, 0.49, 0.35, 0, 4.91, 15.10);
     for (const x of [-30, -21, -12, 0, 12, 21, 30]) {
       box("recess", .27, .34, 5.7, x, 4.66, 17.82);
       box("signal", .10, .045, 2.3, x, 4.47, 18.43);
     }
-    box("frame", 58, 0.42, 0.58, 0, 5.65, -42.5);
+    fixture("frame", 58, 0.42, 0.58, 0, 5.65, -42.5);
     box("signal", 54, 0.075, 0.08, 0, 5.41, -42.17);
     sign("HEAVY TARGET BAY", "#a5e4ea", 0, 4.78, -42.16, 9.0);
     sign("WEST / 01", "#b4d3d6", -21, 4.35, -46.14, 5.1);
@@ -94,35 +104,51 @@ export function createCombatEnvironment(kind, wall, targets = []) {
       for (let i = 0; i < 4; i++) box("frame", w * .62, .09, .15, x, h * (.34 + i * .12), z + d * .5 + .05);
       box("stripe", w * .91, .12, .10, x, h * .86, z + d * .5);
     }
-    // A real horizon beyond the range: low, cool ridgelines with sparse relay towers and
-    // distant test structures. These stay outside the firing court and read above its backstop.
-    const ridgeMaterials = [
-      new THREE.MeshStandardMaterial({ color: 0x536a75, roughness: 1, fog: true }),
-      new THREE.MeshStandardMaterial({ color: 0x748b91, roughness: 1, fog: true }),
-    ];
-    const ridge = new THREE.IcosahedronGeometry(1, 1);
-    for (let i = 0; i < 18; i++) {
-      const a = i / 18 * Math.PI * 2 + .13;
-      const radius = 78 + (i % 3) * 9;
-      const h = 13 + (i * 17 % 21);
-      const hill = new THREE.Mesh(ridge, ridgeMaterials[i % 2]);
-      hill.position.set(Math.cos(a) * radius, h * .26 - 3, -11 + Math.sin(a) * radius);
-      hill.scale.set(18 + i % 4 * 3, h, 15 + i % 5 * 2);
-      hill.rotation.y = a * .7;
-      hill.castShadow = false; hill.receiveShadow = true; hill.raycast = () => {};
-      root.add(hill);
-      if (i % 3 === 0) {
-        const tx = Math.cos(a) * (radius - 12), tz = -11 + Math.sin(a) * (radius - 12), th = 23 + i % 4 * 7;
-        box("frame", .55, th, .55, tx, th / 2, tz, a);
-        box("signal", 3.4, .16, .18, tx, th * .72, tz, a);
-        box("signal", 2.2, .14, .18, tx, th * .84, tz, a);
+    // Covered firing galleries along both flanks. Keep all the sight lines
+    // from the starting mat to the full travel of each target clear.
+    const trees = [];
+    for (const side of [-1,1]) {
+      const x = side*27.5;
+      fixture("skin",7,.38,16,x,2.71,2);
+      for (let k=0;k<10;k++) {
+        const h = (k+1)*.29;
+        wall(3.8,h,.42,x,h/2,14.2-(k+.5)*.42,0x758489);
+        box("stripe",3.76,.05,.056,x,h-.024,14.22-k*.42);
+      }
+      for (const dx of [-3,3]) for (const z of [-5.6,2,9.6]) {
+        fixture("frame",.3,6.6,.3,x+dx,3.3,z);
+        box("stripe",.33,.56,.33,x+dx,3.42,z);
+      }
+      fixture("frame",7.8,.3,17,x,6.75,2);
+      fixture("skin",7,.76,.3,x,3.28,-5.85);
+      for (const z of [-3,2,7]) {
+        box("recess",7.4,.3,.32,x,6.46,z);
+        box("signal",5.8,.06,.2,x,6.28,z);
+      }
+      for (const z of [-2,6]) fixture("stripe",.22,1,5,x+side*3.35,3.4,z);
+      // Uprights under the target gantry.
+      fixture("frame",.5,5.5,.58,side*28.7,2.75,-42.5);
+      for (let i=0;i<24;i++) {
+        const u = i*3.8-43;
+        trees.push({species:"pine",x:side*(39+4*Math.sin(i)),y:-1,z:u-11,scale:.6+.24*Math.sin(i*7)});
+        trees.push({species:"birch",x:u,y:-1,z:side*(42+3*Math.cos(i))-11,scale:.75+.16*Math.cos(i*4)});
       }
     }
+    const forest = createFlora(THREE,{sunDir:[.46,.64,.26]});
+    root.add(forest.plant(trees,{variantsPer:3}).group);
+    root.add(ridgeline(THREE,{cx:0,cz:-11,rx:38,rz:41,base:0,height:54,width:76,
+      seed:612,rock:0x495f50,summit:0x81929b}));
+    for (let i=0;i<6;i++) {
+      const a=i*Math.PI/3+.13,x=Math.cos(a)*62,z=-11+Math.sin(a)*62,h=24+i%4*6;
+      box("frame",.55,h,.55,x,h/2,z,a);
+      box("signal",3.4,.16,.18,x,h*.72,z,a);
+      box("signal",2.2,.14,.18,x,h*.84,z,a);
+    }
     // Four tall invisible faces meet the court walls and block vertical jet escapes.
-    boundary(70, 2.4, 0, -48);
-    boundary(70, 2.4, 0, 26);
-    boundary(2.4, 76, -34, -11);
-    boundary(2.4, 76, 34, -11);
+    boundary(70, 2.4, 0, -48.3);
+    boundary(70, 2.4, 0, 26.7);
+    boundary(2.4, 76, -34.6, -11);
+    boundary(2.4, 76, 34.6, -11);
     for (const { lane, x, z, kind: targetKind } of targets) {
       const tx = lane ? (lane.xMin + lane.xMax) * .5 : x;
       const tz = lane ? lane.z : z;
@@ -205,10 +231,7 @@ export function createCombatEnvironment(kind, wall, targets = []) {
       dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix);
     });
     mesh.receiveShadow = true;
-    // The boss deck now has a shadow-casting key light, so the heat-exchanger units, cornice
-    // beams and corner blocks drop real shadows onto the floor. The training court has no such
-    // key (its sun casts nothing), so leave its fixtures off to save the shadow pass there.
-    mesh.castShadow = !training;
+    mesh.castShadow = true;
     root.add(mesh);
   }
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(training ? 68 : 100, training ? 74 : 100),
