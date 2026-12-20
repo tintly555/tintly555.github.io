@@ -274,6 +274,7 @@ export function town(core) {
         const pivot = new THREE.Group();
         pivot.position.set(hingeX, y0, hingeZ);
         pivot.rotation.y = baseYaw;
+        pivot.userData.moves = true;   // swung by whoever walks up, not by the clock: its shadow is drawn live
         const panel = new THREE.Mesh(new THREE.BoxGeometry(leafW, leafH, 0.14), woodDark);
         panel.position.set(leafW / 2, leafH / 2, 0);
         panel.castShadow = panel.receiveShadow = true;

@@ -40,7 +40,9 @@ export function createPvpWorld(THREE, hooks) {
     mover({ mesh, box = null, size = [1, 1, 1], home, path, carry = true }) {
       const m = { mesh, box, size, home: home.clone ? home.clone() : new THREE.Vector3(...home), path, carry, last: null };
       if (box) box.dyn = true;
-      mesh.traverse((o) => { o.castShadow = false; });   // shadows are baked once; a mover would leave its shadow behind
+      // The sun's shadow is baked once, so a mover stays out of it (it would leave its shadow behind) and casts in
+      // the per-frame actor pass instead (main.js, js/shadows.js).
+      mesh.traverse((o) => { o.castShadow = false; });
       movers.push(m);
       return m;
     },
@@ -111,6 +113,20 @@ export function createPvpWorld(THREE, hooks) {
       }
       return mods;
     },
+    /**
+     * Pose the map as it stands at time `t`: movers placed and ticks run, with no player, no carrying and no zones, so
+     * nothing is hurt or thrown. Used at load to find what moves; the next update() puts everything back.
+     */
+    probe(t) {
+      for (const m of movers) {
+        const off = m.path(t);
+        m.mesh.visible = !!off;
+        if (off) m.mesh.position.set(m.home.x + (off.x || 0), m.home.y + (off.y || 0), m.home.z + (off.z || 0));
+      }
+      for (const fn of ticks) fn(0, t, null);
+    },
+    /** The meshes the movers carry. */
+    movingMeshes() { return movers.map((m) => m.mesh); },
     clear() { movers.length = 0; zones.length = 0; ticks.length = 0; },
   };
 }

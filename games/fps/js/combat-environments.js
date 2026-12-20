@@ -1,7 +1,7 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.182.0/build/three.module.js";
 import { BOSS_WATER_GLSL, BOSS_WATER_Y, bossWaterGeometry } from "./water-shape.js";
 
-import { ridgeline } from "./landscape.js?v=20261220-court-v3";
+import { ridgeline } from "./landscape.js?v=20261220-shadow-v1";
 import { createFlora } from "./flora.js?v=20261220-ring-v3";
 
 export const BOSS_ARENA_HALF = 50;

@@ -141,6 +141,8 @@ export function digitGeometry(THREE, joints) {
 }
 
 export function buildOperatorGlove(kit, parent, materials, sign, width, depth, indexed = false, underhand = false) {
+  // What the glove closes round, so the imported arm (operator-view-arms.js) can lay its own hand on the same grip.
+  parent.userData.gloveSpec = { sign, width, depth, indexed, underhand };
   const wrist = [sign * (width + (underhand ? .005 : .003)), underhand ? -.047 : -.048, underhand ? -.026 : depth * .60];
   const palm = garmentGeometry([
     [.040,.004,.005,.004], [.034,.015,depth*.72,.004], [.019,.020,depth*.88,.004],

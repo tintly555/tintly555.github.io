@@ -7,7 +7,7 @@
  * 4 orbital relay, 5 causeway above a maze, 6 missile silos, 7 alien outpost, 8 starship hangar,
  * 9 weapon factory.
  */
-import { ridgeline } from "./landscape.js?v=20261220-court-v3";
+import { ridgeline } from "./landscape.js?v=20261220-shadow-v1";
 import { mergeGeometries } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/BufferGeometryUtils.js";
 import { createSurfaces, rngFor, fbm } from "./gauntlet-surfaces.js?v=20261220-court-v3";
 

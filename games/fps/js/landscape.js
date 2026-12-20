@@ -1,4 +1,4 @@
-import { makeNoise, smooth } from "./terrain.js?v=20261220-court-v3";
+import { makeNoise, smooth } from "./terrain.js?v=20261220-shadow-v1";
 
 // A continuous belt outside a rectangular playable area. Sample in world
 // space so the ends meet and long courses don't stretch out the landforms.

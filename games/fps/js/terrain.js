@@ -759,8 +759,7 @@ export function buildTerrainMeshes(THREE, field, material, { splatFn, tintFn = n
     for (const [g, st] of levels) {
       const mesh = new THREE.Mesh(g, material);
       mesh.position.copy(center).negate();
-      // Land is lit by the baked sun shadow but casts none: its levels change with distance and a baked
-      // shadow from one level would fall across another.
+      // Land takes the baked sun shadow; it casts through the finest-level copy below, never per level.
       mesh.receiveShadow = true; mesh.castShadow = false;
       mesh.raycast = () => {};
       mesh.updateMatrix(); mesh.matrixAutoUpdate = false;
@@ -768,6 +767,16 @@ export function buildTerrainMeshes(THREE, field, material, { splatFn, tintFn = n
     }
     holder.updateMatrix(); holder.matrixAutoUpdate = false;
     group.add(holder);
+    // The land casts into a baked sun from its finest level alone, so no level shades another: a hidden copy that
+    // main.js shows only for the frame a bake is drawn (`bakeOnly`). It draws nothing itself, and its sun-facing
+    // faces are left out of the map (three draws a front-sided caster's back faces), so a lit slope never shades
+    // itself and only ridges, banks and the cliff band throw shadow.
+    const caster = new THREE.Mesh(levels[0][0], bakeCasterMaterial(THREE));
+    caster.castShadow = true; caster.receiveShadow = false; caster.visible = false;
+    caster.userData.bakeOnly = true;
+    caster.raycast = () => {};
+    caster.updateMatrix(); caster.matrixAutoUpdate = false;
+    group.add(caster);
   }
   return group;
 }
@@ -826,6 +835,14 @@ function invisibleMaterial(THREE) {
   proxyMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
   proxyMaterial.userData.shared = proxyMaterial.userData._cachedShared = true;
   return proxyMaterial;
+}
+let bakeCaster = null;
+/** Draws nothing on screen; in a shadow pass three gives it a depth material of its own. */
+function bakeCasterMaterial(THREE) {
+  if (bakeCaster) return bakeCaster;
+  bakeCaster = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+  bakeCaster.userData.shared = bakeCaster.userData._cachedShared = true;
+  return bakeCaster;
 }
 /** An object that draws nothing and answers raycasts with `hit(ray, near, far)` -> { t, n: [x,y,z] } | null. */
 export function rayProxy(THREE, hit, name = "proxy") {

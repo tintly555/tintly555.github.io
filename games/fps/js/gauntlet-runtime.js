@@ -623,5 +623,7 @@ export function createGauntletRuntime(THREE, solid, decorate, hooks, style = nul
   const movers = () => sections.flatMap(s => s.movers.filter(m => m.type === "deck" && m.motion && ["slide", "orbit", "weight", "ride"].includes(m.motion.kind)));
   const shieldLeft = () => Math.max(0, shieldUntil - time);
   const _portalTransform = new THREE.Matrix4();
-  return { build, update, updatePortals, modifiers, resetAfter, ramps, movers, portals: art.portals, portalTransform, shieldLeft };
+  /** Everything the runtime moves, hides or spins (decks, gates, hazards, pickups): never baked into a sun shadow. */
+  const shadowMovers = () => sections.flatMap(s => [...s.movers, ...s.hazards, ...s.nodes].map(m => m.mesh)).filter(Boolean);
+  return { build, update, updatePortals, modifiers, resetAfter, ramps, movers, shadowMovers, portals: art.portals, portalTransform, shieldLeft };
 }

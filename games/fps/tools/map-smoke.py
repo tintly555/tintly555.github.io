@@ -92,7 +92,8 @@ def run(page, url):
             cached = ev("""async()=>{const s=__zn.sunShadow, map=s.map;
                 for(let n=0;n<15;n++)await new Promise(requestAnimationFrame);
                 return [map?.width,!s.needsUpdate && !s.autoUpdate && map===s.map]}""")
-            assert cached == [4096, True], cached
+            # The sun is baked at 8192 (4096 on small GPUs, see bakedShadowSize in shadows.js).
+            assert cached[0] in (4096, 8192) and cached[1], cached
             print("PASS planted feet, head %.2f to %.2f m, cached sun %s" % (standing[0], crouched[0], cached))
         for point in locations:
             for floating in [False, True]:

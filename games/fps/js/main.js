@@ -3,23 +3,24 @@
     import { RoundedBoxGeometry } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/geometries/RoundedBoxGeometry.js";
     import { mergeGeometries, toCreasedNormals } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/BufferGeometryUtils.js";
     import { clone as cloneSkinnedModel } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/SkeletonUtils.js";
-    import { createOperatorShadow } from "./operator-shadow.js?v=20261220-court-v3";
-    import { createPvpMaps } from "./pvp-maps.js?v=20261220-fit-v8";
-    import { createPvpWorld } from "./pvp-world.js?v=4";
+    import { allocateBakedShadow, bakedShadowSize, buildSunMinMax, createActorShadow, dropSunMinMax, installSoftShadows, releaseShadow, sunPenumbra } from "./shadows.js?v=20261220-shadow-v5";
+    import { createPvpMaps } from "./pvp-maps.js?v=20261220-shadow-v1";
+    import { createPvpWorld } from "./pvp-world.js?v=5";
     import { createBossNavigation } from "./boss-navigation.js?v=2";
     import { BOSS_ATTACK_BY_ID, chooseBossAttack } from "./boss-attacks.js?v=2";
-    import { BOSS_ARENA_HALF, createCombatEnvironment } from "./combat-environments.js?v=20261220-ring-v3";
+    import { BOSS_ARENA_HALF, createCombatEnvironment } from "./combat-environments.js?v=20261220-shadow-v1";
     import { createTrainingWallMaterial, createTrainingDust } from "./training-realism.js?v=20261112-train-v2";
     import { createArenaRealism } from "./arena-realism.js?v=20261112-arena-v1";
     import { createBossCreature, BOSS_RADIUS, CLAW_STRIKE_S, QUAKE_SLAM_S, LOB_RELEASE_S, DURATIONS as BOSS_DURATIONS } from "./boss-creature.js?v=11";
     import { buildOperatorShell, OPERATOR, operatorSleeveMaterial } from "./operator-model.js?v=field-rig";
     import { animateImportedOperator, createImportedOperator, loadOperatorAsset } from "./operator-asset.js?v=20261220-court-v3";
     import { advanceOperatorGait, buildOperatorGlove, buildOperatorViewSleeve, operatorEnvelope,
-      operatorShot, operatorStride, poseOperatorFoot, poseOperatorViewSleeve, solveOperatorLimb } from "./operator-hands.js?v=shot-recovery-v5";
+      operatorShot, operatorStride, poseOperatorFoot, poseOperatorViewSleeve, solveOperatorLimb } from "./operator-hands.js?v=20261220-arms-v1";
+    import { createViewArmKit, poseViewArm } from "./operator-view-arms.js?v=20261220-arms-v1";
     import { extendGauntletCourses, GAUNTLET_CHAPTERS, GAUNTLET_CHAPTER_SIZE } from "./gauntlet-courses.js?v=authored-200-routes-v17-simplify";
-    import { createGauntletRuntime } from "./gauntlet-runtime.js?v=20261220-court-v3";
+    import { createGauntletRuntime } from "./gauntlet-runtime.js?v=20261220-shadow-v1";
     import { createWorldAudio } from "./world-audio.js?v=6-balanced-footsteps";
-    import { createGauntletThemes } from "./gauntlet-themes.js?v=20261220-court-v3";
+    import { createGauntletThemes } from "./gauntlet-themes.js?v=20261220-shadow-v1";
     import { createGauntletMusic } from "./gauntlet-music.js?v=1";
     import { waterAt, waterJumpSpeed, wetObject, waterShot, wakeAt } from "./water-contact.js?v=20261220-court-v3";
     import { createPostFx, applyDisplayTone } from "./post-fx.js?v=20261220-court-v3";
@@ -34,6 +35,8 @@
     import { ZOMBIE_LOOK_COUNT, loadZombieCharacterMeshes } from "./zombie-character-meshes.js?v=1";
     import { Footprints, slabBoxes, sampleAt, forwardOf, createPathGeometry } from "./gauntlet-path.js?v=3";
     import { layoutSeg, FIXED, GAUNTLET_GAP_SCALE, GAUNTLET_W, GAP_JUMP, GAP_DASH } from "./gauntlet-legs.js?v=12-simplify";
+    // Before any material compiles: every shadow filters wide and smooth, and a baked sun's edge softens with height.
+    installSoftShadows(THREE);
     // The deployed file is translation.js (not translate.js — earlier versions of this HTML had the
     // wrong path and 404'd, which aborted the whole module and left Start unresponsive). The dynamic
     // import + catch is kept so a missing/renamed i18n file still lets the menu boot with a minimal stub.
@@ -3396,10 +3399,180 @@
         && gameSettings.motionBlur !== false && gameSettings.effects.motion > 0;
       return gameSettings.postFx !== false && !postFxBroken && (getQualityId() !== "potato" || potatoMotionPass);
     }
-    const operatorShadow = createOperatorShadow();
-    let operatorSun = null;
+    /**
+     * Shadows (js/shadows.js). Every map's sun is drawn into its shadow map once, at the largest size the GPU holds
+     * (`bakeSun`), because the world it shades never moves. What moves casts into `actorShadow`, a small map redrawn
+     * each frame round the camera that dims only that sun: players (the local one even in first person), zombies,
+     * the boss, training targets, and a map's moving parts (`movingShadowRoots`). `actorSun` is the direction
+     * toward that sun, or null where there is none (the maze).
+     */
+    const actorShadow = createActorShadow(THREE);
+    let actorSun = null;
+    const bakedLights = new Set();
+    const movingShadowRoots = [];
+    /**
+     * Draw a light's shadow once, at full size (none on POTATO, which draws no shadow maps). `angle` is the
+     * angular size of the source (the sun's by default), which sets how fast its shadow edges soften with height.
+     */
+    function bakeSun(light, angle) {
+      bakedLights.add(light);
+      if (angle) light.userData.sourceAngle = angle;
+      if (getQualityId() === "potato") { releaseShadow(light); light.shadow.autoUpdate = false; return; }
+      allocateBakedShadow(THREE, light, bakedShadowSize(renderer));
+      sunPenumbra(light, light.userData.sourceAngle);
+    }
+    function forgetBakedLights() {
+      for (const light of bakedLights) if (light !== moon) releaseShadow(light);
+      bakedLights.clear();
+      movingShadowRoots.length = 0;
+      actorSun = null;
+      gauntletSun = null;
+      bakeReady = false;
+      dropSunMinMax();
+    }
+    /**
+     * Static shadow casters of the current map (`markBakeCasters`, after a map is built): only these are drawn into
+     * a baked sun. Anything else that casts (zombies, players, the boss, dropped guns, brass, fire, a mover) is held
+     * out of every bake, and these are watched (`watchBakeCasters`): one that moves after all is taken out of the
+     * bake, which is drawn again, and casts in the actor pass from then on.
+     */
+    let bakeCasters = new WeakSet();
+    let bakeCasterList = [];
+    let bakeOnlyList = [];   // hidden casters drawn only into a bake (the land's finest level: see terrain.js)
+    let bakeReady = false;   // set once the map's casters are known: until then a bake waits
+    const bakeWatch = { snap: null, next: 0, rebakeAt: 0 };
+    function markBakeCasters() {
+      const skip = new Set([camera]);
+      for (const e of state.enemies) if (e.group) skip.add(e.group);
+      for (const rp of remotePlayers.values()) skip.add(rp.group);
+      if (viewAvatar) skip.add(viewAvatar.group);
+      for (const root of movingShadowRoots) skip.add(root);
+      bakeCasters = new WeakSet();
+      bakeCasterList = [];
+      bakeOnlyList = [];
+      const walk = (o) => {
+        if (skip.has(o)) return;
+        if (o.userData.bakeOnly) { bakeCasters.add(o); bakeOnlyList.push(o); return; }
+        if (o.castShadow) { bakeCasters.add(o); bakeCasterList.push(o); }
+        for (const c of o.children) walk(c);
+      };
+      walk(scene);
+      bakeWatch.snap = null;
+      bakeReady = true;
+    }
+    const shownInScene = (o) => { for (let p = o; p; p = p.parent) { if (!p.visible) return false; if (p === scene) return true; } return false; };
+    function snapBakeCasters() {
+      bakeWatch.snap = bakeCasterList.map((o) => ({ m: o.matrixWorld.clone(), shown: shownInScene(o) }));
+      bakeWatch.next = 0;
+    }
+    /** A few hundred casters a frame: has any moved, turned, shown or hidden since its sun was baked? */
+    function watchBakeCasters(now) {
+      if (!bakeWatch.snap || !bakedLights.size) return;
+      const list = bakeCasterList, snap = bakeWatch.snap;
+      for (let k = 0; k < 300 && list.length; k++) {
+        const i = bakeWatch.next = (bakeWatch.next + 1) % list.length;
+        const o = list[i], was = snap[i];
+        if (!was || !o.castShadow || o.userData.bakeKeep) continue;
+        if (shownInScene(o) === was.shown && o.matrixWorld.equals(was.m)) continue;
+        bakeCasters.delete(o);
+        o.castShadow = false;
+        snap[i] = null;
+        movingShadowRoots.push(o);
+        // Wait a moment so the parts of one machine that start together are taken out in one redraw.
+        if (!bakeWatch.rebakeAt) bakeWatch.rebakeAt = now + 350;
+      }
+      if (bakeWatch.rebakeAt && now >= bakeWatch.rebakeAt) {
+        bakeWatch.rebakeAt = 0;
+        for (const light of bakedLights) if (light.shadow.map) light.shadow.needsUpdate = true;
+      }
+    }
+    const _actorRoots = [], _actorTakers = [];
+    const ACTOR_SHADOW_REACH_SQ = 140 * 140;
+    const _rootAt = new THREE.Vector3();
+    function nearCamera(o) {
+      _rootAt.setFromMatrixPosition(o.matrixWorld);
+      const dx = _rootAt.x - camera.position.x, dz = _rootAt.z - camera.position.z;
+      return dx * dx + dz * dz < ACTOR_SHADOW_REACH_SQ;
+    }
+    /** Run a render with nothing but the map's static casters in any baked shadow that is about to be drawn. */
+    function withBakeGuard(draw) {
+      let held = null, waiting = null, baking = null;
+      if (renderer.shadowMap.enabled) for (const light of bakedLights) {
+        if (!light.castShadow || !light.shadow.needsUpdate || !light.shadow.map) continue;
+        if (!bakeReady) {
+          // Still loading (enemies not placed, casters not marked): keep the bake for a later frame.
+          waiting = [...bakedLights].filter((l) => l.shadow.needsUpdate);
+          for (const l of waiting) l.shadow.needsUpdate = false;
+          break;
+        }
+        held = [];
+        baking = [...bakedLights].filter((l) => l.castShadow && l.shadow.needsUpdate && l.shadow.map);
+        dropSunMinMax();     // the depth ranges below describe the old map until they are drawn again
+        scene.traverse((o) => { if (o.castShadow && !bakeCasters.has(o)) { o.castShadow = false; held.push(o); } });
+        for (const o of bakeOnlyList) o.visible = true;
+        break;
+      }
+      try { return draw(); } finally {
+        if (waiting) for (const l of waiting) l.shadow.needsUpdate = true;
+        if (held) {
+          for (const o of held) o.castShadow = true;
+          for (const o of bakeOnlyList) o.visible = false;
+          snapBakeCasters();   // the bake was drawn from these as they stand now
+          for (const l of baking) if (!l.shadow.needsUpdate) buildSunMinMax(THREE, renderer, l);
+        }
+      }
+    }
+    function updateActorShadow(extra) {
+      _actorRoots.length = 0; _actorTakers.length = 0;
+      if (actorSun) {
+        // Zombies, targets and the boss take the moving shadows too (the boss's claws shade its body); their
+        // materials are patched the first time they are seen, which bootGame's first frames and the boss
+        // prewarm make sure happens before a fight.
+        for (const e of state.enemies) if (e.group && e.group.visible && (e.isBoss || nearCamera(e.group))) _actorTakers.push(e.group);
+        for (const rp of remotePlayers.values()) if (rp.group.visible && nearCamera(rp.group)) _actorRoots.push(rp.group);
+        for (const root of movingShadowRoots) if (nearCamera(root)) _actorRoots.push(root);
+        if (extra) _actorTakers.push(...extra);
+      }
+      actorShadow.update(renderer, {
+        sun: actorSun, focus: camera.position, roots: _actorRoots, takers: _actorTakers,
+        player: gameWorldReady && player.health > 0 && viewAvatar ? viewAvatar.group : null,
+      });
+    }
+    /**
+     * After a map and its enemies are built (bootGame, before the shader warm-up): note which casters are the
+     * map's own, and patch the enemies' materials to take the moving shadows, so they compile behind the
+     * loading screen and never on first sight.
+     */
+    function prepareActorShadows() {
+      markBakeCasters();
+      if (!actorSun) return;
+      actorShadow.prepare(renderer);
+      for (const e of state.enemies) if (e.group) actorShadow.receive(e.group);
+    }
+    /** The gauntlet's baked sun: { light, dir, right, top, at }, or null on other maps. */
+    let gauntletSun = null;
+    const GAUNTLET_SUN_HALF = 150, GAUNTLET_SUN_STEP = 50;
+    /** Re-aim the gauntlet's baked sun at the player once they have gone GAUNTLET_SUN_STEP, and draw it again. */
+    function followGauntletSun() {
+      const sun = gauntletSun;
+      if (!sun || !sun.light.shadow.map || !isGauntletMap(CURRENT_MAP)) return;
+      const p = camera.position, u = p.dot(sun.right), v = p.dot(sun.top);
+      if (sun.at && Math.abs(u - sun.at[0]) < GAUNTLET_SUN_STEP && Math.abs(v - sun.at[1]) < GAUNTLET_SUN_STEP) return;
+      sun.at = [u, v];
+      const light = sun.light;
+      light.target.position.copy(sun.right).multiplyScalar(u).addScaledVector(sun.top, v).addScaledVector(sun.dir, p.dot(sun.dir));
+      light.target.updateMatrixWorld();
+      light.position.copy(light.target.position).addScaledVector(sun.dir, 450);
+      light.updateMatrixWorld();
+      light.shadow.needsUpdate = true;
+    }
     function renderWorld(dt) {
-      operatorShadow.update(renderer, gameWorldReady && player.health > 0 ? viewAvatar : null, operatorSun);
+      followGauntletSun();
+      withBakeGuard(() => drawWorld(dt));
+      watchBakeCasters(performance.now());
+    }
+    function drawWorld(dt) {
+      updateActorShadow();
       // Water reflections are drawn first, from a mirrored camera; the potato tier keeps the sky colour instead.
       if (pvpWaterMirrors.length) {
         const mirrorOn = getQualityId() !== "potato";
@@ -3521,21 +3694,15 @@
       renderer.shadowMap.enabled = getQualityId() !== "potato";
       // r182 uses PCF for filtered shadows. Radius below controls softness.
       renderer.shadowMap.type = THREE.PCFShadowMap;
-      const themedSun = pvpMaps.MAPS[CURRENT_MAP] && pvpMaps.MAPS[CURRENT_MAP].env.shadow;
-      const shadowSize = themedSun ? Math.max(p.shadowSz, themedShadowSize(pvpMaps.MAPS[CURRENT_MAP].env)) : p.shadowSz;
-      moon.shadow.mapSize.set(shadowSize, shadowSize);
-      moon.shadow.bias = p.bias;
-      moon.shadow.normalBias = p.normalBias;
-      moon.shadow.radius = p.shadowSoft ? 2 : 1;
-      if (moon.shadow.map) {
-        moon.shadow.map.dispose();
-        moon.shadow.map = null;
-      }
-      // Themed maps turn autoUpdate off after baking static shadows. Mark the
-      // light itself dirty too, so a quality change rebuilds that map instead
-      // of sampling the disposed render target.
-      moon.shadow.needsUpdate = true;
-      try { flashlight.shadow.needsUpdate = true; } catch (_) {}
+      // A baked sun is drawn again at full size on every tier but POTATO (it costs memory, never frame time).
+      for (const light of bakedLights) bakeSun(light);
+      // The torch's shadow is drawn live while it is lit, so its size follows the tier.
+      try {
+        const torch = ({ potato: 512, regular: 1024, high: 2048, extreme: 2048 })[getQualityId()] ?? 1024;
+        if (flashlight.shadow.mapSize.x !== torch) { flashlight.shadow.mapSize.set(torch, torch); releaseShadow(flashlight); }
+        flashlight.shadow.radius = 1.5;
+        flashlight.shadow.needsUpdate = true;
+      } catch (_) { /* not created yet */ }
       renderer.shadowMap.needsUpdate = true;
       ensureTorchShadowMap();
 
@@ -5847,7 +6014,7 @@
     }
 
     function clearMap() {
-      operatorSun = null;
+      forgetBakedLights();
       removeBossFxLights();
       clearPvpThemed();
       // Boss Fight uses arena lighting and does not enable the player flashlight.
@@ -5971,20 +6138,10 @@
     const pvpGlassShotMeshes = [];
     /** The sun of a themed map is the game's moon light, with a static shadow baked over the whole map. */
     let pvpMoonSaved = null;
-    /** The baked sun shadow map for a themed map: big outdoor maps ask for more (`env.shadowSize`). It is drawn once
-     *  per match, so a bigger map costs memory, not frame time: REGULAR gets the full size as well. */
-    function themedShadowSize(env) {
-      const want = env && env.shadowSize ? env.shadowSize : 2048;
-      const id = getQualityId();
-      return id === "regular" || id === "high" || id === "extreme" ? want : Math.min(want, 2048);
-    }
-    function setMoonShadowSize(size) {
-      moon.shadow.mapSize.set(size, size);
-      if (moon.shadow.map) { moon.shadow.map.dispose(); moon.shadow.map = null; }
-      moon.shadow.needsUpdate = true;
-      renderer.shadowMap.needsUpdate = true;
-    }
+    /** Put the moon back as the dim night light of the other maps (it casts no shadow there: see bootGame). */
     function restoreMoon() {
+      bakedLights.delete(moon);
+      releaseShadow(moon);
       if (!pvpMoonSaved) return;
       const m = pvpMoonSaved;
       moon.color.setHex(m.color); moon.intensity = m.intensity; moon.position.copy(m.position);
@@ -5992,8 +6149,6 @@
       c.left = m.cam[0]; c.right = m.cam[1]; c.top = m.cam[2]; c.bottom = m.cam[3]; c.near = m.cam[4]; c.far = m.cam[5]; c.updateProjectionMatrix();
       moon.shadow.autoUpdate = true;
       pvpMoonSaved = null;
-      const p = getQualityPreset();
-      setMoonShadowSize(p.shadowSz);
     }
     function clearPvpThemed() {
       scene.environment = null; scene.environmentIntensity = 1;
@@ -6017,6 +6172,40 @@
       for (const body of pvpWaterMirrors) body.dispose();
       pvpWaterMirrors.length = 0;
       player.waterContact = null;
+    }
+    /**
+     * What moves on a themed map: pose it at a spread of times on its own clock (movers placed and ticks run, no
+     * zones: see pvpWorld.probe) and keep every shadow caster whose place or visibility changes, plus what is
+     * moved by the players rather than the clock (`userData.moves`: DUSTFALL's doors). They stay out of the baked
+     * sun and cast in the actor pass. Anything this misses is caught when it first moves (watchBakeCasters).
+     */
+    function findPvpMovers() {
+      if (!pvpWorld || !pvpMapRoot) return;
+      const casters = [];
+      pvpMapRoot.traverse((o) => { if (o.castShadow) casters.push(o); });
+      const pose = () => casters.map((o) => ({ m: o.matrixWorld.clone(), shown: shownInScene(o) }));
+      pvpMapRoot.updateMatrixWorld(true);
+      const rest = pose(), moving = new Set();
+      const now = Date.now() / 1000;
+      try {
+        // Uneven steps, so no cycle (10 s, 40 s, 60 s...) lands on the same phase every time.
+        for (const ahead of [3.7, 9.1, 17.3, 26.9, 38.3, 51.7, 67.1, 84.7, 104.3, 126.1]) {
+          pvpWorld.probe(now + ahead);
+          pvpMapRoot.updateMatrixWorld(true);
+          casters.forEach((o, i) => {
+            if (!moving.has(o) && (shownInScene(o) !== rest[i].shown || !o.matrixWorld.equals(rest[i].m))) moving.add(o);
+          });
+        }
+      } catch (error) {
+        console.warn("[shadows] probing the map's clock", error);
+      } finally {
+        pvpWorld.probe(now);
+        pvpMapRoot.updateMatrixWorld(true);
+      }
+      pvpMapRoot.traverse((o) => { if (o.userData.moves) o.traverse((c) => { if (c.castShadow) moving.add(c); }); });
+      for (const o of moving) { o.castShadow = false; movingShadowRoots.push(o); }
+      for (const mesh of pvpWorld.movingMeshes()) if (mesh.isObject3D) movingShadowRoots.push(mesh);
+      if (moving.size) console.info(`[shadows] ${moving.size} moving casters out of the bake`);
     }
     function buildPvpThemed(id) {
       clearPvpMapLights();
@@ -6101,12 +6290,13 @@
         moon.position.set(...env.sun[2]).normalize().multiplyScalar(120);
         const e = env.shadow;
         c.left = -e; c.right = e; c.top = e; c.bottom = -e; c.near = 20; c.far = 300; c.updateProjectionMatrix();
-        // Nothing but doors and lifts moves, and those cast none: one render of the shadows serves the whole match.
-        moon.shadow.autoUpdate = false;
-        operatorSun = moon.position;
-        operatorShadow.receive(pvpMapRoot);
-        setMoonShadowSize(themedShadowSize(env));
-        moon.shadow.needsUpdate = true;
+        // The map stands still: one render of its shadow serves the whole match. What moves (lifts, the train,
+        // cranes, gates, the windmill) is found by running the map's clock and casts in the actor pass instead.
+        moon.updateMatrixWorld();
+        bakeSun(moon);
+        actorSun = moon.position.clone().normalize();
+        actorShadow.receive(pvpMapRoot);
+        findPvpMovers();
       } else if (env.sun) {
         const sun = new THREE.DirectionalLight(env.sun[0], env.sun[1]);
         sun.position.set(...env.sun[2]);
@@ -6150,21 +6340,24 @@
       // orange heat-exchanger units, so shadowed faces stay legible and read as reflected light.
       const hemi = new THREE.HemisphereLight(0x95aac8, 0x3d2d24, 1.5);
       scene.add(hemi); pvpMapLights.push(hemi);
-      // Key: a hard industrial floodlight raking across the deck. It is the shadow caster.
-      const key = new THREE.DirectionalLight(0xe4edfa, 3.5);
+      // Key: a hard industrial floodlight raking across the deck. It is the shadow caster. The moon light (from
+      // nearly the same quarter) is off in this closed room, and its share is added here, so nothing changes in
+      // brightness but its live shadow pass is gone.
+      const key = new THREE.DirectionalLight(0xe4edfa, 3.5 + moon.intensity * 0.75);
       key.position.set(36, 50, 24);
       key.castShadow = true;
-      const kp = getQualityPreset();
-      key.shadow.mapSize.set(kp.shadowSz, kp.shadowSz);
       const kc = key.shadow.camera;
       kc.left = -60; kc.right = 60; kc.top = 60; kc.bottom = -60; kc.near = 12; kc.far = 160;
       kc.updateProjectionMatrix();
-      key.shadow.bias = kp.bias;
-      key.shadow.normalBias = kp.normalBias;
-      key.shadow.radius = kp.shadowSoft ? 3 : 1;
       scene.add(key); pvpMapLights.push(key);
-      // The creature moves, so its shadow must refresh every frame (boss arena keeps shadow
-      // autoUpdate on); one forced pass now paints the first frame before gameplay starts.
+      key.updateMatrixWorld();
+      // The deck, walls and pillars never move: their shadow is drawn once at full size. The creature, its
+      // summons and the players cast through the actor pass every frame (a floodlight's lens is wider than
+      // the sun, so its edges are a little softer).
+      bakeSun(key, 0.02);
+      actorSun = key.position.clone().normalize();
+      actorShadow.receive(combatScenery);
+      for (const mesh of wallMeshes) if (mesh.visible) actorShadow.receive(mesh);
       renderer.shadowMap.needsUpdate = true;
     }
 
@@ -6727,26 +6920,23 @@
       sun.position.copy(center).addScaledVector(sunDir, 95);
       sun.target.position.copy(center);
       scene.add(sun.target);
-      // A real soft shadow, without adding or removing a light. Resolution/softness scale with
-      // the quality tier (fidelity and cost only — the shadow is present on every tier).
-      const qp = getQualityPreset();
+      // A real sun shadow, without adding or removing a light. The court never moves, so it is drawn once
+      // at full size; the targets (patrolling or not), the demo mannequin and the players cast through
+      // the actor pass every frame.
       const tier = ({ potato: 0, regular: 1, high: 2, extreme: 3 })[getQualityId()] ?? 1;
       sun.castShadow = true;
-      sun.shadow.mapSize.set(qp.shadowSz, qp.shadowSz);
       const sc = sun.shadow.camera;
       sc.left = -44; sc.right = 44; sc.top = 44; sc.bottom = -44; sc.near = 20; sc.far = 220;
       sc.updateProjectionMatrix();
-      sun.shadow.bias = qp.bias;
-      sun.shadow.normalBias = qp.normalBias;
-      sun.shadow.radius = qp.shadowSoft ? 3 : 1.5;
       const fill = new THREE.DirectionalLight(0xb9cce4, 0.55);
       fill.position.set(-26, 20, -44);
       scene.add(sky, sun, fill);
       pvpMapLights.push(sky, sun, fill, sun.target);
-      operatorSun = sunDir;
-      operatorShadow.receive(combatScenery);
-      // Patrol targets and the demo mannequin need a live sun in Training.
-      for (const mesh of wallMeshes) if (mesh.visible) operatorShadow.receive(mesh);
+      sun.updateMatrixWorld(); sun.target.updateMatrixWorld();
+      bakeSun(sun);
+      actorSun = sunDir.clone();
+      actorShadow.receive(combatScenery);
+      for (const mesh of wallMeshes) if (mesh.visible) actorShadow.receive(mesh);
 
       // ── Airborne dust over the firing court ──
       trainingRealism = createTrainingDust(THREE, tier, sunDir);
@@ -8340,7 +8530,7 @@
       const hemi = new THREE.HemisphereLight(light.hemi[0], light.hemi[1], 1.05 * light.hemi[2]);
       scene.add(hemi); pvpMapLights.push(hemi);
       const key = new THREE.DirectionalLight(light.sun[0], 1.45 * light.sun[1]);
-      key.position.set(light.sun[2][0] * 1.5, light.sun[2][1] * 1.5, light.sun[2][2] * 1.5); key.castShadow = false;
+      key.position.set(light.sun[2][0] * 1.5, light.sun[2][1] * 1.5, light.sun[2][2] * 1.5); key.castShadow = true;
       scene.add(key); pvpMapLights.push(key);
       const fill = new THREE.DirectionalLight(light.fill[0], .45 * light.fill[1]);
       fill.position.set(-22, 30, -40); fill.castShadow = false;
@@ -8404,9 +8594,45 @@
         (fn) => gauntletTicks.push(fn)
       );
 
-      operatorSun = key.position;
-      for (const mesh of wallMeshes.slice(meshStart)) operatorShadow.receive(mesh);
-      for (const prop of gauntletProps) operatorShadow.receive(prop);
+      // The course stands still, so its sun shadow is baked: a 300 m square round the player at full size, drawn
+      // again only when they have gone 50 m (see followGauntletSun; the fog closes in long before its edge). What
+      // moves (lifts, shuttles, the runtime's decks, gates and hazards, the room doors) casts in the actor pass.
+      const sunDir = key.position.clone().normalize();
+      const kc = key.shadow.camera;
+      kc.left = -GAUNTLET_SUN_HALF; kc.right = GAUNTLET_SUN_HALF; kc.top = GAUNTLET_SUN_HALF; kc.bottom = -GAUNTLET_SUN_HALF;
+      kc.near = 1; kc.far = 900; kc.updateProjectionMatrix();
+      const sunUp = Math.abs(sunDir.y) > 0.99 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+      const sunRight = new THREE.Vector3().crossVectors(sunUp, sunDir).normalize();
+      gauntletSun = { light: key, dir: sunDir, right: sunRight, top: new THREE.Vector3().crossVectors(sunDir, sunRight), at: null };
+      bakeSun(key);
+      actorSun = sunDir.clone();
+      // With the shadow drawn once, every solid of the course and its scenery can cast and take it: decks shade
+      // the ground below, towers shade the decks. (Only the moon's live map near the origin used to.)
+      {
+        const skip = new Set([camera]);
+        for (const e of state.enemies) if (e.group) skip.add(e.group);
+        for (const rp of remotePlayers.values()) skip.add(rp.group);
+        if (viewAvatar) skip.add(viewAvatar.group);
+        const lit = (m) => !!m && (m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial)
+          && m.visible !== false && m.colorWrite !== false && !(m.transparent && !(m.alphaTest > 0));
+        const walk = (o) => {
+          if (skip.has(o) || o.isSprite || o.isPoints) return;
+          if (o.isMesh && o.visible && lit(Array.isArray(o.material) ? o.material[0] : o.material)) {
+            o.castShadow = o.receiveShadow = true;
+            actorShadow.receive(o);
+          }
+          for (const c of o.children) walk(c);
+        };
+        walk(scene);
+      }
+      for (const mesh of wallMeshes.slice(meshStart)) actorShadow.receive(mesh);
+      for (const prop of gauntletProps) actorShadow.receive(prop);
+      const moves = (root) => { if (!root) return; root.traverse((o) => { o.castShadow = false; }); movingShadowRoots.push(root); };
+      for (const p of movingGauntletPlatforms) moves(p.deck);
+      for (const d of gauntletDoors) moves(d.mesh);
+      if (gauntletRuntime) for (const mesh of gauntletRuntime.shadowMovers()) moves(mesh);
+      // Hover decks only sag a hand's breadth when landed on: they stay in the bake and out of the watch.
+      for (const h of gauntletHover) if (h.mesh) h.mesh.traverse((o) => { o.userData.bakeKeep = true; });
 
       gauntletCourse = {
         finishX, finishZ, finishY: y, length: pen.arc, finishArc: pen.arc - finishLen / 2,
@@ -16185,8 +16411,51 @@
       parent.userData.viewSleeve = buildOperatorViewSleeve(getGloveMaterials(), parent, wrist, reach, side);
     }
 
+    // The imported soldier's own arms replace the drawn gloves and sleeves once the model has loaded
+    // (fitRealViewArms), so first person wears the same uniform and gloves as the body in third person.
+    const viewShoulder = new THREE.Vector3(), viewElbowPole = new THREE.Vector3();
     function aimViewSleeve(hand) {
-      poseOperatorViewSleeve(hand, camera);
+      const real = hand?.userData.realArm;
+      if (!real) return poseOperatorViewSleeve(hand, camera);
+      if (!hand.visible) return;
+      const side = real.userData.viewArm.side;
+      viewShoulder.set(side * OPERATOR.shoulderWidth, -.245, -.025);
+      viewElbowPole.set(side * .29, -.49, -.30);
+      // The drawn trigger finger is still turned each shot; its turn closes the real index finger.
+      const trigger = hand.userData.triggerFinger;
+      poseViewArm(real, camera, viewShoulder, viewElbowPole, trigger ? -trigger.rotation.x * 1.6 : 0);
+    }
+
+    let viewArmKit;
+    function fitRealViewArms() {
+      if (viewArmKit === undefined) {
+        try {
+          viewArmKit = createViewArmKit(createImportedOperator());
+        } catch (error) {
+          console.warn("[operator] Keeping the drawn first-person arms", error);
+          viewArmKit = null;
+        }
+      }
+      if (!viewArmKit) return;
+      const drawn = new Set(Object.values(getGloveMaterials()));
+      const hands = [];
+      for (const root of [...weaponModels, needleRoot, jetRoot]) {
+        root.traverse((o) => { if (o.userData.viewSleeve && !o.userData.realArm) hands.push(o); });
+      }
+      for (const hand of hands) {
+        let grip = hand.userData.gloveSpec ? hand : null;
+        if (!grip) hand.traverse((o) => { if (!grip && o.userData.gloveSpec) grip = o; });
+        if (!grip) continue;
+        const arm = viewArmKit.make(grip.userData.gloveSpec);
+        grip.add(arm);
+        hand.userData.realArm = arm;
+        const hide = (o) => {
+          if (o.userData.keepWithRealArm || o === arm) return;
+          if (o.isMesh && drawn.has(o.material)) o.visible = false;
+          for (const child of o.children) hide(child);
+        };
+        hide(hand);
+      }
     }
 
     function makeViewHandMesh(side, grip, spec) {
@@ -17285,6 +17554,7 @@
       backing.position.y = -.007;
       patch.add(backing);
       patch.visible = false;
+      patch.userData.keepWithRealArm = true;
       root.userData.viewArmL.add(patch);
       root.userData.medPatch = patch;
       polishViewModel(root);
@@ -21721,7 +21991,7 @@
       weaponRoot.visible = firstPerson && !injecting && !strapping;
       needleRoot.visible = firstPerson && injecting;
       jetRoot.visible = firstPerson && strapping;
-      const needBody = wantsMirrorBody() || (operatorSun && renderer.shadowMap.enabled);
+      const needBody = wantsMirrorBody() || (actorSun && renderer.shadowMap.enabled);
       if (needBody) ensureViewAvatar();
       if (!viewAvatar) return;
       viewAvatar.group.visible = !firstPerson;
@@ -21731,11 +22001,11 @@
       avatar.group.rotation.y = player.yaw + Math.PI;
       const changed = avatar.currentWeapon !== state.weaponIndex;
       equipRemotePlayerWeapon(avatar, state.weaponIndex);
-      // The separate player pass owns these shadows. Other maps retain
-      // their normal third-person shadow when the avatar is reused.
-      if (changed || avatar.separateShadow !== !!operatorSun) {
-        avatar.separateShadow = !!operatorSun;
-        avatar.group.traverse(o => { if (o.isMesh) o.castShadow = !operatorSun; });
+      // Under a baked sun the actor pass draws the body's shadow (js/shadows.js), so it casts nothing into the
+      // real shadow maps: it would be baked where it stood, and the torch is held by this body anyway.
+      if (changed || avatar.separateShadow !== !!actorSun) {
+        avatar.separateShadow = !!actorSun;
+        avatar.group.traverse(o => { if (o.isMesh) o.castShadow = !actorSun; });
       }
       avatar.setArmorLook(armorHelmet, armorVest);
       avatar.crouchAmt = crouchAmt;
@@ -23289,7 +23559,9 @@
         if (typeof renderer.compileAsync === "function") {
           await Promise.race([renderer.compileAsync(scene, camera), new Promise((resolve) => setTimeout(resolve, 8000))]);
         } else renderer.compile(scene, camera);
-        renderer.render(scene, camera);
+        // The summons cast and take the moving shadows: their stand-ins and patched materials compile now too.
+        updateActorShadow(extras.map((z) => z.group));
+        withBakeGuard(() => renderer.render(scene, camera));
       } catch (error) {
         console.warn("[boss prewarm]", error);
       }
@@ -26127,6 +26399,7 @@
         walk: assetUrlList("models/operator-shared/walk.glb?v=2"),
         run: assetUrlList("models/operator-shared/run.glb?v=2"),
       });
+      fitRealViewArms();
       if (isTrainingMap(CURRENT_MAP) || isArenaLikeMap(CURRENT_MAP) || isBossArenaMap(CURRENT_MAP) || isGauntletMap(CURRENT_MAP)) {
         try {
           gameBootLabel.textContent = "Loading enemy models…";
@@ -26153,11 +26426,12 @@
       }
 
       MAP_BUILDERS[CURRENT_MAP]();
-      moon.castShadow = !isTrainingMap(CURRENT_MAP) && !isArenaLikeMap(CURRENT_MAP);
-      if (moon.castShadow) {
-        renderer.shadowMap.needsUpdate = true;
-        moon.shadow.needsUpdate = true;
-      }
+      // The moon casts only as a themed map's baked sun; every other map has its own sun or key, baked
+      // (Training, the gauntlet, the boss arena) or none (the maze, lit by the torch). In the closed boss arena
+      // the moon is folded into the key light (buildMapBossArena), so it is switched off there.
+      moon.castShadow = bakedLights.has(moon);
+      moon.visible = !isBossArenaMap(CURRENT_MAP);
+      renderer.shadowMap.needsUpdate = true;
       applyWallTexture();
       applySceneFogAndCameraFar();
 
@@ -26251,6 +26525,7 @@
         }
       }
 
+      prepareActorShadows();
       try { await prewarmBossFight(); } catch (err) { console.warn("[boss prewarm]", err); }
       compileSceneShaders();
 
@@ -27581,6 +27856,17 @@
         get avatar() { return viewAvatar; },
         get water() { return pvpWaterMirrors; },
         get sunShadow() { return moon.shadow; },
+        /** The baked suns, the actor pass and what was found to move (js/shadows.js). */
+        get shadows() {
+          return {
+            baked: [...bakedLights].map((l) => ({ size: l.shadow.mapSize.x, radius: +l.shadow.radius.toFixed(2), bias: l.shadow.bias, normalBias: l.shadow.normalBias, pending: l.shadow.needsUpdate, map: !!l.shadow.map, cam: [l.shadow.camera.left, l.shadow.camera.right, l.shadow.camera.near, l.shadow.camera.far] })),
+            actorSun: actorSun ? actorSun.toArray().map((v) => +v.toFixed(3)) : null,
+            actorCasters: actorShadow.casters, actorMap: actorShadow.size, moving: movingShadowRoots.length, watched: bakeCasterList.length,
+            bakeOnly: bakeOnlyList.length, ready: bakeReady, lights: { moonCasts: moon.castShadow, moonOn: moon.visible },
+          };
+        },
+        bakeNow() { for (const l of bakedLights) if (l.shadow.map) l.shadow.needsUpdate = true; },
+        actorShadow,
         setViewMode,
         stepPlayer(dt = .016) {
           updatePlayer(dt);
@@ -27670,8 +27956,10 @@
           renderer.setPixelRatio(1); renderer.setSize(w, h, false);
           camera.aspect = w / h; camera.updateProjectionMatrix();
           let usedPost = false;
-          if (postFx && postFxWanted()) { try { postFx.setSize(w, h, 1); postFx.update(0, { waterTime: Date.now() / 1000 % 1024 }); postFx.render(0); usedPost = true; } catch (_) { /* raw render below */ } }
-          if (!usedPost) renderer.render(scene, camera);
+          withBakeGuard(() => {
+            if (postFx && postFxWanted()) { try { postFx.setSize(w, h, 1); postFx.update(0, { waterTime: Date.now() / 1000 % 1024 }); postFx.render(0); usedPost = true; } catch (_) { /* raw render below */ } }
+            if (!usedPost) renderer.render(scene, camera);
+          });
           const url = renderer.domElement.toDataURL("image/jpeg", quality);
           renderer.setPixelRatio(dpr); renderer.setSize(size.x, size.y, false);
           camera.aspect = aspect; camera.updateProjectionMatrix();
