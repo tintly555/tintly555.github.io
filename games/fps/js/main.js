@@ -19,7 +19,7 @@
       operatorShot, operatorStride, poseOperatorFoot, poseOperatorViewSleeve, solveOperatorLimb } from "./operator-hands.js?v=20261220-arms-v1";
     import { createViewArmKit, poseViewArm } from "./operator-view-arms.js?v=20261220-arms-v2";
     import { extendGauntletCourses, GAUNTLET_CHAPTERS, GAUNTLET_CHAPTER_SIZE } from "./gauntlet-courses.js?v=authored-200-routes-v17-simplify";
-    import { createGauntletRuntime } from "./gauntlet-runtime.js?v=20261220-gsync-v1";
+    import { createGauntletRuntime } from "./gauntlet-runtime.js?v=20261220-gdoor-v1";
     import { createWorldAudio } from "./world-audio.js?v=6-balanced-footsteps";
     import { createGauntletThemes } from "./gauntlet-themes.js?v=20261220-detail-v3";
     import { createGauntletMusic } from "./gauntlet-music.js?v=1";
@@ -1487,7 +1487,7 @@
       rp.gauntletMotionTime = Number.isFinite(data.gt) ? Math.max(0, data.gt) : null;
       rp.gauntletClockAt = performance.now();
       if (Array.isArray(data.gs) && gauntletPartyOn() && gauntletRuntime && (Number(data.gl) | 0) === gauntletLevel) {
-        for (const pair of data.gs) if (Array.isArray(pair)) gauntletRuntime.applySectionStart(pair[0] | 0, +pair[1]);
+        for (const pair of data.gs) if (Array.isArray(pair)) gauntletRuntime.applySectionStart(pair[0] | 0, pair[1] == null ? NaN : +pair[1], pair[2]);
       }
       rp.group.visible = !rp.isDown && !(gauntletPartyOn() && rp.partyLevel && rp.partyLevel !== gauntletLevel);
     }

@@ -602,17 +602,36 @@ export function createGauntletRuntime(THREE, solid, decorate, hooks, style = nul
     const memory = section.movers.find(m => m.motion?.kind === "memory" && m.motion.safe);
     if (memory) section.previewUntil = at + memory.motion.show;
   }
-  /** Every section that has started on this course: [index, time] pairs, sent with each move packet. */
+  /**
+   * Every started section on this course, with its switch and gate links (the state that opens doors and lifts):
+   * [index, startTime, [[id, from, until|null], ...]]. Sent with each move packet, so a teammate sees the same doors.
+   */
   function startedSections() {
     const out = [];
-    sections.forEach((section, i) => { if (section.started !== null) out.push([i, +section.started.toFixed(3)]); });
+    sections.forEach((section, i) => {
+      if (section.started === null && section.links.size === 0) return;
+      const links = [];
+      for (const [id, l] of section.links) {
+        if (typeof id !== "string" && typeof id !== "number") continue;
+        links.push([id, +l.from.toFixed(3), l.until === Infinity ? null : +l.until.toFixed(3)]);
+      }
+      out.push([i, section.started === null ? null : +section.started.toFixed(3), links]);
+    });
     return out;
   }
-  /** A teammate started section i at shared time t: start it here too, unless it already has. */
-  function applySectionStart(i, t) {
+  /** A teammate's report for section i: start it here if it is not started, and adopt any link it has that is newer. */
+  function applySectionStart(i, t, links = []) {
     const section = sections[i];
-    if (!section || section.started !== null || !Number.isFinite(t)) return;
-    startSection(section, t);
+    if (!section) return;
+    if (section.started === null && Number.isFinite(t)) startSection(section, t);
+    for (const entry of Array.isArray(links) ? links : []) {
+      if (!Array.isArray(entry) || !Number.isFinite(entry[1])) continue;
+      const [id, from, until] = entry;
+      if (typeof id !== "string" && typeof id !== "number") continue;
+      const mine = section.links.get(id);
+      if (mine && mine.from >= from) continue;
+      section.links.set(id, { from, until: until === null ? Infinity : until });
+    }
   }
 
   function resetAfter(checkpointArc) {
