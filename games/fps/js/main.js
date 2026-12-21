@@ -19,7 +19,7 @@
       operatorShot, operatorStride, poseOperatorFoot, poseOperatorViewSleeve, solveOperatorLimb } from "./operator-hands.js?v=20261220-arms-v1";
     import { createViewArmKit, poseViewArm } from "./operator-view-arms.js?v=20261220-arms-v2";
     import { extendGauntletCourses, GAUNTLET_CHAPTERS, GAUNTLET_CHAPTER_SIZE } from "./gauntlet-courses.js?v=authored-200-routes-v17-simplify";
-    import { createGauntletRuntime } from "./gauntlet-runtime.js?v=20261220-shadow-v1";
+    import { createGauntletRuntime } from "./gauntlet-runtime.js?v=20261220-gsync-v1";
     import { createWorldAudio } from "./world-audio.js?v=6-balanced-footsteps";
     import { createGauntletThemes } from "./gauntlet-themes.js?v=20261220-detail-v3";
     import { createGauntletMusic } from "./gauntlet-music.js?v=1";
@@ -1486,6 +1486,9 @@
       rp.partyCleared = !!data.gc;
       rp.gauntletMotionTime = Number.isFinite(data.gt) ? Math.max(0, data.gt) : null;
       rp.gauntletClockAt = performance.now();
+      if (Array.isArray(data.gs) && gauntletPartyOn() && gauntletRuntime && (Number(data.gl) | 0) === gauntletLevel) {
+        for (const pair of data.gs) if (Array.isArray(pair)) gauntletRuntime.applySectionStart(pair[0] | 0, +pair[1]);
+      }
       rp.group.visible = !rp.isDown && !(gauntletPartyOn() && rp.partyLevel && rp.partyLevel !== gauntletLevel);
     }
     socket.on("enemyMove", applyRemotePlayerState);
@@ -7072,6 +7075,8 @@
     const movingGauntletPlatforms = [];
     let gauntletRuntime = null;
     let gauntletMotionTime = 0;
+    /** Shared course clock origin (Gauntlet Party): seconds since this instant, the same on every machine. */
+    const GAUNTLET_CLOCK_EPOCH_MS = Date.UTC(2024, 0, 1);
 
     /** Clear-the-room doors: { room, mesh, lamp, box, baseY, amount, open }. See addClearDoor. */
     const gauntletDoors = [];
@@ -7838,18 +7843,14 @@
     }
 
     function updateGauntletPlatforms(dt) {
-      if (!isGauntletMap(CURRENT_MAP) || !gameWorldReady || !controlsInputReady() || gauntletClearOpen) return;
-      gauntletMotionTime += dt;
+      if (!isGauntletMap(CURRENT_MAP) || !gameWorldReady || gauntletClearOpen) return;
       if (gauntletPartyOn()) {
-        const localId = String(socket.id || "~local");
-        const now = performance.now();
-        for (const [id, remote] of remotePlayers) {
-          if (remote.partyLevel !== gauntletLevel || remote.partyCleared || remote.isDown
-              || !Number.isFinite(remote.gauntletMotionTime)
-              || String(id).localeCompare(localId) >= 0) continue;
-          gauntletMotionTime = remote.gauntletMotionTime + Math.max(0, now - remote.gauntletClockAt) / 1000;
-          break;
-        }
+        // One course clock for the whole match: wall time, so every player sees each deck, lift, door and
+        // hazard at the same point of its cycle, whoever is paused, tabbed away or still on the loading screen.
+        gauntletMotionTime = (Date.now() - GAUNTLET_CLOCK_EPOCH_MS) / 1000;
+      } else {
+        if (!controlsInputReady()) return;
+        gauntletMotionTime += dt;
       }
       gauntletRuntime?.update(dt, player, gauntletPartyOn() ? gauntletMotionTime : null);
       for (const platform of movingGauntletPlatforms) {
@@ -9399,8 +9400,9 @@
       try { localStorage.setItem(LOADOUT_STORAGE_KEY, JSON.stringify(loadoutGuns)); } catch (_) {}
     }
 
+    /** The developer HACK slot is a bonus that sits outside the two-gun limit, on every loadout map (not only Crossfire). */
     function syncActiveCrossfireDevWeapon() {
-      if (!activeLoadout || !isPvpCrossfireMap(activeLoadoutMap)) return;
+      if (!activeLoadout) return;
       const hasHack = activeLoadout.includes(LOADOUT_HIDDEN);
       if (hasDevWeaponAccess() && !hasHack) activeLoadout.push(LOADOUT_HIDDEN);
       else if (!hasDevWeaponAccess() && hasHack) {
@@ -22245,6 +22247,8 @@
         gl: gauntletPartyOn() ? gauntletLevel : 0,
         gc: gauntletPartyOn() && gauntletState.cleared ? 1 : 0,
         gt: gauntletPartyOn() ? gauntletMotionTime : null,
+        // Sections this player has started (their shared start times), so a teammate's trigger lands here too.
+        gs: gauntletPartyOn() && gauntletRuntime ? gauntletRuntime.startedSections() : null,
         achievement: equippedAchievementIds[0] || "",
       });
     }
@@ -27164,7 +27168,7 @@
           + "The training range ignores the backpack and gives you everything.")
           .replace("{n}", String(LOADOUT_MAX_GUNS))
           + `<br><span style="color:#4fd1ff;">${loadoutGuns.filter((gun) => gun !== LOADOUT_HIDDEN).length} / ${LOADOUT_MAX_GUNS}</span>`
-          + (hasDevWeaponAccess() ? `<br><span style="color:#ffbd72;">HACK is automatically included in Crossfire as a bonus slot.</span>` : "");
+          + (hasDevWeaponAccess() ? `<br><span style="color:#ffbd72;">HACK is automatically included as a bonus slot on every map.</span>` : "");
       }
       const f = document.getElementById("loadoutFixed");
       if (f) {

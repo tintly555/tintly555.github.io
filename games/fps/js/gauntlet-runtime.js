@@ -557,9 +557,7 @@ export function createGauntletRuntime(THREE, solid, decorate, hooks, style = nul
     for (const section of sections) {
       const checkContact = near(section, p, 10) || near(section, sweepStart, 10);
       if (checkContact && section.started === null && p.z <= section.z + 1.4) {
-        section.started = time;
-        const memory = section.movers.find(m => m.motion?.kind === "memory" && m.motion.safe);
-        if (memory) section.previewUntil = time + memory.motion.show;
+        startSection(section, time);
       }
       if (checkContact) for (const node of section.nodes) useNode(section, node, player);
       for (const mover of section.movers) move(section, mover, player, dt);
@@ -598,6 +596,25 @@ export function createGauntletRuntime(THREE, solid, decorate, hooks, style = nul
     }
   }
 
+  /** Start a section at a shared time: from contact here, or from a teammate's report (applySectionStart). */
+  function startSection(section, at) {
+    section.started = at;
+    const memory = section.movers.find(m => m.motion?.kind === "memory" && m.motion.safe);
+    if (memory) section.previewUntil = at + memory.motion.show;
+  }
+  /** Every section that has started on this course: [index, time] pairs, sent with each move packet. */
+  function startedSections() {
+    const out = [];
+    sections.forEach((section, i) => { if (section.started !== null) out.push([i, +section.started.toFixed(3)]); });
+    return out;
+  }
+  /** A teammate started section i at shared time t: start it here too, unless it already has. */
+  function applySectionStart(i, t) {
+    const section = sections[i];
+    if (!section || section.started !== null || !Number.isFinite(t)) return;
+    startSection(section, t);
+  }
+
   function resetAfter(checkpointArc) {
     lastDamage = -Infinity;
     shieldUntil = 0;
@@ -625,5 +642,5 @@ export function createGauntletRuntime(THREE, solid, decorate, hooks, style = nul
   const _portalTransform = new THREE.Matrix4();
   /** Everything the runtime moves, hides or spins (decks, gates, hazards, pickups): never baked into a sun shadow. */
   const shadowMovers = () => sections.flatMap(s => [...s.movers, ...s.hazards, ...s.nodes].map(m => m.mesh)).filter(Boolean);
-  return { build, update, updatePortals, modifiers, resetAfter, ramps, movers, shadowMovers, portals: art.portals, portalTransform, shieldLeft };
+  return { build, update, updatePortals, modifiers, resetAfter, ramps, movers, shadowMovers, portals: art.portals, portalTransform, shieldLeft, startedSections, applySectionStart };
 }
