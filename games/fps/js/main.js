@@ -31,7 +31,13 @@
     // Built once: the "post effects off" settings used by renderWorld, and the weapon-to-water-splash table.
     const NEUTRAL_FX = { ...DEFAULT_FX, bloom: 0, ao: "off", aoStrength: 0, ssr: 0, shafts: 0, flare: 0, adapt: 0,
       blood: 0, weakness: 0, dof: 0, motion: 0, fringe: 0, distortion: 0, cameraLens: 0, grain: 0, vignette: 0 };
-    const WATER_SPLASH_BY_WEAPON = { Pistol: .5, SMG: .5, "Assault Rifle": .7, Shotgun: 1.2, "Anti-Materiel Rifle": 1.5, "Paralysis Dart": .25 };
+    const WATER_SPLASH_BY_WEAPON = { Pistol: .5, SMG: .5, "Assault Rifle": .7, Shotgun: 1.2, "Anti-Materiel Rifle": 1.5, "Paralysis Dart": .25,
+      "Magnum Revolver": .8, "Heavy Pistol": .9, "Battle Rifle": .95, "Marksman Rifle": .95, "Bolt-Action Rifle": 1.1, "Semi-Auto Sniper": 1 };
+    /** A gun's splash: its own, else its family's (a gun past index 9 names its family in `base`). */
+    function waterSplashFor(w) {
+      if (!w) return .6;
+      return WATER_SPLASH_BY_WEAPON[w.name] ?? WATER_SPLASH_BY_WEAPON[weapons[w.base]?.name] ?? .6;
+    }
     import { createImpactFx } from "./impact-fx.js?v=4";
     import { poseZombieVariant } from "./zombie-variants.js?v=5";
     import { BOSS_IMPACT, ZOMBIE_MELEE, zombieStrikeClipPhase, zombieGait } from "./zombie-motion.js";
@@ -45,7 +51,7 @@
     // import + catch is kept so a missing/renamed i18n file still lets the menu boot with a minimal stub.
     let GAME_I18N, LANG_META, translateGame;
     try {
-      const _i18n = await import("./translation.js?v=20261220-court-v3");
+      const _i18n = await import("./translation.js?v=20261221-armoury-v1");
       GAME_I18N     = _i18n.GAME_I18N;
       LANG_META     = _i18n.LANGUAGE_OPTIONS;
       translateGame = _i18n.translate;
@@ -371,6 +377,7 @@
       { id: "reload",      label: "Reload",               def: "KeyR",     mouseDef: null },
       { id: "heal",        label: "Heal / Med-kit",       def: "KeyF",     mouseDef: null },
       { id: "fire",        label: "Fire",                 def: "KeyV",     mouseDef: "Mouse0" },
+      { id: "fireMode",    label: "Fire mode",            def: "KeyB",     mouseDef: null },
       { id: "speedNeedle", label: "Speed needle",         def: "KeyQ",     mouseDef: null },
       { id: "jetHarness",  label: "Jet harness",          def: "KeyP",     mouseDef: null },
       { id: "questHud",    label: "Toggle quest HUD",     def: "KeyM",     mouseDef: null },
@@ -489,7 +496,10 @@
         if (typeof o.skipClickToPlay === "boolean") {
           gameSettings.skipClickToPlay = o.skipClickToPlay;
         }
-        if (Array.isArray(o.weaponSlotOrder) && o.weaponSlotOrder.length === 9) {
+        // Nine distinct entries, each a real slot (any gun, the med kit or the knife; never the hidden gun).
+        if (Array.isArray(o.weaponSlotOrder) && o.weaponSlotOrder.length === 9
+          && new Set(o.weaponSlotOrder).size === 9
+          && o.weaponSlotOrder.every((i) => Number.isInteger(i) && i >= 0 && i < 40 && i !== 8)) {
           gameSettings.weaponSlotOrder = o.weaponSlotOrder;
         }
         if (o.keyBindings && typeof o.keyBindings === "object") {
@@ -648,8 +658,11 @@
     const WEAPON_I18N_KEYS     = ["weaponPistol","weaponAR","weaponShotgun","weaponSMG","weaponMedKit","weaponAMR","weaponDart","weaponKnife","weaponDev","weaponAsVal"];
     function weaponDisplayName(widx) {
       if (widx === 8) return "HACK";
-      const k = WEAPON_I18N_KEYS[widx];
-      const fallback = WEAPON_NAMES_INV[widx] || "";
+      // Guns past the first ten carry their own key and English name (MORE_GUNS); `weapons`
+      // is declared further down, so this is only reached once the module has finished loading.
+      const more = widx >= WEAPON_I18N_KEYS.length ? weapons[widx] : null;
+      const k = more ? more.key : WEAPON_I18N_KEYS[widx];
+      const fallback = more ? more.name : WEAPON_NAMES_INV[widx] || "";
       return k ? tr(k, fallback) : fallback;
     }
 
@@ -1723,7 +1736,7 @@
         const nx = Number.isFinite(data.sx) ? data.sx : rp?.x;
         const nz = Number.isFinite(data.sz) ? data.sz : rp?.z;
         if (Number.isFinite(nx) && Number.isFinite(nz)) {
-          const suppressed = data.weaponIndex === 9 || data.weapon === 9;
+          const suppressed = !!weapons[data.weaponIndex ?? data.weapon]?.suppressed;
           alertZombiesToNoise(nx, nz, suppressed ? GUNSHOT_HEAR_RADIUS_SUPPRESSED : GUNSHOT_HEAR_RADIUS);
         }
       }
@@ -1756,7 +1769,7 @@
           const from = new THREE.Vector3(data.sx, data.sy, data.sz);
           const delta = new THREE.Vector3(data.x, data.y, data.z).sub(from);
           const length = delta.length();
-          waterShot(pvpWaterMirrors, from, delta.normalize(), length, WATER_SPLASH_BY_WEAPON[weapons[data.weaponIndex]?.name] ?? .6, Date.now() / 1000);
+          waterShot(pvpWaterMirrors, from, delta.normalize(), length, waterSplashFor(weapons[data.weaponIndex]), Date.now() / 1000);
         }
         createBulletTrail(
           new THREE.Vector3(data.sx, data.sy, data.sz),
@@ -1986,7 +1999,10 @@
       if (!enemy?.alive) return;
       let wi = ((data.weaponIndex | 0) % weapons.length + weapons.length) % weapons.length;
       if (wi === 4) wi = 0;
-      const w = weapons[wi];
+      // The shooter priced range falloff (`dmul`, 0.2..1); an older relay drops it, which means 1.
+      const dmul = THREE.MathUtils.clamp(Number(data.dmul) || 1, 0.2, 1);
+      const w0 = weapons[wi];
+      const w = dmul === 1 ? w0 : { ...w0, damageHead: w0.damageHead * dmul, damageBody: w0.damageBody * dmul, damageLegs: w0.damageLegs * dmul };
       if (enemy.trainingDummy) {
         enemy.hp = Math.max(0, enemy.hp - (data.zone === "head" ? w.damageHead : data.zone === "leg" ? w.damageLegs : w.damageBody));
         if (enemy.hp === 0) {
@@ -2297,11 +2313,11 @@
         pack.userData.gripSpec = MEDPACK_GRIP;
         return pack;
       }
-      const fit = TP_GUN_FIT[type];
+      const fit = TP_GUN_FIT[type] || (type >= 10 ? TP_GUN_FIT[gunBase(type)] : null);
       if (fit) {
         const vm = makeWeaponModel(type, { noHands: true });
         const gun = vm.userData.gun;
-        const spec = VIEW_HAND_GRIPS[type];
+        const spec = gripSpecFor(type);
         const out = new THREE.Group();
         gun.position.set(
           fit.grip[0] - spec.r[0] * fit.s,
@@ -2620,12 +2636,14 @@
       }
       let equipped = rp.weaponCache.get(type);
       if (!equipped) {
+        // The model is the gun itself; the hold, hands and sockets follow its family.
         const model = makeThirdPersonGun(type);
-        applyThirdPersonGunToChestHold(model, type);
+        const fam = gunBase(type);
+        applyThirdPersonGunToChestHold(model, fam);
         equipped = {
           model,
-          primary: attachRemotePrimaryHand(model, type),
-          support: isRemoteOneHandItem(type) ? null : attachRemoteSupportHand(model, type),
+          primary: attachRemotePrimaryHand(model, fam),
+          support: isRemoteOneHandItem(fam) ? null : attachRemoteSupportHand(model, fam),
         };
         rp.weaponCache.set(type, equipped);
       }
@@ -2658,14 +2676,15 @@
     }
 
     function updateRemoteOperator(rp, dt, walk, aim, now) {
-      const type = rp.currentWeapon | 0;
+      const gunIdx = rp.currentWeapon | 0;
+      const type = gunBase(gunIdx);
       const stance = REMOTE_TWO_HAND_STANCE[type] || REMOTE_ONE_HAND_STANCE[type] || REMOTE_TWO_HAND_STANCE[1];
       const model = rp.gunModel;
       if (!model || !rp.primarySocket) return;
       const age = Math.max(0, now - (rp.firedAt ?? -Infinity)) * 0.001;
-      const heavy = type === 2 || type === 5;
+      const heavy = type === 2 || type === 5 || !!weapons[gunIdx]?.heavy;
       const kick = operatorShot(age, heavy) * (heavy ? 1 : .56);
-      const reload = rp.isReloading ? rp.remoteReload ?? Math.min(1, (rp.reloadPhase += dt) / Math.max(.01, weapons[type].reloadTime / 1000)) : 0;
+      const reload = rp.isReloading ? rp.remoteReload ?? Math.min(1, (rp.reloadPhase += dt) / Math.max(.01, (weapons[gunIdx] || weapons[type]).reloadTime / 1000)) : 0;
       if (!rp.isReloading) rp.reloadPhase = 0;
       const service = rp.isReloading ? operatorEnvelope(reload, .08, .90) : 0;
       rp.healBlend = dampScalar(rp.healBlend || 0, type === 4 ? rp.healProgress || 0 : 0, dt, 14);
@@ -9075,9 +9094,15 @@
         damageBody: 8,
         damageLegs: 5,
         color: 0xffe08a,
-        magSize: 12,
-        ammo: 12,
+        // Single-stack 9 mm service pistol: 8 in the magazine, one more in the chamber.
+        magSize: 8,
+        ammo: 9,
+        chamber: true,
         reloadTime: 1550,
+        reloadEmpty: 1850,
+        modes: ["semi"],
+        falloff: [15, 45, 0.6],
+        caliber: "9×19 mm",
         soundSkin: "revengeClassic",
         adsFov: 67,
         adsSpeed: 9,
@@ -9100,8 +9125,13 @@
         damageLegs: 20,
         color: 0x8fdcff,
         magSize: 30,
-        ammo: 30,
+        ammo: 31,
+        chamber: true,
         reloadTime: 1600,
+        reloadEmpty: 2150,
+        modes: ["auto", "semi"],
+        falloff: [40, 120, 0.75],
+        caliber: "5.56×45 mm",
         soundSkin: "ancientPhantom",
         adsFov: 55,
         adsSpeed: 6,
@@ -9123,9 +9153,17 @@
         damageBody: 16,
         damageLegs: 11,
         color: 0xffb47a,
-        magSize: 8,
-        ammo: 8,
+        // Pump gun with a 6-round tube: shells go in one at a time, and firing stops the reload
+        // with whatever is already loaded.
+        magSize: 6,
+        ammo: 7,
+        chamber: true,
         reloadTime: 3200,
+        shellReload: { open: 380, per: 470 },
+        modes: ["semi"],
+        action: "pump",
+        falloff: [8, 30, 0.25],
+        caliber: "12 gauge 00 buck",
         soundSkin: "chaosShorty",
         adsFov: 63,
         adsSpeed: 4.5,
@@ -9147,9 +9185,15 @@
         damageBody: 20,
         damageLegs: 13,
         color: 0xb8ff9a,
-        magSize: 36,
-        ammo: 36,
+        magSize: 30,
+        ammo: 31,
+        chamber: true,
         reloadTime: 1450,
+        reloadEmpty: 1950,
+        modes: ["auto", "burst", "semi"],
+        burst: 3,
+        falloff: [15, 45, 0.6],
+        caliber: "9×19 mm",
         soundSkin: "divineSpectre",
         adsFov: 75,
         adsSpeed: 7.5,
@@ -9192,8 +9236,13 @@
         damageLegs: 90,
         color: 0xd4c4ff,
         magSize: 5,
-        ammo: 5,
+        ammo: 6,
+        chamber: true,
         reloadTime: 1950,
+        reloadEmpty: 2600,
+        modes: ["semi"],
+        action: "bolt",
+        caliber: ".50 BMG",
         soundSkin: "dragonOperator",
         adsFov: 26,
         adsSpeed: 3.29,
@@ -9218,6 +9267,7 @@
         magSize: 3,
         ammo: 3,
         reloadTime: 2400,
+        modes: ["semi"],
         soundSkin: "revengeClassic",
         adsFov: 60,
         adsSpeed: 6,
@@ -9301,8 +9351,14 @@
         damageLegs: 13,
         color: 0xc7b6ff,
         magSize: 20,
-        ammo: 20,
+        ammo: 21,
+        chamber: true,
         reloadTime: 1520,
+        reloadEmpty: 2050,
+        modes: ["auto", "semi"],
+        suppressed: true,
+        falloff: [25, 80, 0.7],
+        caliber: "9×39 mm subsonic",
         soundSkin: "divineSpectre",
         adsFov: 52,
         adsSpeed: 6.5,
@@ -9313,17 +9369,175 @@
       },
     ];
 
+    /* ── The wider armoury (indices 10 and up) ─────────────────────────────────
+     * Every gun here is built on one of the six families above (`base`: 0 pistol, 1 rifle,
+     * 2 shotgun, 3 SMG, 5 bolt rifle, 9 AS Val), so it inherits that family's view-model
+     * animations, reload choreography, hand grips, third-person pose and sound, and only
+     * states what is different about it: its numbers, how it feeds and fires, and its look
+     * (`look`, applied by makeWeaponModel: finish, barrel length, optic, suppressor,
+     * magazine, bipod). Capacities, cyclic rates and calibres follow the real class of gun.
+     *
+     * Mechanics every gun can state:
+     *   chamber      a closed-bolt gun holds one more round than the magazine after a
+     *                reload that started with a round still chambered (an empty gun has to
+     *                be charged, which is why `reloadEmpty` is longer than `reloadTime`).
+     *   modes        fire modes in the order the fire-mode key steps through them
+     *                ("semi", "burst", "auto"); `burst` is the burst length.
+     *   shellReload  tube-fed: { open, per } ms, one round at a time; firing interrupts.
+     *   falloff      [full-damage range, minimum-damage range, minimum multiplier] in metres.
+     *   suppressed   quieter report, smaller hearing radius for zombies.
+     *   scope        a magnified optic: ADS goes through the scope overlay.
+     *   armorMul     how well armour stops it (see WEAPON_ARMOR_MUL).
+     */
+    const MORE_GUNS = [
+      { name: "Service Pistol", key: "weaponServicePistol", base: 0, caliber: "9×19 mm",
+        magSize: 17, chamber: true, fireDelay: 220, reloadTime: 1500, reloadEmpty: 1800,
+        damageHead: 22, damageBody: 9, damageLegs: 6, recoil: 0.04, spreadBase: 0.0048,
+        falloff: [15, 45, 0.6],
+        look: { mats: { poly: 0x5f513b, polySm: 0x665740 }, stretch: 0.012 } },
+      { name: "Machine Pistol", key: "weaponMachinePistol", base: 0, caliber: "9×19 mm",
+        magSize: 20, chamber: true, auto: true, modes: ["auto", "semi"], fireDelay: 55,
+        reloadTime: 1600, reloadEmpty: 1900, damageHead: 18, damageBody: 7, damageLegs: 5,
+        spreadBase: 0.009, spreadBloomAdd: 0.006, spreadBloomMax: 0.06, recover: 0.05,
+        recoil: 0.028, recoilKick: 0.012, recoilYaw: 0.008, falloff: [10, 35, 0.55],
+        look: { mats: { poly: 0x24272b }, brake: true, mag: { y: 1.75 } } },
+      { name: "Magnum Revolver", key: "weaponRevolver", base: 0, ownModel: true, caliber: ".357 Magnum",
+        magSize: 6, chamber: false, fireDelay: 480, reloadTime: 2700, damageHead: 72, damageBody: 40,
+        damageLegs: 24, spreadBase: 0.0045, spreadBloomAdd: 0.006, spreadBloomMax: 0.02, recover: 0.03,
+        recoil: 0.11, recoilKick: 0.045, recoilYaw: 0.01, falloff: [20, 55, 0.65], action: "revolver",
+        airKnockback: 0.16, soundPitch: 0.78, color: 0xffd27a },
+      { name: "Heavy Pistol", key: "weaponHeavyPistol", base: 0, caliber: ".50 AE",
+        magSize: 7, chamber: true, fireDelay: 380, reloadTime: 1750, reloadEmpty: 2100,
+        damageHead: 56, damageBody: 30, damageLegs: 18, spreadBase: 0.006, spreadBloomAdd: 0.008,
+        spreadBloomMax: 0.024, recoil: 0.09, recoilKick: 0.04, recoilYaw: 0.01, falloff: [18, 50, 0.65],
+        airKnockback: 0.15, soundPitch: 0.72,
+        look: { mats: { coat: 0x8e959d, polySm: 0x101113 }, stretch: 0.045, brake: true } },
+      { name: "Battle Rifle", key: "weaponBattleRifle", base: 1, caliber: "7.62×51 mm",
+        magSize: 20, chamber: true, auto: false, modes: ["semi", "auto"], fireDelay: 100,
+        reloadTime: 1900, reloadEmpty: 2450, damageHead: 64, damageBody: 38, damageLegs: 25,
+        spreadBase: 0.012, spreadBloomAdd: 0.007, spreadBloomMax: 0.055, recoil: 0.052,
+        recoilKick: 0.019, recoilYaw: 0.007, adsSpeed: 5, falloff: [60, 160, 0.8], armorMul: 0.8,
+        airKnockback: 0.08, soundPitch: 0.82,
+        look: { mats: { fde: 0x3b4230 }, stretch: 0.1, mag: { y: 1.05, z: 1.25 } } },
+      { name: "Burst Carbine", key: "weaponBurstCarbine", base: 1, caliber: "5.56×45 mm",
+        magSize: 30, chamber: true, auto: false, modes: ["burst", "semi"], burst: 3, fireDelay: 66,
+        burstDelay: 260, reloadTime: 1600, reloadEmpty: 2100, damageHead: 48, damageBody: 28,
+        damageLegs: 19, spreadBase: 0.011, spreadBloomAdd: 0.0035, spreadBloomMax: 0.036,
+        falloff: [40, 110, 0.75], soundPitch: 1.06,
+        look: { mats: { fde: 0x1b1c1f }, stretch: -0.05 } },
+      { name: "Marksman Rifle", key: "weaponMarksman", base: 1, caliber: "7.62×51 mm",
+        magSize: 20, chamber: true, auto: false, modes: ["semi"], fireDelay: 210, reloadTime: 2000,
+        reloadEmpty: 2500, damageHead: 84, damageBody: 48, damageLegs: 30, spreadBase: 0.008,
+        spreadBloomAdd: 0.006, spreadBloomMax: 0.03, recoil: 0.07, recoilKick: 0.026, recoilYaw: 0.006,
+        adsFov: 30, adsSpeed: 4.2, adsSpreadMul: 0.12, scope: true, falloff: [80, 200, 0.85],
+        armorMul: 0.7, airKnockback: 0.1, soundPitch: 0.8,
+        look: { mats: { fde: 0x24272b }, stretch: 0.14, optic: "scope", mag: { z: 1.25 } } },
+      { name: "Light Machine Gun", key: "weaponLMG", base: 1, caliber: "5.56×45 mm belt",
+        magSize: 100, chamber: false, fireDelay: 80, reloadTime: 5200, damageHead: 46,
+        damageBody: 28, damageLegs: 18, spreadBase: 0.016, spreadBloomAdd: 0.0035, spreadBloomMax: 0.05,
+        recover: 0.03, recoil: 0.03, recoilKick: 0.009, recoilYaw: 0.005, adsSpeed: 3.4,
+        adsSpreadMul: 0.7, falloff: [50, 140, 0.75], heavy: true, airKnockback: 0.06, soundPitch: 0.9,
+        look: { mats: { fde: 0x3d4331, coat: 0x30332f }, stretch: 0.16, bipod: true, drum: { r: 0.075, w: 0.07 } } },
+      { name: "Compact Carbine", key: "weaponCompactCarbine", base: 1, caliber: "5.56×45 mm",
+        magSize: 30, chamber: true, modes: ["auto", "semi"], fireDelay: 82, reloadTime: 1500,
+        reloadEmpty: 2000, damageHead: 44, damageBody: 26, damageLegs: 17, spreadBase: 0.013,
+        spreadBloomAdd: 0.0045, spreadBloomMax: 0.048, adsSpeed: 7, falloff: [25, 80, 0.7], soundPitch: 1.1,
+        look: { mats: { fde: 0x7a6a4c, coat: 0x34312b }, stretch: -0.12, brake: true } },
+      { name: "PDW", key: "weaponPDW", base: 3, caliber: "4.6×30 mm",
+        magSize: 40, chamber: true, modes: ["auto", "semi"], fireDelay: 66, reloadTime: 1700,
+        reloadEmpty: 2200, damageHead: 30, damageBody: 18, damageLegs: 12, spreadBase: 0.009,
+        spreadBloomAdd: 0.004, spreadBloomMax: 0.044, armorMul: 1.0, falloff: [20, 60, 0.6], soundPitch: 1.14,
+        look: { mats: { poly: 0x6b5d43, coat: 0x2f2c27 }, mag: { y: 1.4 }, stretch: -0.02 } },
+      { name: "Suppressed SMG", key: "weaponSuppressedSMG", base: 3, caliber: "9×19 mm subsonic",
+        magSize: 30, chamber: true, modes: ["auto", "burst", "semi"], burst: 3, fireDelay: 86,
+        reloadTime: 1500, reloadEmpty: 2000, damageHead: 30, damageBody: 18, damageLegs: 12,
+        spreadBase: 0.0095, spreadBloomAdd: 0.0045, spreadBloomMax: 0.046, suppressed: true,
+        falloff: [15, 40, 0.55], adsSpeed: 6.8,
+        look: { suppressor: { r: 0.022, len: 0.2 } } },
+      { name: "Rapid SMG", key: "weaponRapidSMG", base: 3, caliber: ".45 ACP",
+        magSize: 25, chamber: true, modes: ["auto", "burst", "semi"], burst: 2, fireDelay: 50,
+        reloadTime: 1550, reloadEmpty: 2050, damageHead: 32, damageBody: 19, damageLegs: 12,
+        spreadBase: 0.011, spreadBloomAdd: 0.0042, spreadBloomMax: 0.05, recoil: 0.022, recoilKick: 0.007,
+        falloff: [12, 38, 0.55], soundPitch: 0.94,
+        look: { mats: { poly: 0x222429, coat: 0x3a3f46 }, stretch: -0.04, mag: { y: 0.92, z: 1.2 } } },
+      { name: "Auto Shotgun", key: "weaponAutoShotgun", base: 2, caliber: "12 gauge 00 buck",
+        magSize: 7, chamber: true, fireDelay: 240, action: "semi", pellets: 8, damageHead: 22,
+        damageBody: 14, damageLegs: 9, spreadBase: 0.06, recoil: 0.06, recoilKick: 0.04,
+        shellReload: { open: 380, per: 420 }, falloff: [8, 28, 0.25], soundPitch: 1.05,
+        look: { mats: { wood: 0x2a2a2c, blued: 0x2a2d31 }, stretch: -0.04 } },
+      { name: "Drum Shotgun", key: "weaponDrumShotgun", base: 2, caliber: "12 gauge 00 buck",
+        magSize: 20, chamber: false, auto: true, modes: ["auto", "semi"], fireDelay: 200, action: "auto",
+        reloadTime: 3600, pellets: 8, damageHead: 18, damageBody: 11, damageLegs: 7, spreadBase: 0.065,
+        recoil: 0.04, recoilKick: 0.025, recover: 0.06, adsSpeed: 3.8, heavy: true,
+        falloff: [8, 26, 0.25], soundPitch: 0.95,
+        look: { mats: { wood: 0x24262a, blued: 0x2b2f2a }, stretch: -0.08, drum: { r: 0.085, w: 0.06 } } },
+      { name: "Bolt-Action Rifle", key: "weaponBoltRifle", base: 5, caliber: ".308 Win",
+        magSize: 5, chamber: true, fireDelay: 1050, reloadTime: 2300, reloadEmpty: 2800,
+        damageHead: 150, damageBody: 95, damageLegs: 55, recoil: 0.13, recoilKick: 0.024, adsFov: 30,
+        adsSpeed: 4, armorMul: 0.45, airKnockback: 0.2, soundPitch: 1.12,
+        look: { mats: { od: 0x4a3a28, coat: 0x1e2024 }, stretch: -0.14 } },
+      { name: "Semi-Auto Sniper", key: "weaponSemiSniper", base: 5, caliber: "7.62×51 mm",
+        magSize: 10, chamber: true, fireDelay: 330, action: "semi", reloadTime: 2200, reloadEmpty: 2700,
+        damageHead: 110, damageBody: 70, damageLegs: 40, recoil: 0.12, recoilKick: 0.026, adsFov: 32,
+        adsSpeed: 3.8, armorMul: 0.6, airKnockback: 0.16, soundPitch: 1.05,
+        look: { mats: { od: 0x1e2024 }, stretch: -0.08, mag: { y: 1.2 } } },
+      { name: "VSS Marksman", key: "weaponVSS", base: 9, caliber: "9×39 mm subsonic",
+        magSize: 10, chamber: true, auto: false, modes: ["semi", "auto"], fireDelay: 105,
+        reloadTime: 1600, reloadEmpty: 2100, damageHead: 46, damageBody: 27, damageLegs: 18,
+        spreadBase: 0.008, adsFov: 34, adsSpeed: 5, adsSpreadMul: 0.25, scope: true,
+        falloff: [30, 90, 0.7], armorMul: 0.9,
+        look: { mats: { coat: 0x2c2a26 }, optic: "scope", mag: { y: 0.62 } } },
+    ];
+    for (const g of MORE_GUNS) {
+      const parent = weapons[g.base];
+      const def = { ...parent, ...g };
+      // A gun that says nothing about its modes inherits them only if it fires the same way.
+      if (!g.modes) def.modes = def.auto ? ["auto", "semi"] : ["semi"];
+      if (!g.action) def.action = parent.action;
+      if (g.shellReload === undefined && g.reloadTime !== undefined) delete def.shellReload;
+      if (g.reloadEmpty === undefined) delete def.reloadEmpty;
+      def.ammo = def.magSize + (def.chamber ? 1 : 0);
+      weapons.push(def);
+    }
+    for (const [i, w] of weapons.entries()) {
+      w.index = i;
+      if (w.base === undefined) w.base = i;
+      w.modes ||= w.auto ? ["auto"] : ["semi"];
+      w.mode = w.modes[0];
+    }
+    if (gameSettings.weaponSlotOrder.some((i) => !weapons[i])) gameSettings.weaponSlotOrder = [0, 2, 3, 1, 5, 6, 4, 7, 9];
+    /** The family a gun belongs to: every animation, pose and sound that is per family keys off this. */
+    function gunBase(i) {
+      return weapons[i]?.base ?? i;
+    }
+    /** A magnified optic: AMR family, or a gun that carries a scope. */
+    function gunScoped(i) {
+      return gunBase(i) === 5 || !!weapons[i]?.scope;
+    }
+    /** Every gun you can carry: not the med kit, the knife, or the hidden developer gun. */
+    function isCarriedGun(i) {
+      return i !== 4 && i !== 7 && i !== 8 && !!weapons[i];
+    }
+    /** Rounds after a reload: a chambered round survives a reload that did not run dry. */
+    function gunCapacity(w, roundChambered = true) {
+      return w.magSize + (w.chamber && roundChambered ? 1 : 0);
+    }
+    /** Full-damage range, minimum-damage range and the multiplier past it. */
+    function gunFalloff(w, distance) {
+      const f = w?.falloff;
+      if (!f || !(distance > f[0])) return 1;
+      const t = THREE.MathUtils.clamp((distance - f[0]) / Math.max(1, f[1] - f[0]), 0, 1);
+      return THREE.MathUtils.lerp(1, f[2], t * t * (3 - 2 * t));
+    }
+
     /**
      * Weapon availability. The kill-gated unlock ladder is GONE — it added nothing but a wall
      * in front of new players. Everything is available from the first match; the only thing
      * still gated is ～～～ (8), which is a hidden weapon, not a progression reward.
      * The object is kept rather than deleted so the many call sites keep working.
      */
-    const weaponUnlocked = {
-      0: true, 1: true, 2: true, 3: true, 4: true,
-      5: true, 6: true, 7: true, 9: true,
-      8: false,
-    };
+    const weaponUnlocked = {};
+    for (let i = 0; i < weapons.length; i++) weaponUnlocked[i] = i !== 8;
     /* ── Loadout / backpack ────────────────────────────────────────────────
      * Outside the training range you no longer walk in with the whole armoury. You pick
      * TWO guns in the main menu; the med kit and the knife always come along; the speed
@@ -9368,7 +9582,10 @@
     let armorVest = 0;
 
     function armorMulForWeapon(widx) {
-      const m = WEAPON_ARMOR_MUL[widx | 0];
+      // A gun's own figure (MORE_GUNS `armorMul`: the round it fires), else its family's.
+      const own = weapons[widx | 0]?.armorMul;
+      if (own !== undefined) return own;
+      const m = WEAPON_ARMOR_MUL[widx | 0] ?? WEAPON_ARMOR_MUL[gunBase(widx | 0)];
       return m === undefined ? 1.0 : m;
     }
     /** Fraction of damage absorbed for a hit zone, given the victim's kit and the weapon. */
@@ -9399,7 +9616,15 @@
       try { localStorage.setItem(ARMOR_STORAGE_KEY, JSON.stringify({ h: armorHelmet, v: armorVest })); } catch (_) {}
     }
 
-    const LOADOUT_GUN_POOL = [0, 2, 3, 9, 1, 5, 6];  // Pistol, Shotgun, SMG, AS Val, AR, AMR, Dart
+    // Every carried gun, grouped by family: handguns, SMGs, rifles, shotguns, precision, dart.
+    const LOADOUT_GUN_POOL = [
+      0, 10, 11, 12, 13,
+      3, 19, 20, 21,
+      1, 18, 15, 14, 17, 9,
+      2, 22, 23,
+      16, 26, 25, 24, 5,
+      6,
+    ].filter((i) => weapons[i]);
     const LOADOUT_MED = 4;
     const LOADOUT_KNIFE = 7;
     const LOADOUT_HIDDEN = 8;                     // ～～～ — never counts against the limit
@@ -9486,6 +9711,10 @@
       let out;
       if (!activeLoadout) {
         out = gameSettings.weaponSlotOrder.map((w, i) => ({ key: LOADOUT_SLOT_KEYS[i], widx: w }));
+        // A gun picked with the wheel that is not on a number key still shows, on the wheel slot.
+        let cur = 0;
+        try { cur = state.weaponIndex; } catch (_) {}   // the HUD can ask before `state` exists
+        if (cur !== LOADOUT_HIDDEN && !gameSettings.weaponSlotOrder.includes(cur)) out.push({ key: "⇕", widx: cur });
       } else {
         const packedGuns = activeLoadout.filter((w) => w !== LOADOUT_HIDDEN);
         out = packedGuns.map((w, i) => ({ key: String(i + 1), widx: w }));
@@ -10201,6 +10430,40 @@
     /** Unlock text removed (the unlock ladder is gone too). */
     function showWeaponUnlockMsg() {}
 
+    /** One line for a loadout card: calibre, capacity (+1 chambered), fire modes, reload. */
+    function gunCardStats(w) {
+      const modes = (w.modes || []).map((m) => m === "auto" ? tr("hudModeAuto", "AUTO")
+        : m === "burst" ? `${tr("hudModeBurst", "BURST")}-${w.burst || 3}` : tr("hudModeSemi", "SEMI")).join("/");
+      const reload = w.shellReload ? `${(w.shellReload.per / 1000).toFixed(2)}s/${tr("loadoutShell", "shell")}`
+        : `${(w.reloadTime / 1000).toFixed(1)}s ${tr("loadoutReload", "reload")}`;
+      const rounds = `${w.magSize}${w.chamber ? "+1" : ""} ${tr("loadoutRounds", "rounds")}`;
+      return [w.caliber, rounds, modes, reload].filter(Boolean).join(" · ");
+    }
+
+    /**
+     * Mouse-wheel weapon change. In a loadout match it steps through what you packed; on the
+     * unrestricted Training range it steps through the whole armoury, so every gun can be
+     * picked up without first putting it on a number key.
+     */
+    function weaponWheelOrder() {
+      if (activeLoadout) return activeHotbarSlots().map((sl) => sl.widx).filter((i) => i !== LOADOUT_HIDDEN);
+      const order = gameSettings.weaponSlotOrder.slice();
+      for (const i of [...LOADOUT_GUN_POOL, LOADOUT_MED, LOADOUT_KNIFE]) if (!order.includes(i)) order.push(i);
+      return order.filter((i) => weaponAvailable(i));
+    }
+    let _wheelAt = 0;
+    document.addEventListener("wheel", (e) => {
+      if (!state.locked || paused || player.health <= 0 || !gameWorldReady || Math.abs(e.deltaY) < 1) return;
+      const now = performance.now();
+      if (now - _wheelAt < 110) return;
+      _wheelAt = now;
+      const order = weaponWheelOrder();
+      if (order.length < 2) return;
+      const at = order.indexOf(state.weaponIndex);
+      const next = order[((at < 0 ? 0 : at) + (e.deltaY > 0 ? 1 : -1) + order.length) % order.length];
+      trySelectWeapon(next);
+    }, { passive: true });
+
     function trySelectWeapon(idx) {
       // The first switch of the run ends the intro hold, so the bar starts auto-hiding again.
       endInvBarIntro();
@@ -10264,7 +10527,7 @@
 
     /** ADS fully ready threshold: AMR matches scope snap; other guns ~full animation. */
     function adsReadyProgressForWeapon(wi) {
-      return wi === 5 ? 0.94 : 0.98;
+      return gunScoped(wi) ? 0.94 : 0.98;
     }
 
     let _lastHudHtml = "";
@@ -12770,7 +13033,9 @@
       // A shotgun reports one hit event per pellet but has one muzzle report.
       if (recentNetworkShots.has(emitter)) return;
       recentNetworkShots.set(emitter, now);
-      worldAudio.play("shot", { x: data.sx, y: data.sy, z: data.sz }, { volume: 0.7 });
+      // A suppressed gun is heard far less (the subsonic guns: AS Val, VSS, suppressed SMG).
+      const shooterGun = weapons[data.weaponIndex ?? data.weapon];
+      worldAudio.play("shot", { x: data.sx, y: data.sy, z: data.sz }, { volume: shooterGun?.suppressed ? 0.28 : 0.7 });
     }
 
     function updateZombieAudio(now) {
@@ -13569,10 +13834,11 @@
     }
 
     /** AMR: loud front crack/boom + extended rolling tail (anti-materiel rifle). */
-    function playAmrGunSound() {
+    function playAmrGunSound(pitch = 1) {
       if (audioCtx.state === "suspended") void audioCtx.resume();
       if (sniperFireBuffer) {
         const bs = audioCtx.createBufferSource();
+        bs.playbackRate.value = pitch;
         bs.buffer = sniperFireBuffer;
         const g = audioCtx.createGain();
         g.gain.value = 0.9;
@@ -13709,9 +13975,12 @@
       9: { thump: 0.5, crack: 0.5, tail: 0.3, f: 160 },    // Val
     };
     let gunLayerNoise = null;
-    function playGunLayer(idx) {
+    function playGunLayer(idx, pitch = 1, quiet = false) {
       if (!audioCtx) return;
-      const p = GUN_LAYER[idx] || GUN_LAYER[0];
+      const base = GUN_LAYER[idx] || GUN_LAYER[0];
+      // A gun's own pitch moves the thump (bigger bore, lower), and a suppressor takes most of the crack.
+      const p = pitch === 1 && !quiet ? base
+        : { ...base, f: base.f * pitch, thump: base.thump * (pitch < 1 ? 1 + (1 - pitch) * 0.8 : 1), crack: base.crack * (quiet ? 0.25 : 1), tail: base.tail * (quiet ? 0.4 : 1) };
       const sr = audioCtx.sampleRate;
       if (!gunLayerNoise) {
         gunLayerNoise = audioCtx.createBuffer(1, Math.floor(sr * 0.6), sr);
@@ -13753,11 +14022,15 @@
     function playGunSound(w) {
       if (audioCtx.state === "suspended") void audioCtx.resume();
       if (state.weaponIndex === 4) return;
-      playGunLayer(state.weaponIndex);
-      if (worldAudioReady()) worldAudio.play("shot", player.position, { local: true, echoOnly: true, volume: 0.65 });
-      if (state.weaponIndex === 9) { playAsValGunSound(w); return; }
-      if (state.weaponIndex === 5) {
-        playAmrGunSound();
+      // Each gun sounds like its family, retuned by its own `soundPitch`; anything suppressed
+      // gets the AS Val's subsonic report.
+      const fam = gunBase(state.weaponIndex);
+      const pitch = w?.soundPitch ?? 1;
+      playGunLayer(fam, pitch, !!w?.suppressed);
+      if (worldAudioReady()) worldAudio.play("shot", player.position, { local: true, echoOnly: true, volume: w?.suppressed ? 0.3 : 0.65 });
+      if (w?.suppressed) { playAsValGunSound(w); return; }
+      if (fam === 5) {
+        playAmrGunSound(pitch);
         return;
       }
       if (state.weaponIndex === 6) {
@@ -13767,7 +14040,7 @@
       }
       void w;
       const now = audioCtx.currentTime;
-      const idx = state.weaponIndex;
+      const idx = fam;
       // AR (index 1): shot #5 with its natural reverb tail (AR.wav 354–800 ms slice).
       // Stop the previous AR source so auto-fire doesn't pile overlapping tails into a wash.
       // Gain pushed above 1.0 (other guns sit at 0.85–0.92) so the AR is clearly the loudest
@@ -13780,6 +14053,7 @@
         }
         const bs = audioCtx.createBufferSource();
         bs.buffer = arFireBuffer;
+        bs.playbackRate.value = pitch;
         const g = audioCtx.createGain();
         g.gain.value = 1.6;
         bs.connect(g);
@@ -13795,6 +14069,7 @@
         const SHOTGUN_FIRE_DUR   = 1.08;
         const bs = audioCtx.createBufferSource();
         bs.buffer = shotgunFireBuffer;
+        bs.playbackRate.value = pitch;
         const g = audioCtx.createGain();
         g.gain.value = 0.92;
         bs.connect(g);
@@ -13806,6 +14081,7 @@
       if (idx === 3 && smgFireBuffer) {
         const bs = audioCtx.createBufferSource();
         bs.buffer = smgFireBuffer;
+        bs.playbackRate.value = pitch;
         const g = audioCtx.createGain();
         g.gain.value = 0.88;
         bs.connect(g);
@@ -13834,7 +14110,9 @@
         { crackMs: 110, crackFc: 2500, crackQ: 0.56, crackG: 0.82, bodyMs: 330, bodyFc: 520, bodyG: 0.38, mechHz: 520, mechG: 0.02, tailMs: 420, tailFc: 760, tailG: 0.18, echoDelay: 0.094, echoFb: 0.36, echoG: 0.16 },
         { crackMs: 56, crackFc: 5200, crackQ: 0.92, crackG: 0.45, bodyMs: 185, bodyFc: 1200, bodyG: 0.17, mechHz: 1080, mechG: 0.03, tailMs: 240, tailFc: 1600, tailG: 0.07, echoDelay: 0.064, echoFb: 0.22, echoG: 0.06 },
       ];
-      const p = presets[idx] || presets[1];
+      const pp = presets[idx] || presets[1];
+      const p = pitch === 1 ? pp : { ...pp, crackFc: pp.crackFc * pitch, bodyFc: pp.bodyFc * pitch, mechHz: pp.mechHz * pitch,
+        bodyG: pp.bodyG * (pitch < 1 ? 1.35 : 1), bodyMs: pp.bodyMs / Math.min(1.2, pitch), tailG: pp.tailG * (pitch < 1 ? 1.4 : 1) };
 
       const crackSrc = audioCtx.createBufferSource();
       crackSrc.buffer = getGunNoiseBuffer(p.crackMs / 1000);
@@ -14227,7 +14505,7 @@
       const BR='#7c5a38', BRD='#4b3420';
       const GR='#3d6b40', GRL='#4e8455';
       const BL='#2563eb';
-      switch(widx){
+      switch(gunBase(widx)){
         case 0:{ // Pistol ─────────────────────────────────────────────────
           fr(0.26,0.10,0.46,0.38,M,2);   // slide
           fr(0.70,0.17,0.28,0.18,ML,1);  // barrel
@@ -14857,8 +15135,12 @@
         _setText("haUsesLbl", w.ammo === 1 ? tr("hudUse", "use") : tr("hudUses", "uses"));
       }
       _setText("haWeaponName", weaponDisplayName(wi));
+      // The selector position, and how the gun cycles when that is the defining thing about it.
       const fireMode = wi === 7 ? tr("hudModeMelee", "MELEE") : wi === 4 ? tr("hudModeHeal", "HEAL")
-        : w.auto ? tr("hudModeAuto", "AUTO") : w.pellets > 1 ? tr("hudModePump", "PUMP") : tr("hudModeSemi", "SEMI");
+        : w.mode === "auto" ? tr("hudModeAuto", "AUTO")
+        : w.mode === "burst" ? `${tr("hudModeBurst", "BURST")} ${w.burst || 3}`
+        : w.action === "pump" ? tr("hudModePump", "PUMP") : w.action === "bolt" ? tr("hudModeBolt", "BOLT")
+        : tr("hudModeSemi", "SEMI");
       _setText("haFireMode", fireMode);
       if (_hudEls.hudArms.dataset.ammo !== ammoState) _hudEls.hudArms.dataset.ammo = ammoState;
       if (ammoState === "reload") {
@@ -15027,10 +15309,57 @@
         nameEl.className = "hb-order-name";
         nameEl.textContent = weaponDisplayName(widx);
         div.appendChild(keyEl); div.appendChild(cnv); div.appendChild(nameEl);
+        if (slotIdx === _hbSelected) div.classList.add("hb-drop-target");
         attachHotbarDragHandlers(div, slotIdx, container);
         container.appendChild(div);
       });
+      // The armoury: every gun, the med kit and the knife. Tap a key slot above, then a gun
+      // here, to put it on that key (a gun already on another key swaps places with it).
+      let armoury = document.getElementById("hotbarArmoury");
+      if (!armoury) {
+        armoury = document.createElement("div");
+        armoury.id = "hotbarArmoury";
+        armoury.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;margin:-6px 0 18px;";
+        const hint = document.createElement("div");
+        hint.id = "hotbarArmouryHint";
+        hint.style.cssText = "font:600 11px/1.5 Audiowide,Arial,sans-serif;color:#9fb0c0;margin:0 0 8px;";
+        container.after(hint, armoury);
+      }
+      const hintEl = document.getElementById("hotbarArmouryHint");
+      if (hintEl) hintEl.textContent = _hbSelected >= 0
+        ? tr("hbArmouryPick", "Pick a gun for key {k}. The mouse wheel reaches every gun in Training.").replace("{k}", INV_KEY_LABELS[_hbSelected])
+        : tr("hbArmouryHint", "Tap a key slot, then a gun below to put it there. The mouse wheel reaches every gun in Training.");
+      armoury.innerHTML = "";
+      for (const widx of [...LOADOUT_GUN_POOL, LOADOUT_MED, LOADOUT_KNIFE]) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "hb-order-slot";
+        b.style.cssText = "padding:4px 6px;min-width:0;";
+        if (order.includes(widx)) b.style.opacity = "0.55";
+        const cnv = document.createElement("canvas");
+        cnv.width = 56 * ICON_SCALE; cnv.height = 36 * ICON_SCALE;
+        cnv.style.width = "56px"; cnv.style.height = "36px";
+        drawWeaponIcon(cnv.getContext("2d"), widx, 56 * ICON_SCALE, 36 * ICON_SCALE);
+        const nm = document.createElement("div");
+        nm.className = "hb-order-name";
+        nm.textContent = weaponDisplayName(widx);
+        b.append(cnv, nm);
+        b.addEventListener("click", () => {
+          if (_hbSelected < 0) return;
+          const arr = gameSettings.weaponSlotOrder.slice();
+          const at = arr.indexOf(widx);
+          if (at >= 0) arr[at] = arr[_hbSelected];
+          arr[_hbSelected] = widx;
+          gameSettings.weaponSlotOrder = arr;
+          _hbSelected = -1;
+          saveGameSettings();
+          _buildHotbarSettings();
+          _buildInvBar();
+        });
+        armoury.appendChild(b);
+      }
     }
+    let _hbSelected = -1;
 
     /**
      * Pointer-driven drag-to-reorder for one hotbar slot. Works on both mouse
@@ -15095,10 +15424,10 @@
         pointerId = null;
         dragging = false;
         if (!wasDragging) {
-          // A stationary tap (didn't pass the movement threshold). Do nothing —
-          // the old click-to-swap behavior was confusing and a passive slot here
-          // is more predictable.
+          // A stationary tap selects the slot for the armoury picker below the slots.
           clearTarget();
+          _hbSelected = _hbSelected === slotIdx ? -1 : slotIdx;
+          _buildHotbarSettings();
           return;
         }
         // Re-resolve target at release time in case it changed.
@@ -16526,6 +16855,7 @@
       3: { r: [0, -0.08, 0.181], rRot: [-0.2, 0, 0], ga: 0.021, gb: 0.028, l: [-0.12, -0.12, 0.05], lRot: [0, 0, 0] },
       5: { r: [0, -0.09, 0.319], rRot: [-0.22, 0, 0], ga: 0.019, gb: 0.026, l: [-0.12, -0.1, 0.08], lRot: [0, 0, 0] },
       9: { r: [0, -0.07, 0.194], rRot: [-0.22, 0, 0], ga: 0.017, gb: 0.022, l: [-0.12, -0.12, 0.06], lRot: [0, 0, 0] },
+      12: { r: [0, -0.066, 0.078], rRot: [-0.36, 0, 0], ga: 0.022, gb: 0.03, l: [-0.11, -0.13, 0.03], lRot: [0, 0, 0] },
       dart: { r: [0, -0.07, 0.05], rRot: [0, 0, 0], ga: 0.025, gb: 0.035, l: [-0.11, -0.13, 0.02], lRot: [0, 0, 0] },
     };
 
@@ -17218,6 +17548,7 @@
      */
     function attachSupportHand(parent, root, x, y, z, r, elbow, handgun = false) {
       const outer = new THREE.Group();
+      outer.name = "supportHand";   // backpack thumbnails strip it (with the grips) to frame the gun alone
       outer.position.set(x, y, z);
       const inner = new THREE.Group();
       // Grip template: bar along local Y, fingers wrapping via -Z. Turn it so the bar runs
@@ -17235,11 +17566,161 @@
       return outer;
     }
 
+    /**
+     * Gives a family model the look of one particular gun (MORE_GUNS `look`), after its
+     * parts have been merged. Returns the ADS offset, which changes when a scope goes on.
+     *
+     *   stretch  metres added to (or, negative, taken off) everything forward of the
+     *            receiver. The span between the receiver face and the muzzle device is
+     *            scaled and the muzzle device itself only moves, so a flash hider, bead or
+     *            brake keeps its shape. Normals in the scaled span are corrected.
+     *   optic    "scope": a 30 mm riflescope in rings (the rifle family leaves its red dot off).
+     *   suppressor { r, len }, brake: true, mag { y, z } (longer / deeper magazine),
+     *   drum { r, w } (a drum in place of the box magazine), bipod: true.
+     */
+    const GUN_STRETCH_ZONE = {        // [receiver face z, start of the muzzle device z] per family
+      0: [-0.1, -0.19], 1: [-0.09, -0.46], 2: [-0.1, -0.54], 3: [-0.14, -0.36], 5: [-0.27, -0.77], 9: [-0.06, -0.5],
+    };
+    const GUN_SCOPE_MOUNT = {         // scope axis height, centre z, eye-relief z for ADS, per family
+      1: { y: 0.152, z: 0.05, ads: 0.3 }, 9: { y: 0.168, z: 0.04, ads: 0.31 }, 3: { y: 0.15, z: 0.0, ads: 0.28 },
+    };
+    function applyGunLook(root, gunGroup, stockGrp, M, look, shape, adsOffset) {
+      const ud = root.userData;
+      const kit = new GunKit();
+      const muzzle = ud.muzzleNode;
+      const zone = GUN_STRETCH_ZONE[shape];
+      const d = look.stretch || 0;
+      const skip = new Set();
+      for (const part of [ud.gripR, ud.gripL, ud.supportHand]) part?.traverse((o) => skip.add(o));
+      if (zone && d) {
+        const [z0, z1] = zone;
+        const k = (z0 - z1 + d) / (z0 - z1);
+        const mapZ = (z) => z >= z0 ? z : z > z1 ? z0 + (z - z0) * k : z - d;
+        const toGun = new THREE.Matrix4(), toLocal = new THREE.Matrix4(), v = new THREE.Vector3(), n = new THREE.Vector3();
+        const normalM = new THREE.Matrix3(), normalInv = new THREE.Matrix3();
+        gunGroup.traverse((mesh) => {
+          if (!mesh.isMesh || skip.has(mesh)) return;
+          toGun.identity();
+          for (let o = mesh; o && o !== gunGroup; o = o.parent) { o.updateMatrix(); toGun.premultiply(o.matrix); }
+          toLocal.copy(toGun).invert();
+          normalM.getNormalMatrix(toGun);
+          normalInv.getNormalMatrix(toLocal);
+          const pos = mesh.geometry.attributes.position, nor = mesh.geometry.attributes.normal;
+          for (let i = 0; i < pos.count; i++) {
+            v.fromBufferAttribute(pos, i).applyMatrix4(toGun);
+            const inSpan = v.z < z0 && v.z > z1;
+            v.z = mapZ(v.z);
+            v.applyMatrix4(toLocal);
+            pos.setXYZ(i, v.x, v.y, v.z);
+            if (inSpan && nor) {
+              n.fromBufferAttribute(nor, i).applyMatrix3(normalM);
+              n.z /= k;
+              n.applyMatrix3(normalInv).normalize();
+              nor.setXYZ(i, n.x, n.y, n.z);
+            }
+          }
+          pos.needsUpdate = true;
+          if (nor) nor.needsUpdate = true;
+          mesh.geometry.computeBoundingBox();
+          mesh.geometry.computeBoundingSphere();
+        });
+        if (muzzle) muzzle.position.z = mapZ(muzzle.position.z);
+        if (ud.supportHand) ud.supportHand.position.z = mapZ(ud.supportHand.position.z);
+      }
+      const mz = muzzle ? muzzle.position.z : -0.4, my = muzzle ? muzzle.position.y : 0.055;
+      if (look.suppressor) {
+        const { r, len } = look.suppressor;
+        const prof = [[0, mz + 0.012], [r * 0.6, mz + 0.012], [r, mz - 0.004]];
+        for (let z = mz - 0.03; z > mz - len + 0.03; z -= 0.032) prof.push([r, z], [r * 1.03, z - 0.004], [r * 1.03, z - 0.012], [r, z - 0.016]);
+        prof.push([r, mz - len + 0.006], [r * 0.82, mz - len], [0, mz - len]);
+        kit.put(gunGroup, gunLathe(prof, 26), M.blued, 0, my, 0);
+        kit.put(gunGroup, gunTube(r * 0.3, r * 0.3, 0.0012, 14), M.hole, 0, my, mz - len - 0.0008);
+        if (muzzle) muzzle.position.z = mz - len;
+      } else if (look.brake) {
+        if (shape === 0) {
+          // pistol compensator: a block ahead of the slide with two ports cut in the top
+          kit.put(gunGroup, gunBox(0.05, 0.034, 0.032), M.coat, 0, my + 0.004, mz - 0.014);
+          for (const dz of [-0.008, -0.02]) kit.put(gunGroup, gunBox(0.018, 0.0016, 0.006), M.hole, 0, my + 0.0212, mz + dz);
+          kit.put(gunGroup, gunTube(0.0055, 0.0055, 0.0012, 12), M.hole, 0, my, mz - 0.0306);
+          if (muzzle) muzzle.position.z = mz - 0.03;
+        } else {
+          kit.put(gunGroup, gunLathe([[0, mz + 0.004], [0.0135, mz + 0.004], [0.0135, mz - 0.05], [0.011, mz - 0.054], [0, mz - 0.054]], 18), M.steel, 0, my, 0);
+          for (let i = 0; i < 3; i++) for (const sx of [-1, 1]) kit.put(gunGroup, gunBox(0.002, 0.012, 0.006), M.hole, sx * 0.0128, my, mz - 0.012 - i * 0.013);
+          if (muzzle) muzzle.position.z = mz - 0.054;
+        }
+      }
+      if (look.optic === "scope") {
+        const sm = GUN_SCOPE_MOUNT[shape] || GUN_SCOPE_MOUNT[1];
+        const Y = sm.y, zc = sm.z;
+        kit.put(gunGroup, gunLathe([[0, zc - 0.17], [0.023, zc - 0.17], [0.023, zc - 0.178], [0.027, zc - 0.178], [0.027, zc - 0.128], [0.0155, zc - 0.09],
+          [0.0155, zc + 0.08], [0.019, zc + 0.1], [0.021, zc + 0.15], [0.019, zc + 0.16], [0, zc + 0.16]], 28), M.coat, 0, Y, 0);
+        kit.put(gunGroup, gunTube(0.0225, 0.0225, 0.001, 24), M.lens, 0, Y, zc - 0.1785);
+        kit.put(gunGroup, gunTube(0.017, 0.017, 0.001, 24), M.lens, 0, Y, zc + 0.1605);
+        kit.put(gunGroup, gunTube(0.009, 0.009, 0.02, 18), M.coat, 0, Y + 0.022, zc, Math.PI / 2, 0, 0);
+        kit.put(gunGroup, gunPin(0.0085, 0.02, 16), M.coat, 0.024, Y, zc);
+        for (const rz of [zc - 0.05, zc + 0.06]) {
+          kit.put(gunGroup, gunTube(0.0175, 0.0175, 0.016, 22), M.steel, 0, Y, rz);
+          kit.put(gunGroup, gunBox(0.02, Y - 0.095, 0.016), M.steel, 0, (Y + 0.095) / 2 - 0.004, rz);
+        }
+        adsOffset = adsForSight(gunGroup.position, Y, sm.ads);
+      }
+      if (ud.animMag && look.mag) {
+        ud.animMag.scale.set(1, look.mag.y || 1, look.mag.z || 1);
+      }
+      if (look.drum) {
+        const { r, w } = look.drum;
+        let mag = ud.animMag;
+        if (!mag) {
+          // A shotgun has no box magazine to replace: the drum hangs under the receiver.
+          mag = attachMagGroup(gunGroup, root, 0, 0.0, -0.06);
+        } else {
+          for (const c of [...mag.children]) { mag.remove(c); c.geometry?.dispose(); }
+          mag.scale.set(1, 1, 1);
+        }
+        kit.put(mag, gunBox(0.03, 0.05, 0.05), M.coat, 0, -0.02, 0);
+        kit.put(mag, gunPin(r, w, 30), M.coat, 0, -0.04 - r, 0.01);
+        for (const sx of [-1, 1]) {
+          kit.put(mag, gunPin(r * 0.7, 0.004, 26), M.steel, sx * (w / 2 + 0.001), -0.04 - r, 0.01);
+          kit.put(mag, gunPin(r * 0.16, 0.006, 12), M.bright, sx * (w / 2 + 0.003), -0.04 - r, 0.01);
+        }
+        for (let k = 0; k < 10; k++) {
+          const a = k * Math.PI / 5;
+          kit.put(mag, gunBox(w + 0.002, 0.004, 0.003), M.hole, 0, -0.04 - r + Math.cos(a) * r, 0.01 + Math.sin(a) * r, -a, 0, 0);
+        }
+      }
+      if (look.bipod && zone) {
+        const zf = muzzle ? muzzle.position.z + 0.09 : -0.4;
+        const yb = shape === 1 ? 0.02 : 0.0;
+        kit.put(gunGroup, gunBox(0.05, 0.018, 0.03), M.steel, 0, yb, zf);
+        for (const sx of [-1, 1]) {
+          kit.put(gunGroup, gunSegment([sx * 0.02, yb - 0.006, zf], [sx * 0.022, yb - 0.01, zf + 0.25], 0.0058, 0.005), M.coat);
+          kit.put(gunGroup, gunBox(0.012, 0.01, 0.022), M.rubber, sx * 0.022, yb - 0.011, zf + 0.255);
+        }
+      }
+      kit.flush();
+      return adsOffset;
+    }
+
+    /** The hand grip a gun's model was built around: its own, or its family's. */
+    function gripSpecFor(type) {
+      return VIEW_HAND_GRIPS[type] || VIEW_HAND_GRIPS[gunBase(type)];
+    }
+
     function makeWeaponModel(type, opts = {}) {
       const root = new THREE.Group();
       const gunGroup = new THREE.Group();
       let adsOffset = new THREE.Vector3();
       const M = makeGunMaterials();
+      // Guns past the first ten are drawn from their family's model (`shape`) and then given
+      // their own look; one with `ownModel` (the revolver) has a builder of its own below.
+      const def = type >= 10 ? weapons[type] : null;
+      const look = opts.look ?? def?.look ?? {};
+      const shape = def && !def.ownModel ? def.base : type;
+      for (const [k, hex] of Object.entries(look.mats || {})) {
+        if (!M[k]) continue;
+        M[k].color.setHex(hex);
+        if (k === "coat") M.coatDS.color.setHex(hex);
+      }
       const kit = new GunKit();
       const P = (pts, thick, mat, opts, parent = gunGroup, x = 0) => kit.put(parent, gunProfile(pts, thick, opts), mat, x, 0, 0);
       const muzzleAt = (parent, x, y, z) => {
@@ -17253,7 +17734,7 @@
       const stockGrp = new THREE.Group();
       gunGroup.add(stockGrp);
 
-      if (type === 0) {
+      if (shape === 0) {
         // ── Polymer-frame striker pistol ──
         const slideGrp = new THREE.Group();
         gunGroup.add(slideGrp);
@@ -17313,7 +17794,7 @@
         attachEjectPort(gunGroup, root, 0.006, 0.09, -0.035);
         muzzleAt(slideGrp, 0, 0.058, -0.216);
 
-      } else if (type === 1) {
+      } else if (shape === 1) {
         // ── Flat-top carbine: free-float handguard, red-dot, FDE furniture ──
         const BORE = 0.055;
         // upper receiver
@@ -17361,13 +17842,16 @@
         kit.put(gunGroup, gunBox(0.022, 0.01, 0.026), M.coat, 0, 0.1, 0.18);
         kit.put(gunGroup, gunBox(0.022, 0.01, 0.026), M.coat, 0, 0.1, -0.36);
         // red-dot: mount, hollow tube, tinted glass, the dot itself on the sight line
+        // (left off when the gun carries a magnified scope instead: applyGunLook mounts it)
         const SY = 0.135;
+        if (look.optic !== "scope") {
         P([[0.035, 0.094], [0.115, 0.094], [0.11, 0.116, 0.004], [0.04, 0.116, 0.004]], 0.03, M.coat, { bevel: 0.003 });
         kit.put(gunGroup, gunLathe([[0.0175, 0.115], [0.0175, 0.031], [0.0205, 0.03], [0.0215, 0.034], [0.0215, 0.111], [0.0205, 0.115], [0.0175, 0.115]], 28), M.coatDS, 0, SY, 0);
         kit.put(gunGroup, gunPin(0.0085, 0.014), M.coat, 0.027, SY, 0.07);
         kit.put(gunGroup, gunTube(0.0075, 0.0075, 0.016), M.coat, 0, SY + 0.025, 0.07, Math.PI / 2, 0, 0);
         kit.put(gunGroup, gunTube(0.0172, 0.0172, 0.001, 24), M.glass, 0, SY, 0.04);
         kit.put(gunGroup, new THREE.SphereGeometry(0.0009, 8, 6), M.reticle, 0, SY, 0.045);
+        }
         // magazine: curved aluminium body, polymer base
         const mag = attachMagGroup(gunGroup, root, 0, -0.04, 0.022);
         P(gunLocalPts([[-0.028, -0.02], [-0.028, -0.07], [-0.04, -0.13], [-0.058, -0.185, 0.004], [0.014, -0.19, 0.004], [0.03, -0.125], [0.04, -0.07], [0.04, -0.02]], 0.022, -0.04),
@@ -17382,7 +17866,7 @@
         attachEjectPort(gunGroup, root, 0.03, 0.065, 0.07);
         muzzleAt(gunGroup, 0, BORE, -0.525);
 
-      } else if (type === 9) {
+      } else if (shape === 9) {
         // ── AS Val: AK-pattern receiver, integral suppressor, skeleton stock, iron sights ──
         const BORE = 0.055;
         // suppressor: smooth front can, ribbed rear section the support hand holds
@@ -17433,7 +17917,7 @@
         attachEjectPort(gunGroup, root, 0.03, 0.06, 0.1);
         muzzleAt(gunGroup, 0, BORE, -0.56);
 
-      } else if (type === 2) {
+      } else if (shape === 2) {
         // ── Pump-action shotgun: blued steel, walnut stock and forend ──
         const BORE = 0.065;
         P([[-0.085, 0.0, 0.004], [-0.085, 0.084, 0.006], [0.12, 0.084, 0.006], [0.17, 0.068, 0.01], [0.17, 0.012, 0.006], [0.15, 0.0, 0.004]],
@@ -17492,7 +17976,7 @@
         attachEjectPort(gunGroup, root, 0.03, 0.055, 0.025);
         muzzleAt(gunGroup, 0, BORE, -0.566);
 
-      } else if (type === 3) {
+      } else if (shape === 3) {
         // ── Roller-delayed SMG: rounded stamped receiver, hooded front post, drum rear ──
         const BORE = 0.05;
         P([[-0.13, 0.02, 0.004], [-0.13, 0.075, 0.01], [-0.118, 0.086, 0.004], [0.215, 0.086, 0.006], [0.225, 0.076, 0.006], [0.225, 0.02, 0.004]],
@@ -17550,7 +18034,7 @@
         attachEjectPort(gunGroup, root, 0.026, 0.06, 0.06);
         muzzleAt(gunGroup, 0, BORE, -0.385);
 
-      } else if (type === 5) {
+      } else if (shape === 5) {
         // ── Anti-materiel bolt rifle: chassis stock, fluted barrel, brake, big scope ──
         const BORE = 0.07;
         const SY = 0.15; // scope axis: the overlay fades in centred on this line
@@ -17630,9 +18114,64 @@
         adsOffset = adsForSight(gunGroup.position, SY, 0.32);
         attachEjectPort(gunGroup, root, 0.04, 0.08, 0.2);
         muzzleAt(gunGroup, 0, BORE, -0.89);
+
+      } else if (shape === 12) {
+        // ── Double-action .357 revolver: stainless frame, six-shot fluted cylinder, full underlug ──
+        const BORE = 0.066;
+        const CY = 0.052;                      // cylinder axis; the top chamber lines up with the bore
+        // frame with the cylinder window cut through, top strap, and the grip frame behind it
+        P([[0.052, 0.088, 0.004], [-0.066, 0.088, 0.004], [-0.068, 0.03, 0.004], [-0.056, 0.012, 0.004], [0.0, 0.004, 0.004],
+           [0.03, -0.008, 0.004], [0.06, 0.0, 0.006], [0.07, 0.04, 0.008], [0.068, 0.07, 0.006]],
+          0.036, M.bright, { bevel: 0.003, holes: [[[0.034, 0.08], [-0.057, 0.08], [-0.057, 0.022], [0.034, 0.022]]] });
+        // barrel, full-length underlug (ejector shroud) and ventilated top rib
+        kit.put(gunGroup, gunTube(0.0118, 0.0118, 0.16), M.bright, 0, BORE, -0.148);
+        P([[-0.066, 0.06], [-0.228, 0.06], [-0.228, 0.03, 0.006], [-0.066, 0.026]], 0.024, M.bright, { bevel: 0.003 });
+        P([[-0.066, 0.078], [-0.228, 0.078], [-0.228, 0.084, 0.002], [-0.066, 0.086]], 0.016, M.bright, { bevel: 0.002 });
+        for (let i = 0; i < 4; i++) kit.put(gunGroup, gunBox(0.0168, 0.004, 0.012), M.hole, 0, 0.0815, -0.09 - i * 0.034);
+        kit.put(gunGroup, gunLathe([[0.0085, -0.2295], [0.0122, -0.2295], [0.0122, -0.226], [0.0085, -0.226]]), M.steel, 0, BORE, 0);
+        disc(gunGroup, M.hole, 0.0072, 0, BORE, -0.2302);
+        // sights: ramp front blade with a red insert, adjustable rear notch on the top strap
+        const SY = 0.1;
+        P([[-0.224, 0.085], [-0.2, 0.085], [-0.212, SY], [-0.222, SY]], 0.006, M.bright, { bevel: 0.001 });
+        kit.put(gunGroup, gunBox(0.0062, 0.006, 0.004), M.reticle, 0, SY - 0.004, -0.214);
+        for (const sx of [-1, 1]) kit.put(gunGroup, gunBox(0.011, 0.012, 0.016), M.blued, sx * 0.009, SY - 0.006, 0.036);
+        // hammer with checkered spur, cylinder release latch
+        P([[0.05, 0.06], [0.068, 0.066], [0.09, 0.104, 0.004], [0.078, 0.108, 0.004], [0.056, 0.088]], 0.012, M.steel, { bevel: 0.002 });
+        kit.put(gunGroup, gunBox(0.004, 0.008, 0.016), M.steel, -0.019, 0.07, 0.04);
+        // trigger guard and trigger
+        P([[0.002, 0.004], [0.062, 0.002], [0.064, -0.03, 0.01], [0.02, -0.042, 0.012], [-0.006, -0.02, 0.006]], 0.014, M.bright,
+          { bevel: 0.002, holes: [[[0.008, -0.002], [0.054, -0.003], [0.054, -0.026, 0.008], [0.022, -0.034, 0.008], [0.004, -0.016, 0.004]]] });
+        P([[0.024, -0.002], [0.03, -0.014, 0.003], [0.026, -0.027, 0.003], [0.032, -0.028], [0.038, -0.014, 0.003], [0.035, -0.002]], 0.006, M.steel, { bevel: 0.0015, r: 0.001 });
+        // walnut grip with finger grooves
+        P([[0.05, 0.004], [0.08, 0.004, 0.006], [0.122, -0.11, 0.012], [0.118, -0.142, 0.012], [0.08, -0.146, 0.01], [0.064, -0.112, 0.006],
+           [0.058, -0.084, 0.008], [0.06, -0.06, 0.008], [0.052, -0.035, 0.008], [0.044, -0.01]], 0.04, M.wood, { bevel: 0.007, seg: 5 });
+        // the cylinder turns: fluted body, six chamber mouths, six brass rims at the back
+        const cyl = new THREE.Group();
+        cyl.position.set(0, CY, 0);
+        gunGroup.add(cyl);
+        root.userData.animCylinder = cyl;
+        root.userData.cylinderBase = cyl.position.clone();
+        kit.put(cyl, gunLathe([[0, -0.056], [0.024, -0.056], [0.0262, -0.052], [0.0262, 0.028], [0.024, 0.032], [0, 0.032]], 30), M.blued, 0, 0, 0);
+        for (let k = 0; k < 6; k++) {
+          const a = k * Math.PI / 3, b = a + Math.PI / 6;
+          kit.put(cyl, gunBox(0.006, 0.004, 0.05), M.hole, Math.sin(b) * 0.0254, Math.cos(b) * 0.0254, -0.016, 0, 0, -b);
+          disc(cyl, M.hole, 0.0058, Math.sin(a) * 0.0142, Math.cos(a) * 0.0142, -0.0568);
+          kit.put(cyl, gunTube(0.0066, 0.0066, 0.002, 12), M.brass, Math.sin(a) * 0.0142, Math.cos(a) * 0.0142, 0.0332);
+        }
+        kit.put(cyl, gunTube(0.004, 0.004, 0.02, 10), M.steel, 0, 0, -0.068);
+
+        gunGroup.position.set(0.26, -0.22, -0.72);
+        attachViewHandGrips(gunGroup, root, VIEW_HAND_GRIPS[12]);
+        if (!opts.noHands) {
+          attachViewArmsOnGrips(root);
+          attachSupportHand(gunGroup, root, -.006, -.1, .07, .027, [-.42, -.42, .12], true);
+        }
+        adsOffset = adsForSight(gunGroup.position, SY, 0.26);
+        muzzleAt(gunGroup, 0, BORE, -0.232);
       }
 
       kit.flush();
+      if (def && def.look) adsOffset = applyGunLook(root, gunGroup, stockGrp, M, look, shape, adsOffset);
       root.add(gunGroup);
       root.userData.gun = gunGroup;
       root.userData.basePos = gunGroup.position.clone();
@@ -18143,6 +18682,7 @@
       makeKnifeModel(),
       makeDevGunModel(),
       makeWeaponModel(9),
+      ...weapons.slice(10).map((_, i) => makeWeaponModel(10 + i)),
     ];
 
     // First-person materials still respond to room lighting. Exclude the camera-mounted
@@ -18210,7 +18750,7 @@
         const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 50);
         // Spin (radians about Y, then roll about the view axis) that lays each item out like a shelf shot.
         const POSE = { 4: { y: 1.13, roll: -0.24, tilt: 0.13 }, 7: { y: 0, roll: 0.45 } };
-        for (const widx of [0, 1, 2, 3, 4, 5, 6, 7, 9]) {
+        for (const widx of weapons.map((_, i) => i).filter((i) => i !== 8)) {
           let model = null;
           try {
             if (widx === 4) model = makeMedpackCase().pack;
@@ -18312,20 +18852,27 @@
 
     function startWeaponFireAnim() {
       broadcastPlayerAction("fire");
-      const wi = state.weaponIndex;
+      const wi = gunBase(state.weaponIndex);
+      const w = weapon();
       state.viewShotAt = performance.now();
-      if (wi === 0) {
+      if (w.action === "revolver") {
+        // Double action: the hammer falls and the cylinder turns one chamber.
+        state.cylinderTurns = (state.cylinderTurns || 0) + 1;
+        state.weaponAction = "revolver";
+        state.weaponActionDur = 160;
+      } else if (wi === 0) {
         state.weaponAction = "slide";
-        state.weaponActionDur = 120;
+        state.weaponActionDur = Math.min(120, w.fireDelay * 0.9);
       } else if (wi === 1 || wi === 3 || wi === 9) {
         state.weaponAction = "auto";
-        state.weaponActionDur = 130;
+        state.weaponActionDur = Math.min(130, w.fireDelay * 1.4);
       } else if (wi === 2) {
-        state.weaponAction = "pump";
-        state.weaponActionDur = 580;
+        // A pump gun is racked by hand; a gas or blowback shotgun cycles itself.
+        state.weaponAction = w.action === "pump" ? "pump" : "auto";
+        state.weaponActionDur = w.action === "pump" ? 580 : Math.min(150, w.fireDelay * 0.8);
       } else if (wi === 5) {
-        state.weaponAction = "bolt";
-        state.weaponActionDur = 720;
+        state.weaponAction = w.action === "bolt" ? "bolt" : "auto";
+        state.weaponActionDur = w.action === "bolt" ? Math.min(720, w.fireDelay * 0.7) : Math.min(160, w.fireDelay * 0.6);
       } else return;
       state.weaponActionStart = state.viewShotAt;
     }
@@ -18369,8 +18916,19 @@
     }
 
     function maybeEjectShellCasing() {
-      const wi = state.weaponIndex;
-      if (wi !== 1 && wi !== 2 && wi !== 3) return;
+      const wi = gunBase(state.weaponIndex);
+      const w = weapon();
+      // A revolver keeps its empties in the cylinder; a bolt gun throws its case when the bolt
+      // is worked (the bolt animation), and every self-loading gun throws one per shot.
+      if (w.action === "revolver" || !(wi === 0 || wi === 1 || wi === 2 || wi === 3 || wi === 5 || wi === 9)) return;
+      if (w.action === "pump" || w.action === "bolt") {
+        setTimeout(() => { if (weapon() === w) ejectShellCasingNow(wi); }, w.action === "pump" ? 260 : 380);
+        return;
+      }
+      ejectShellCasingNow(wi);
+    }
+
+    function ejectShellCasingNow(wi) {
 
       getEjectPortWorld(_shellEjectPos);
 
@@ -18390,8 +18948,9 @@
         .addScaledVector(back, 0.45 + Math.random() * 0.25);
 
       const isShotgun = wi === 2;
-      const shellLen = isShotgun ? 0.052 : 0.038;
-      const shellRad = isShotgun ? 0.014 : 0.01;
+      const big = wi === 5;
+      const shellLen = isShotgun ? 0.052 : big ? 0.06 : wi === 0 ? 0.03 : 0.038;
+      const shellRad = isShotgun ? 0.014 : big ? 0.012 : 0.01;
       const geom = new THREE.CylinderGeometry(shellRad, shellRad * 1.12, shellLen, 8);
       const mat = new THREE.MeshStandardMaterial({
         color: SHELL_COLOR_BRASS,
@@ -18515,7 +19074,7 @@
 
         const load = reloadPhase(rp, .13, .88);
         if (ud.animReloadShell && load > 0 && load < 1) {
-          const count = Math.max(1, weapon().magSize - state.reloadStartAmmo);
+          const count = Math.max(1, state.reloadCount || weapon().magSize - state.reloadStartAmmo);
           const progress = (load * count) % 1;
           const lift = THREE.MathUtils.smoothstep(progress, .07, .51);
           const seat = THREE.MathUtils.smoothstep(progress, .49, .81);
@@ -18553,7 +19112,7 @@
     /** View-model weapon parts: slide / bolt / pump / mag + kick. */
     function applyWeaponHandsAnim(activeWeapon, reloadProgress) {
       const ud = activeWeapon.userData;
-      const wi = state.weaponIndex;
+      const wi = gunBase(state.weaponIndex);
       if (ud.animSlide) {
         ud.animSlide.position.set(0, 0, 0);
         ud.animSlide.rotation.set(0, 0, 0);
@@ -18593,7 +19152,28 @@
       if (wi === 0) {
         let slideBack = 0;
         if (act === "slide") slideBack = .032 * Math.sin(Math.PI * Math.pow(t, .51));
+        // The last round locks the slide back on the empty magazine; a reload from empty
+        // drops it on the slide stop once the fresh magazine is seated.
+        const wNow = weapon();
+        if (wNow.chamber && wNow.ammo <= 0 && !state.reloading) slideBack = .032;
+        if (ud.animSlide && state.reloading && state.reloadStartAmmo <= 0) {
+          ud.animSlide.position.z = .032 * (1 - THREE.MathUtils.smoothstep(rp, .8, .86));
+        }
         if (ud.animSlide && !state.reloading) ud.animSlide.position.z = slideBack;
+        if (ud.animCylinder) {
+          // Double action: each pull turns the cylinder one chamber (60°) as the hammer rises.
+          const turn = (state.cylinderTurns || 0) - (act === "revolver" ? 1 - THREE.MathUtils.smoothstep(t, 0, .6) : 0);
+          const cyl = ud.animCylinder, home = ud.cylinderBase;
+          // Reloading: the crane swings the cylinder out to the left, the empties are punched
+          // out, a speed-loader goes in, and it swings home.
+          const out = state.reloading ? THREE.MathUtils.smoothstep(rp, .06, .2) * (1 - THREE.MathUtils.smoothstep(rp, .82, .94)) : 0;
+          cyl.position.set(home.x - .042 * out, home.y - .022 * out, home.z);
+          cyl.rotation.set(0, 0, turn * Math.PI / 3 + out * .5);
+          if (state.reloading) {
+            reloadHandTarget(ud, cyl.position.x - .02, cyl.position.y - .03, cyl.position.z + .03,
+              THREE.MathUtils.smoothstep(rp, .2, .32) * (1 - THREE.MathUtils.smoothstep(rp, .72, .84)), -.6, .2, -.2);
+          }
+        }
         if (act === "pistolDraw") {
           const rise = THREE.MathUtils.smoothstep(t, .02, .69);
           const level = THREE.MathUtils.smoothstep(t, .18, .88);
@@ -18867,6 +19447,8 @@
       weaponModels.forEach((w, i) => {
         w.visible = i === index;
       });
+      const onKeys = (i) => gameSettings.weaponSlotOrder.includes(i) || i === LOADOUT_HIDDEN;
+      if (!activeLoadout && (!onKeys(prev) || !onKeys(state.weaponIndex))) { try { _buildInvBar(); } catch (_) {} }
       function playDrawSound() {
         if (!drawSoundBuffer) { void ensureDrawSoundBuffer(); return; }
         if (audioCtx.state === "suspended") void audioCtx.resume();
@@ -18880,6 +19462,10 @@
       }
 
       // ── Weapon draw animations (out of holster / sling / pack) ──────────
+      // Keyed by family, so every pistol draws like a pistol and every rifle like a rifle.
+      const fam = gunBase(state.weaponIndex);
+      const changed = prev !== state.weaponIndex;
+      state.burstLeft = 0;   // a burst never carries over to the next gun; the fire mode stays per gun
       if (state.weaponIndex === 7 && prev !== 7) {
         state.weaponAction = "knifeDraw";
         state.weaponActionDur = 370;
@@ -18891,13 +19477,13 @@
         playKnifeSwingSound(0.46, 0.32);
         state.knifeComboIdx = 0;
       }
-      if (state.weaponIndex === 0 && prev !== 0) {
+      if (fam === 0 && changed) {
         state.weaponAction = "pistolDraw";
         state.weaponActionDur = 340;
         state.weaponActionStart = performance.now();
         playDrawSound();
       }
-      if (state.weaponIndex === 2 && prev !== 2) {
+      if (fam === 2 && changed) {
         state.weaponAction = "shotgunDraw";
         state.weaponActionDur = 530;
         state.weaponActionStart = performance.now();
@@ -18916,19 +19502,19 @@
           try { bsDraw.start(0, SHOTGUN_DRAW_OFFSET, SHOTGUN_DRAW_DUR); } catch (_) {}
         }
       }
-      if ((state.weaponIndex === 1 || state.weaponIndex === 9) && prev !== state.weaponIndex) {
+      if ((fam === 1 || fam === 9) && changed) {
         state.weaponAction = "arDraw";
         state.weaponActionDur = 480;
         state.weaponActionStart = performance.now();
         playDrawSound();
       }
-      if (state.weaponIndex === 3 && prev !== 3) {
+      if (fam === 3 && changed) {
         state.weaponAction = "smgDraw";
         state.weaponActionDur = 380;
         state.weaponActionStart = performance.now();
         playDrawSound();
       }
-      if (state.weaponIndex === 5 && prev !== 5) {
+      if (fam === 5 && changed) {
         state.weaponAction = "amrDraw";
         state.weaponActionDur = 750;
         state.weaponActionStart = performance.now();
@@ -18954,19 +19540,69 @@
       updateHud();
     }
 
+    /** Selector switch: step to the gun's next fire mode (semi → burst → auto, as the gun has them). */
+    function cycleFireMode() {
+      const w = weapon();
+      if (!w || !isCarriedGun(state.weaponIndex) || !w.modes || w.modes.length < 2) {
+        if (w && isCarriedGun(state.weaponIndex)) playHudDenySound();
+        return;
+      }
+      const i = w.modes.indexOf(w.mode);
+      w.mode = w.modes[(i + 1) % w.modes.length];
+      state.burstLeft = 0;
+      playSelectorClick();
+      updateHud();
+    }
+
+    /** A short metallic tick: the selector lever detent. */
+    function playSelectorClick(level = 0.22, hz = 2600) {
+      if (!audioCtx || !audioSfx) return;
+      if (audioCtx.state === "suspended") void audioCtx.resume();
+      const t = audioCtx.currentTime;
+      const src = audioCtx.createBufferSource();
+      src.buffer = getGunNoiseBuffer(0.03);
+      const bp = audioCtx.createBiquadFilter();
+      bp.type = "bandpass"; bp.frequency.value = hz; bp.Q.value = 6;
+      const g = audioCtx.createGain();
+      g.gain.setValueAtTime(level, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.028);
+      src.connect(bp); bp.connect(g); g.connect(audioSfx);
+      try { src.start(t); src.stop(t + 0.035); } catch (_) {}
+    }
+    /** Hammer or striker falling on an empty chamber. */
+    function playDryFireClick() { playSelectorClick(0.3, 1700); }
+
     function startReload() {
       if (state.weaponIndex === 4 || state.weaponIndex === 7 || state.weaponIndex === 8) return;
       const w = weapon();
       if (state.reloading) return;
-      if (w.ammo >= w.magSize) return;
+      // A chambered round stays where it is through a magazine change, so a closed-bolt gun
+      // that still has one tops up to magazine + 1; a gun run dry gets the magazine only.
+      const target = gunCapacity(w, w.ammo > 0);
+      if (w.ammo >= target) return;
       state.reloading = true;
       state.ads = false;
+      state.burstLeft = 0;
       state.reloadStartAmmo = w.ammo;
+      state.reloadTarget = target;
       // Vests slow every hand action: reloads, med-kit use, strapping the harness on.
       state.reloadStartMs = performance.now();
       broadcastPlayerAction("reload");
       if (w.ammo <= 0) tutDone("reload");
-      state.reloadEnd = state.reloadStartMs + w.reloadTime * getDartSlowReloadMult() * myVest().actionMul;
+      const slow = getDartSlowReloadMult() * myVest().actionMul;
+      let ms;
+      if (w.shellReload) {
+        // Tube magazine: one shell at a time, plus racking a round in when it was run dry
+        // (an empty gun takes one more shell, through the ejection port, and a stroke of the action).
+        state.reloadCount = target - w.ammo;
+        ms = w.shellReload.open + w.shellReload.per * state.reloadCount + (w.ammo <= 0 && w.chamber ? 260 : 0);
+      } else {
+        state.reloadCount = 0;
+        // Run dry, a closed-bolt gun also has to be charged: slide released, bolt dropped, handle pulled.
+        ms = w.ammo <= 0 && w.reloadEmpty ? w.reloadEmpty : w.reloadTime;
+      }
+      state.reloadTotal = ms * slow;
+      state.reloadEnd = state.reloadStartMs + state.reloadTotal;
       playReloadSound();
       updateHud();
     }
@@ -19033,6 +19669,7 @@
         trySelectWeapon(8);
       }
       if (isAction(e, "reload")) startReload();
+      if (isAction(e, "fireMode") && !e.repeat) cycleFireMode();
 
       if (isAction(e, "dash") && started && !paused && player.health > 0 && gameWorldReady && menuEl.style.display === "none" && !chatOpen && !settingsModalOpen && !isMedKitHoldHealing()) {
         const nowC = performance.now();
@@ -21090,7 +21727,12 @@
       }
     }
 
-    function tryShoot() {
+    /**
+     * One trigger pull (`held` false), or the trigger still held / a burst still running
+     * (`held` true, from the frame loop). Semi fires once per pull; burst fires `w.burst`
+     * rounds per pull at the cyclic rate and then waits `burstDelay`; auto fires while held.
+     */
+    function tryShoot(held = false) {
       if (!controlsInputReady()) return;
       if (state.weaponIndex === LOADOUT_HIDDEN && !hasDevWeaponAccess()) {
         setWeapon(0);
@@ -21121,12 +21763,30 @@
         return;
       }
 
+      // A tube-fed gun can be fired mid-reload with what is already in it: the trigger stops
+      // the loading (the round in the chamber is fired, the next shell is not fetched).
+      if (state.reloading && w.shellReload && w.ammo > 0 && !held) {
+        state.reloading = false;
+        state.reloadEnd = 0;
+      }
       if (state.reloading) return;
       if (w.ammo <= 0) {
+        state.burstLeft = 0;
+        if (!held) playDryFireClick();
         startReload();
         return;
       }
+      const mode = w.mode || "semi";
+      if (held && mode !== "auto" && !(state.burstLeft > 0)) return;
       if (now - state.lastShot < w.fireDelay) return;
+      if (mode === "burst") {
+        if (!held) {
+          if (state.burstLeft > 0) return;   // a burst is already on its way
+          if (now - state.lastShot < (w.burstDelay ?? w.fireDelay * 3)) return;
+          state.burstLeft = w.burst || 3;
+        }
+        state.burstLeft--;
+      }
 
       state.lastShot = now;
       if (state.weaponIndex !== 8) w.ammo -= 1;
@@ -21196,19 +21856,20 @@
         state.adsFiredWhileScoping = true;
       }
 
-      if (state.weaponIndex === 0) {
+      const fam = gunBase(state.weaponIndex);
+      if (fam === 0) {
         spreadMultiplier = THREE.MathUtils.lerp(3.1, 0.4, adsAccuracy);
         recoilMultiplier = THREE.MathUtils.lerp(1.0, 0.75, adsAccuracy);
-      } else if (state.weaponIndex === 1) {
+      } else if (fam === 1) {
         spreadMultiplier = THREE.MathUtils.lerp(2.95, 0.5, adsAccuracy);
         recoilMultiplier = THREE.MathUtils.lerp(1.0, 0.70, adsAccuracy);
-      } else if (state.weaponIndex === 2) {
+      } else if (fam === 2) {
         spreadMultiplier = THREE.MathUtils.lerp(2.7, 1.5, adsAccuracy);
         recoilMultiplier = THREE.MathUtils.lerp(1.0, 0.90, adsAccuracy);
-      } else if (state.weaponIndex === 3) {
+      } else if (fam === 3) {
         spreadMultiplier = THREE.MathUtils.lerp(1.0, 0.5, adsAccuracy);
         recoilMultiplier = 0.90;
-      } else if (state.weaponIndex === 5) {
+      } else if (fam === 5) {
         // AMR: scope visually snaps in at adsReadyThr (weapon hides + scope overlay full).
         const adsReady = shootingAds && state.adsProgress >= adsReadyThr;
         spreadMultiplier = adsReady ? 0 : THREE.MathUtils.lerp(3.65, 0.62, adsAccuracy * 0.55);
@@ -21229,7 +21890,7 @@
       if (state.enemies.some((e) => e.alive && e.aware)) tutDone("fire");
       alertZombiesToNoise(
         player.position.x, player.position.z,
-        state.weaponIndex === 9 ? GUNSHOT_HEAR_RADIUS_SUPPRESSED : GUNSHOT_HEAR_RADIUS
+        w.suppressed ? GUNSHOT_HEAR_RADIUS_SUPPRESSED : GUNSHOT_HEAR_RADIUS
       );
       startWeaponFireAnim();
       maybeEjectShellCasing();
@@ -21248,7 +21909,7 @@
         // Without adsSpreadMul the floor is 1.0 — ADS only cancels the hip penalty.
         const adsPenalty = THREE.MathUtils.lerp(1.8, (w.adsSpreadMul ?? 1.0), adsAccuracy);
         let totalSpread;
-        if (state.weaponIndex === 5) {
+        if (fam === 5) {
           const adsReady = shootingAds && state.adsProgress >= adsReadyThr;
           if (adsReady) {
             totalSpread = 0;
@@ -21266,7 +21927,7 @@
           totalSpread =
             (w.spreadBase + state.spreadBloom) * spreadMultiplier * movingPenalty * adsPenalty;
         }
-        if (w.pellets === 1) totalSpread = Math.min(totalSpread, state.weaponIndex === 5 ? 0.028 : 0.065);
+        if (w.pellets === 1) totalSpread = Math.min(totalSpread, fam === 5 ? 0.028 : 0.065);
         const dir = getWeaponDirection(totalSpread);
         const rayOrigin = camera.position;
         const directRay = new THREE.Raycaster(rayOrigin, dir, 0.02, 160);
@@ -21287,7 +21948,7 @@
           .sort((a, b) => a.distance - b.distance)[0] || null;
         const wallDist = obstacleHit ? obstacleHit.distance : Infinity;
         // Bullet splash size by weapon: a heavier round throws more water.
-        const waterSplash = WATER_SPLASH_BY_WEAPON[w?.name] ?? .6;
+        const waterSplash = waterSplashFor(w);
 
 
         let bestEnemy = null;
@@ -21346,6 +22007,9 @@
         const projDist = bestProjIdx >= 0 ? bestProjT : Infinity;
         const showcaseHit = isTrainingMap(CURRENT_MAP) ? hitAnimationShowcase(ray) : null;
         const closestDist = Math.min(enemyDist, rpDist, wallDist, projDist, showcaseHit?.distance ?? Infinity);
+        // Past its effective range a round has slowed and a shot pattern has opened: less damage.
+        const dmul = gunFalloff(w, closestDist);
+        const wd = dmul === 1 ? w : { ...w, damageHead: w.damageHead * dmul, damageBody: w.damageBody * dmul, damageLegs: w.damageLegs * dmul };
         const liquid = pvpWaterMirrors.length && waterShot(pvpWaterMirrors, ray.ray.origin, ray.ray.direction,
           Math.min(closestDist, ray.far), waterSplash, Date.now() / 1000);
         if (liquid && liquid.stop < Math.min(closestDist, ray.far)) {
@@ -21388,10 +22052,10 @@
           if (bestEnemy.trainingDummy) {
             registerTrainingHit(bestEnemyZone);
             if (MULTIPLAYER && TRAINING_COOP && !ZOMBIE_AUTHORITY) {
-              socket.emit("zombieDamaged", { ei: state.enemies.indexOf(bestEnemy), zone: bestEnemyZone, weaponIndex: state.weaponIndex });
+              socket.emit("zombieDamaged", { ei: state.enemies.indexOf(bestEnemy), zone: bestEnemyZone, weaponIndex: state.weaponIndex, dmul });
               continue;
             }
-            const downed = damageTrainingDummy(bestEnemy, bestEnemyZone, w, bp);
+            const downed = damageTrainingDummy(bestEnemy, bestEnemyZone, wd, bp);
             if (downed) triggerHitFeedback(true, bestEnemyZone === "head");
             updateHud();
             continue;
@@ -21400,7 +22064,7 @@
           const coopArena = MULTIPLAYER && ARENA_COOP && (isArenaLikeMap(CURRENT_MAP) || isBossArenaMap(CURRENT_MAP));
           if (coopArena && !ZOMBIE_AUTHORITY) {
             const ei = bestEnemy.netIndex ?? state.enemies.indexOf(bestEnemy);
-            applyDamage(bestEnemy, bestEnemyZone, w);
+            applyDamage(bestEnemy, bestEnemyZone, wd);
             drawEnemyHp(bestEnemy);
             if (bestEnemy.hp <= 0 && bestEnemy.alive) {
               bestEnemy.alive = false;
@@ -21421,9 +22085,10 @@
               ei,
               zone: bestEnemyZone,
               weaponIndex: state.weaponIndex,
+              dmul,
             });
           } else {
-            applyDamage(bestEnemy, bestEnemyZone, w);
+            applyDamage(bestEnemy, bestEnemyZone, wd);
             if (bestEnemy.hp <= 0 && bestEnemy.alive) {
               bestEnemy.alive = false;
               bestEnemy.respawnTimer = zombieRespawnDelay();
@@ -21443,9 +22108,9 @@
           createBlood(bp);
           createPortalAwareShotTrail(muzzleStart, bp, w.color, portalPath);
           emitPortalAwareShot(muzzleStart, bp, w.color, "blood", {}, portalPath);
-          let dmg = w.damageBody;
-          if (bestRpZone === "head") dmg = w.damageHead;
-          else if (bestRpZone === "leg") dmg = w.damageLegs;
+          let dmg = wd.damageBody;
+          if (bestRpZone === "head") dmg = wd.damageHead;
+          else if (bestRpZone === "leg") dmg = wd.damageLegs;
           if (liquid) dmg = Math.max(1, Math.round(dmg * liquid.factor));
           // Raw damage goes on the wire. Pricing it here (v18) could never work: the relay
           // forwards ONLY id/x/y/z/yaw/name/weapon from `move` and drops every custom field,
@@ -21612,7 +22277,8 @@
       motion.sidestep = dampScalar(motion.sidestep, THREE.MathUtils.clamp(sideSpeed, -1, 1), dt, 12);
       const speed = Math.hypot(state.velX, state.velZ);
       const stride = player.onGround ? Math.min(1, speed / player.speed) : 0;
-      const weight = state.weaponIndex === 2 || state.weaponIndex === 5 ? 1.28 : state.weaponIndex === 0 ? .84 : 1;
+      const famW = gunBase(state.weaponIndex);
+      const weight = weapon().heavy ? 1.4 : famW === 2 || famW === 5 ? 1.28 : famW === 0 ? .84 : 1;
       motion.weight = dampScalar(motion.weight, stride, dt, 7);
       const phase = state.walkPhase;
       const breath = Math.sin(t * 1.61) + .21 * Math.sin(t * 3.22 + .65);
@@ -21635,10 +22301,10 @@
       let reloadProgress = 0;
 
       if (state.reloading) {
-        const total = weapon().reloadTime;
+        const total = state.reloadTotal || weapon().reloadTime;
         const remaining = state.reloadEnd - performance.now();
         reloadProgress = THREE.MathUtils.clamp(1 - remaining / total, 0, 1);
-        const wm = getWeaponReloadMotion(state.weaponIndex, reloadProgress);
+        const wm = getWeaponReloadMotion(gunBase(state.weaponIndex), reloadProgress);
         reloadRotX = wm.reloadRotX;
         reloadRotY = wm.reloadRotY;
         reloadRotZ = wm.reloadRotZ;
@@ -21693,20 +22359,20 @@
       gun.rotation.z = viewAnim.rotZ * aimWeight;
          
       const hideCrosshair =
-        (viewMode === 0 && usingAds && state.weaponIndex !== 1 && state.weaponIndex !== 8) || state.weaponIndex === 4;
+        (viewMode === 0 && usingAds && !(gunBase(state.weaponIndex) === 1 && !gunScoped(state.weaponIndex)) && state.weaponIndex !== 8) || state.weaponIndex === 4;
       crosshairEl.classList.toggle("hidden", hideCrosshair);
       if (medKitReticleEl) {
         medKitReticleEl.classList.toggle("hidden", state.weaponIndex !== 4);
       }
       if (amrScopeOverlayEl) {
-        const scopeOn = state.weaponIndex === 5 && usingAds && viewMode === 0;
+        const scopeOn = gunScoped(state.weaponIndex) && usingAds && viewMode === 0;
         const scopeOp = scopeOn
           ? THREE.MathUtils.clamp((state.adsProgress - 0.32) / 0.58, 0, 1)
           : 0;
         amrScopeOverlayEl.style.opacity = String(scopeOp);
         amrScopeOverlayEl.setAttribute("aria-hidden", scopeOp < 0.04 ? "true" : "false");
       }
-      if (state.weaponIndex === 5 && activeWeapon) {
+      if (gunScoped(state.weaponIndex) && activeWeapon) {
         activeWeapon.visible = state.adsProgress < 0.94;
       }
 
@@ -21766,9 +22432,17 @@
       const w = weapon();
       updateRecoilRecovery(dt);
 
+      if (state.reloading && w.shellReload) {
+        // Shells count as they go in, so a reload cut short by the trigger keeps what was loaded.
+        const per = w.shellReload.per * (state.reloadTotal / Math.max(1, w.shellReload.open + w.shellReload.per * state.reloadCount
+          + (state.reloadStartAmmo <= 0 && w.chamber ? 260 : 0)));
+        const loaded = Math.floor((performance.now() - state.reloadStartMs - w.shellReload.open * (per / w.shellReload.per)) / per);
+        const ammo = Math.min(state.reloadTarget, state.reloadStartAmmo + Math.max(0, loaded));
+        if (ammo !== w.ammo) { w.ammo = ammo; updateHud(); }
+      }
       if (state.reloading && performance.now() >= state.reloadEnd) {
         state.reloading = false;
-        w.ammo = w.magSize;
+        w.ammo = state.reloadTarget ?? gunCapacity(w, false);
         updateHud();
       }
       // An empty magazine reloads straight away, not on the next trigger pull. Switching weapons
@@ -26408,14 +27082,11 @@
         updateHud();
       }
 
-      if (
-        player.health > 0 &&
-        !paused &&
-        state.weaponIndex !== 4 &&
-        weapon().auto &&
-        (state.mouseDown || (keys.v && canFireWithoutMouse()))
-      ) {
-        tryShoot();
+      // Held trigger on a gun set to auto, or the rest of a burst already under way (a burst
+      // finishes even if the trigger is let go, as a burst-limited trigger group does).
+      if (player.health > 0 && !paused && state.weaponIndex !== 4) {
+        if (state.burstLeft > 0) tryShoot(true);
+        else if (weapon().mode === "auto" && (state.mouseDown || (keys.v && canFireWithoutMouse()))) tryShoot(true);
       }
 
       const renderStart = frameDiagnostics ? performance.now() : 0;
@@ -26696,7 +27367,7 @@
       deathAnimStartedAt = null;
 
       for (const w of weapons) {
-        w.ammo = w.magSize;
+        w.ammo = gunCapacity(w);   // spawn loaded: a full magazine and, where the gun has one, a round chambered
       }
       resetMedKitChargeState();
 
@@ -27014,7 +27685,7 @@
         const w = weapons[widx];
         stats.textContent = widx === LOADOUT_HIDDEN
           ? "Verified developer · bonus Crossfire slot · wall piercing"
-          : `${w.magSize} ${tr("loadoutRounds", "rounds")} · ${(w.reloadTime / 1000).toFixed(2)}s ${tr("loadoutReload", "reload")}`;
+          : gunCardStats(w);
         card.append(cnv, nm, stats);
         card.addEventListener("click", () => toggleLoadoutGun(widx));
         grid.appendChild(card);
@@ -28084,6 +28755,14 @@
         /** What the world-detail pass rounded and refined at the last map load (js/world-detail.js). */
         get detail() { return lastDetailStats; },
         get coplanarFix() { return lastCoplanarStats; },
+        // Guns: the table, their view models, and the trigger, selector and reload by hand.
+        get weapons() { return weapons; },
+        get weaponModels() { return weaponModels; },
+        get weaponIcons() { return weaponIconCache; },
+        setWeapon: (i) => setWeapon(i),
+        shoot: (held = false) => tryShoot(held),
+        reload: () => startReload(),
+        fireMode: () => cycleFireMode(),
         coplanar(on = true) { coplanarSwitch.on = !!on; return on; },
         mazeLight(on = true) { getMazeLightOcc().setEnabled(on); return on; },
         relief(on) { reliefSwitch.value = on ? 1 : 0; },

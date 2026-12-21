@@ -2125,6 +2125,16 @@ const BTN_EXTRAS_ID = { btnResume: "LANJUTKAN", btnRestart: "MULAI ULANG", btnQu
 const V96_EN = {
   weaponPistol: "Pistol", weaponAR: "AR", weaponShotgun: "Shotgun", weaponSMG: "SMG", weaponMedKit: "Med Kit", weaponAMR: "Anti-Materiel Rifle", weaponDart: "Dart", weaponKnife: "Knife",
     weaponAsVal: "AS Val", weaponDev: "???",
+    weaponServicePistol: "Service Pistol", weaponMachinePistol: "Machine Pistol", weaponRevolver: "Magnum Revolver",
+    weaponHeavyPistol: "Heavy Pistol", weaponBattleRifle: "Battle Rifle", weaponBurstCarbine: "Burst Carbine",
+    weaponMarksman: "Marksman Rifle", weaponLMG: "LMG", weaponCompactCarbine: "Compact Carbine", weaponPDW: "PDW",
+    weaponSuppressedSMG: "Suppressed SMG", weaponRapidSMG: "Rapid SMG", weaponAutoShotgun: "Auto Shotgun",
+    weaponDrumShotgun: "Drum Shotgun", weaponBoltRifle: "Bolt-Action Rifle", weaponSemiSniper: "Semi-Auto Sniper",
+    weaponVSS: "VSS Marksman",
+    hudModeBurst: "BURST", hudModeBolt: "BOLT", fireModeHint: "B · fire mode", loadoutChamber: "+1 chambered",
+    loadoutShell: "shell", hbArmouryHint: "Tap a key slot, then a gun below to put it there. The mouse wheel reaches every gun in Training.",
+    hbArmouryPick: "Pick a gun for key {k}. The mouse wheel reaches every gun in Training.",
+    loadoutRangeShort: "close range", loadoutRangeMid: "mid range", loadoutRangeLong: "long range",
   mapArena: "Zombie Arena", mapBossArena: "BOSS FIGHT — Boss", mapPvpClassic: "PVP — Classic", mapPvpGrid: "PVP — Grid", hudBrightDuel: "Bright duel map — flashlight stays off",
   musicByPrefix: "Music by ", musicAuthor: "JimmyQrg", chooseModeToPlay: "CHOOSE A MODE TO PLAY",
   gfxQualityLabel: "Quality", gfxQualityPill: "performance / fidelity", gfxQualityHint: "Adjusts render resolution, texture filtering, and shadow fidelity. Visibility, aiming, lighting, fog, and gameplay stay identical.",
@@ -2135,16 +2145,25 @@ const V96_EN = {
   pvpTagFoundry: "Ironworks · furnace, cast house, slag bank", pvpTagStation: "Habitat ring · park, terraces, sector doors", pvpTagRuins: "Jungle valley · river, pyramid, ball court", pvpTagTown: "Desert valley · town, mine, the 12:40 train",
   gfxPostLabel: "Post-processing", gfxPostHint: "Lighting, lens effects, and color grading. World effects run on Regular quality and above. Damage and Speed Weak effects work on every tier.",
   gfxTextureLabel: "Texture detail", gfxRenderDistLabel: "Render distance", gfxRenderDistHint: "Controls how far the world remains visible through realistic atmospheric fog. Does not affect gameplay.",
-  settingsHeadingHotbar: "HOTBAR ORDER", hotbarOrderHint: "Click a slot to select it (glows), then click another to swap. Keys 1–7 and 0 follow the new order.",
+  settingsHeadingHotbar: "HOTBAR ORDER", hotbarOrderHint: "Drag a slot onto another to reorder the keys. Tap a slot, then a gun in the armoury below, to put that gun on the key.",
   btnResetHotbar: "Reset to default", hbKeyLabel: "Key"
 };
 const V96_ZH = {
   weaponPistol: "手枪", weaponAR: "突击步枪", weaponShotgun: "霰弹枪", weaponSMG: "冲锋枪", weaponMedKit: "医疗包", weaponAMR: "反器材", weaponDart: "麻痹镖", weaponKnife: "匕首", weaponDev: "???",
+  weaponServicePistol: "制式手枪", weaponMachinePistol: "全自动手枪", weaponRevolver: "马格南左轮", weaponHeavyPistol: "重型手枪",
+  weaponBattleRifle: "战斗步枪", weaponBurstCarbine: "点射卡宾枪", weaponMarksman: "精确射手步枪", weaponLMG: "轻机枪",
+  weaponCompactCarbine: "短卡宾枪", weaponPDW: "个人防卫武器", weaponSuppressedSMG: "消音冲锋枪", weaponRapidSMG: "高射速冲锋枪",
+  weaponAutoShotgun: "半自动霰弹枪", weaponDrumShotgun: "弹鼓霰弹枪", weaponBoltRifle: "栓动步枪", weaponSemiSniper: "半自动狙击枪",
+  weaponVSS: "VSS 微声狙击枪",
+  hudModeBurst: "点射", hudModeBolt: "栓动", fireModeHint: "B · 射击模式", loadoutChamber: "+1 膛内",
+  loadoutShell: "发", hbArmouryHint: "先点一个按键槽，再点下面的枪放上去。训练场里滚轮可切换所有枪械。",
+  hbArmouryPick: "为按键 {k} 选择一把枪。训练场里滚轮可切换所有枪械。",
+  loadoutRangeShort: "近距离", loadoutRangeMid: "中距离", loadoutRangeLong: "远距离",
   mapArena: "僵尸竞技场", mapBossArena: "Boss战 — Boss", mapPvpClassic: "PVP — 经典地图", mapPvpGrid: "PVP — 新地图", hudBrightDuel: "室外单挑亮图：手电已关（无需照明）",
   musicByPrefix: "音乐：", musicAuthor: "J有点死了", chooseModeToPlay: "选择游戏模式",
   gfxQualityLabel: "画质", gfxQualityPill: "性能 / 画质", gfxQualityHint: "不改变僵尸同步或游戏玩法——仅影响渲染。各等级亮度一致，难度不变。",
   gfxTextureLabel: "贴图细节", gfxRenderDistLabel: "渲染距离", gfxRenderDistHint: "超出此距离世界会被黑暗（距离雾）吞没，灯光随雾变暗。不影响玩法。",
-  settingsHeadingHotbar: "热键栏顺序", hotbarOrderHint: "点击一个格子选中（高亮），再点击另一个进行交换。按键 1–7 和 0 跟随新顺序。",
+  settingsHeadingHotbar: "热键栏顺序", hotbarOrderHint: "拖动格子到另一个格子上可调整顺序。点一个格子，再点下面军械库里的枪，即可把它放到该按键上。",
   btnResetHotbar: "重置为默认", hbKeyLabel: "键位"
 };
 const V96_ZH_HANT = {
