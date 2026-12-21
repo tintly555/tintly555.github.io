@@ -20,7 +20,7 @@
  * The light comes down from the hub mirror, so it never moves; the stars and the planet wheel past on the shared
  * clock. Nothing else moves but the water and the lift boards.
  */
-import { createWaterBody } from "./water-body.js?v=20261220-court-v3";
+import { createWaterBody } from "./water-body.js?v=20261220-echo-v1";
 
 const TAU = Math.PI * 2;
 const R = 640;                                           // ring radius

@@ -1,4 +1,4 @@
-import { createWaterBody } from "./water-body.js?v=20261220-court-v3";
+import { createWaterBody } from "./water-body.js?v=20261220-echo-v1";
 /*
  * DUSTFALL — a frontier town in a desert valley about 220 m across, on a hot afternoon.
  *

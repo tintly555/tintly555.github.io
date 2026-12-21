@@ -16,7 +16,7 @@
  *
  * Everything stands on the ground it is built on: footings go down into the land, nothing floats.
  */
-import { createWaterBody } from "./water-body.js?v=20261220-court-v3";
+import { createWaterBody } from "./water-body.js?v=20261220-echo-v1";
 
 export const RUINS_HALF = 110;
 

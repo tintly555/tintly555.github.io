@@ -23,7 +23,7 @@
  * torpedo car is shunted out from under the spout and back), the slag car tips every 50 s, the cranes travel,
  * the skip runs up the incline. Nothing floats: every wall and post goes down into the ground.
  */
-import { createWaterBody } from "./water-body.js?v=20261220-court-v3";
+import { createWaterBody } from "./water-body.js?v=20261220-echo-v1";
 
 export const WORKS_HALF = 100;
 

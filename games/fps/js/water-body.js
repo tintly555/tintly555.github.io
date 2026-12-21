@@ -70,12 +70,14 @@ export function createWaterBody(THREE, field, { level, exitRise = 1.45, path = n
   const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
     tReflection: { value: reflection.texture }, uTextureMatrix: { value: new THREE.Matrix4() },
     uTime: { value: 0 }, uFlow: { value: flow }, uRip: { value: ripples }, uMirrorOn: { value: 0 },
+    tEcho: { value: null }, uEchoVP: { value: new THREE.Matrix4() }, uEchoOn: { value: 0 },
     uShallow: { value: new THREE.Color(tint) }, uDeep: { value: new THREE.Color(deep) }, uClarity: { value: clarity }, uFoam: { value: foam },
     uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.3).normalize() }, uSunColor: { value: new THREE.Color(0xfff2dc).multiplyScalar(6) },
     uSky: { value: new THREE.Color(0x7aa6c8) }, uHorizon: { value: new THREE.Color(0xd8e8ea) }, uLight: { value: 1 },
   }]);
   uniforms.tReflection.value = reflection.texture;
   uniforms.uRip.value = ripples;
+  uniforms.uEchoVP.value = new THREE.Matrix4();
   const mat = new THREE.ShaderMaterial({
     uniforms, fog: true, transparent: true, depthWrite: false,
     vertexShader: `
@@ -92,7 +94,9 @@ export function createWaterBody(THREE, field, { level, exitRise = 1.45, path = n
         #include <fog_vertex>
       }`,
     fragmentShader: `
-      uniform sampler2D tReflection;
+      uniform sampler2D tReflection, tEcho;
+      uniform mat4 uEchoVP;
+      uniform float uEchoOn;
       uniform float uTime, uFlow, uMirrorOn, uClarity, uFoam, uLight;
       uniform vec4 uRip[8];
       uniform vec3 uShallow, uDeep, uSunDir, uSunColor, uSky, uHorizon;
@@ -143,6 +147,23 @@ export function createWaterBody(THREE, field, { level, exitRise = 1.45, path = n
         vec3 mirrored = texture2D(tReflection, clamp(muv, vec2(0.002), vec2(0.998))).rgb;
         vec3 skyRefl = mix(uSky, uHorizon, pow(1.0 - NV, 2.0));
         vec3 refl = mix(skyRefl, mirrored, uMirrorOn);
+        // Echo reflection: the last frame's image, read where the reflected ray would land a little past the
+        // water spot. Three taps along the ray soften it the way moving water does; off-screen falls back to sky.
+        if (uEchoOn > 0.5) {
+          vec3 Rw = reflect(-V, N);
+          float dist = length(cameraPosition - vW);
+          vec3 acc = vec3(0.0); float wsum = 0.0;
+          for (int k = 0; k < 3; k++) {
+            float d = max(3.0, dist) * (0.55 + 0.55 * float(k));
+            vec4 c = uEchoVP * vec4(vW + Rw * d, 1.0);
+            if (c.w <= 0.05) continue;
+            vec2 e = c.xy / c.w * 0.5 + 0.5;
+            float fade = smoothstep(0.0, 0.08, e.x) * smoothstep(1.0, 0.92, e.x) * smoothstep(0.0, 0.08, e.y) * smoothstep(1.0, 0.92, e.y);
+            vec3 tap = texture2D(tEcho, clamp(e, vec2(0.002), vec2(0.998))).rgb;
+            acc += mix(skyRefl, tap, fade); wsum += 1.0;
+          }
+          refl = wsum > 0.0 ? acc / wsum : skyRefl;
+        }
         // The water itself: silt-green and murky. Light scatters back out of it, dimmer the deeper it is.
         float dk = smoothstep(0.05, 1.5 * uClarity, vDepth);
         vec3 body = mix(uShallow, uDeep, dk) * uLight;
@@ -321,6 +342,12 @@ export function createWaterBody(THREE, field, { level, exitRise = 1.45, path = n
         for (const o of hidden) o.visible = true;
         surface.visible = true;
       }
+    },
+    /** Reflect from the post-fx echo (last frame's image) instead of a mirrored render. Pass null to stop. */
+    useEcho(echo) {
+      const on = !!(echo && echo.ready);
+      uniforms.uEchoOn.value = on ? 1 : 0;
+      if (on) { uniforms.tEcho.value = echo.texture; uniforms.uEchoVP.value.copy(echo.viewProj); uniforms.uMirrorOn.value = 0; }
     },
     /** Leave `object` out of the reflection pass. */
     skip(object) { if (object) skipList.push(object); },

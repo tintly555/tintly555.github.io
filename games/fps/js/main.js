@@ -5,13 +5,15 @@
     import { clone as cloneSkinnedModel } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/SkeletonUtils.js";
     import { refineWorld, reliefSwitch } from "./world-detail.js?v=20261220-detail-v3";
     import { allocateBakedShadow, bakedShadowSize, buildSunMinMax, createActorShadow, dropSunMinMax, installSoftShadows, releaseShadow, sunPenumbra } from "./shadows.js?v=20261220-shadow-v5";
-    import { createPvpMaps } from "./pvp-maps.js?v=20261220-detail-v3";
+    import { createPvpMaps } from "./pvp-maps.js?v=20261220-echo-v1";
     import { createPvpWorld } from "./pvp-world.js?v=5";
     import { createBossNavigation } from "./boss-navigation.js?v=2";
     import { BOSS_ATTACK_BY_ID, chooseBossAttack } from "./boss-attacks.js?v=2";
     import { BOSS_ARENA_HALF, createCombatEnvironment } from "./combat-environments.js?v=20261220-shadow-v1";
     import { createTrainingWallMaterial, createTrainingDust } from "./training-realism.js?v=20261112-train-v2";
     import { createArenaRealism } from "./arena-realism.js?v=20261112-arena-v1";
+    import { fixCoplanar, coplanarSwitch } from "./coplanar-fix.js?v=20261221-coplanar-v7";
+    import { createMazeLightOcclusion } from "./maze-light-occlusion.js?v=20261221-mazelight-v2";
     import { createBossCreature, BOSS_RADIUS, CLAW_STRIKE_S, QUAKE_SLAM_S, LOB_RELEASE_S, DURATIONS as BOSS_DURATIONS } from "./boss-creature.js?v=11";
     import { buildOperatorShell, OPERATOR, operatorSleeveMaterial } from "./operator-model.js?v=field-rig";
     import { animateImportedOperator, createImportedOperator, loadOperatorAsset } from "./operator-asset.js?v=20261220-court-v3";
@@ -24,7 +26,7 @@
     import { createGauntletThemes } from "./gauntlet-themes.js?v=20261220-detail-v3";
     import { createGauntletMusic } from "./gauntlet-music.js?v=1";
     import { waterAt, waterJumpSpeed, wetObject, waterShot, wakeAt } from "./water-contact.js?v=20261220-court-v3";
-    import { createPostFx, applyDisplayTone } from "./post-fx.js?v=20261220-grain-v1";
+    import { createPostFx, applyDisplayTone } from "./post-fx.js?v=20261220-echo-v1";
     import { DEFAULT_FX, loadFxSettings, mountFxSettings } from "./post-fx-settings.js?v=20261220-grain-v1";
     // Built once: the "post effects off" settings used by renderWorld, and the weapon-to-water-splash table.
     const NEUTRAL_FX = { ...DEFAULT_FX, bloom: 0, ao: "off", aoStrength: 0, ssr: 0, shafts: 0, flare: 0, adapt: 0,
@@ -3447,7 +3449,7 @@
      * out of every bake, and these are watched (`watchBakeCasters`): one that moves after all is taken out of the
      * bake, which is drawn again, and casts in the actor pass from then on.
      */
-    let lastDetailStats = null;
+    let lastDetailStats = null, lastCoplanarStats = null;
     let bakeCasters = new WeakSet();
     let bakeCasterList = [];
     let bakeOnlyList = [];   // hidden casters drawn only into a bake (the land's finest level: see terrain.js)
@@ -3466,6 +3468,14 @@
         skipDetail.add(weaponRoot); if (needleRoot) skipDetail.add(needleRoot); if (jetRoot) skipDetail.add(jetRoot);
         try { lastDetailStats = refineWorld(THREE, scene, skipDetail, { relief: getQualityId() !== "potato" }); }
         catch (err) { console.warn("[detail]", err); }
+      }
+      // Faces of two meshes in one plane flash as the camera moves: the hidden one gets a depth bias
+      // (js/coplanar-fix.js). Once per map, behind the loading screen.
+      if (pvpDef(CURRENT_MAP)) {
+        const t0 = performance.now();
+        const skipFix = new Set(skip); skipFix.add(weaponRoot); if (needleRoot) skipFix.add(needleRoot); if (jetRoot) skipFix.add(jetRoot);
+        const within = new Set(); for (const r of skipFix) r.traverse?.((o) => within.add(o));
+        lastCoplanarStats = { ...fixCoplanar(THREE, scene, { skip: within }), ms: Math.round(performance.now() - t0) };
       }
       bakeCasters = new WeakSet();
       bakeCasterList = [];
@@ -3593,7 +3603,8 @@
     }
     function drawWorld(dt) {
       updateActorShadow();
-      // Water reflections are drawn first, from a mirrored camera; the potato tier keeps the sky colour instead.
+      // Water reflections: the echo of last frame's image (or a mirrored camera as fallback); POTATO keeps the sky.
+      if (!pvpWaterMirrors.length) postFx?.setEcho(false);
       if (pvpWaterMirrors.length) {
         const mirrorOn = getQualityId() !== "potato";
         const now = Date.now() / 1000;
@@ -3602,16 +3613,19 @@
           mirror.setQuality(getQualityId());
           mirror.step(now);
           mirror.uniforms.uMirrorOn.value = mirrorOn ? 1 : 0;
-          if (mirrorOn) {
-            // The mirror sees the body, never the view model (see wantsMirrorBody).
+          // Echo reflection (default): the water reads last frame's image along the reflected ray, so the scene
+          // is drawn once, not twice. It only holds what the camera saw, so the first-person body never shows.
+          const echo = mirrorOn && gameSettings.waterEcho !== false && postFx && postFxWanted() ? postFx.echo : null;
+          postFx?.setEcho(!!echo);
+          mirror.useEcho(echo);
+          if (mirrorOn && !(echo && echo.ready)) {
+            // Planar fallback (post-processing off, or echo turned off): the view model is hidden, and in first
+            // person nothing of the player is reflected.
             const viewModel = [weaponRoot, needleRoot, jetRoot].filter((o) => o.visible);
-            const body = viewMode === 0 && viewAvatar ? viewAvatar.group : null;
             for (const o of viewModel) o.visible = false;
-            if (body) body.visible = true;
             try {
               mirror.render(renderer, scene, camera);
             } finally {
-              if (body) body.visible = false;
               for (const o of viewModel) o.visible = true;
             }
           }
@@ -5783,8 +5797,26 @@
         }
       }
 
+      for (const mesh of chunkMeshes) getMazeLightOcc().patchTree(mesh);
       mazeChunks.set(key, { meshes: chunkMeshes, wallBoxes: chunkWallBoxes });
       invalidateArenaNavGrid();
+    }
+
+    // Maze walls block the lamps' light (js/maze-light-occlusion.js): the lamps have no shadow maps, and their
+    // light used to reach the floor on the far side of a wall.
+    let mazeLightOcc = null, mazeLightPatchAt = 0;
+    function getMazeLightOcc() {
+      if (!mazeLightOcc) mazeLightOcc = createMazeLightOcclusion(THREE, { cellSize: MAZE_CELL_SIZE, cellsPerChunk: MAZE_CELLS, grid: getMazeChunkGrid });
+      return mazeLightOcc;
+    }
+    function updateMazeLightOcclusion() {
+      const occ = getMazeLightOcc();
+      occ.update(camera.position.x, camera.position.z, mazeWorldSeed);
+      // Wall materials are swapped when the wall texture loads or the detail setting changes: keep them patched.
+      const now = performance.now();
+      if (now - mazeLightPatchAt < 500) return;
+      mazeLightPatchAt = now;
+      for (const ch of mazeChunks.values()) for (const mesh of ch.meshes) occ.patchTree(mesh);
     }
 
     function registerMazeCullLight(light, chunkKey) {
@@ -5801,6 +5833,7 @@
     }
 
     function cullMazeLightsNearCamera() {
+      updateMazeLightOcclusion();
       const { x, y, z } = camera.position;
       if (!mazeLightCullDirty && (x - mazeLightCullX) ** 2 + (z - mazeLightCullZ) ** 2 < 4) return;
 
@@ -22143,7 +22176,8 @@
      * but drawn only in the mirror pass (see renderWorld).
      */
     function wantsMirrorBody() {
-      return viewMode === 0 && pvpWaterMirrors.length > 0 && getQualityId() !== "potato";
+      // First person no longer reflects the player in water (user request).
+      return false;
     }
     function applyViewMode(dt, now) {
       const firstPerson = viewMode === 0;
@@ -28049,6 +28083,9 @@
         get sunShadow() { return moon.shadow; },
         /** What the world-detail pass rounded and refined at the last map load (js/world-detail.js). */
         get detail() { return lastDetailStats; },
+        get coplanarFix() { return lastCoplanarStats; },
+        coplanar(on = true) { coplanarSwitch.on = !!on; return on; },
+        mazeLight(on = true) { getMazeLightOcc().setEnabled(on); return on; },
         relief(on) { reliefSwitch.value = on ? 1 : 0; },
         /** The baked suns, the actor pass and what was found to move (js/shadows.js). */
         get shadows() {

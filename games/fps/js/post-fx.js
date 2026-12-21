@@ -57,6 +57,13 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
   const lightMat = material(LIGHTING, lightU);
   const reflectionMat = material(REFLECTION, reflectionU);
   const meterMat = material(METER, meterU);
+  // Water echo: a half-resolution copy of each frame's lit scene (before bloom and tone mapping), with the camera
+  // it was seen from. Next frame the water samples it along the reflected ray: a 2D reflection from the image
+  // already drawn, in place of drawing the whole scene a second time from a mirrored camera.
+  const echoTarget = target();
+  const echoU = wrap({ tScene: null });
+  const echoMat = material(`uniform sampler2D tScene; varying vec2 vUv; void main(){ gl_FragColor = texture2D(tScene, vUv); }`, echoU);
+  const echo = { texture: echoTarget.texture, viewProj: new THREE.Matrix4(), ready: false, wanted: false };
   const adaptMat = material(ADAPT, adaptU);
   const quad = new FullScreenQuad(lightMat);
   function draw(mat, rt) {
@@ -111,6 +118,14 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
   analysis.needsSwap = false;
   analysis.render = (activeRenderer, writeBuffer, readBuffer) => {
     matrices.tDepth.value = readBuffer.depthTexture;
+    if (echo.wanted) {
+      echoU.tScene.value = readBuffer.texture;
+      draw(echoMat, echoTarget);
+      echo.viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      echo.ready = true;
+    } else {
+      echo.ready = false;
+    }
     const position = camera.position, quat = camera.quaternion, projection = camera.projectionMatrix.elements[0];
     const continuous = hasHistory && lastPosition.distanceToSquared(position) < 9
       && Math.abs(lastQuat.dot(quat)) > .965 && Math.abs(projection - lastProjection) < .08;
@@ -187,7 +202,9 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
   }
 
   const api = {
-    composer, bloom, grade,
+    composer, bloom, grade, echo,
+    /** Keep (or stop keeping) the water echo copy of each frame. */
+    setEcho(on) { echo.wanted = !!on; if (!on) echo.ready = false; },
     setAntialiasLevel(level) {
       const next = THREE.MathUtils.clamp(Math.round(level || 0), 0, fxaaFootprints.length - 1);
       if (next === antialiasLevel) return;
@@ -198,6 +215,8 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
     setSize(w, h, dpr) {
       rawW = Math.max(1, Math.round(w * dpr)); rawH = Math.max(1, Math.round(h * dpr));
       composer.setSize(rawW, rawH);
+      echoTarget.setSize(Math.max(1, rawW >> 1), Math.max(1, rawH >> 1));
+      echo.ready = false;
       matrices.uPixel.value.set(1 / rawW, 1 / rawH);
       // Grain the same size on screen at any resolution: about 1.4 px across at 1080 lines.
       gradeU.uGrainSize.value = Math.max(1, rawH / 1080 * 1.4);
@@ -263,8 +282,8 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
     dispose() {
       composer.dispose();
       for (const pass of [composite, bloom, output, fxaa, grade]) pass.dispose();
-      for (const rt of [lightingTarget, reflectionTarget, meterTarget, ...exposures]) rt.dispose();
-      for (const m of [lightMat, reflectionMat, meterMat, adaptMat]) m.dispose();
+      for (const rt of [lightingTarget, reflectionTarget, meterTarget, echoTarget, ...exposures]) rt.dispose();
+      for (const m of [lightMat, reflectionMat, meterMat, adaptMat, echoMat]) m.dispose();
       quad.dispose();
     },
   };
