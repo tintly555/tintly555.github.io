@@ -1749,23 +1749,39 @@ const float PHASE[10] = float[10](${waves.map(([,,,, ph]) => ph.toFixed(5)).join
         float ampC = 1.0 - smoothstep(0.15, 0.35, px * 30.0), ampU = 1.0 - smoothstep(0.15, 0.35, px * 85.0);
         float mass = fbm(q * vec3(5.5, 5.5 * (1.0 + 1.3 * belt), 5.5) + w * 2.2);
         float cells = fbm(q * 30.0 + w * 3.0);
-        float dens = mass + (cells - 0.5) * 0.3 * ampC, th = 1.0 - cover;
-        float thick = smoothstep(th, th + 0.26, dens);
-        float cloud = smoothstep(th - 0.05, th + 0.09, dens) * (0.6 + 0.4 * thick);
+        // Billows and breaks along every edge, warped by the cells so they curl instead of blurring.
+        float edge = fbm3(q * 64.0 + w * 5.0 + cells * 1.5);
+        float dens = mass + (cells - 0.5) * 0.32 * ampC + (edge - 0.5) * 0.16 * ampU, th = 1.0 - cover;
+        float thick = smoothstep(th, th + 0.22, dens);
+        // Seen from orbit a cloud's edge is sharp, with a thin haze round it. Antialiased: never narrower than
+        // the density changes across a pixel.
+        float aa = max(fwidth(dens) * 1.5, 0.018);
+        float body = smoothstep(th - aa, th + aa, dens);
+        float haze = smoothstep(th - 0.08, th, dens);
+        // Thin cloud lets the ground through; deep cloud hides it.
+        float cloud = max(body * (0.55 + 0.45 * thick), haze * 0.22);
+        // Wisps of cirrus trail off the edges of the big systems, drawn out east to west, faint.
+        vec3 qs = q + w * 0.8;
+        float streak = fbm3(vec3(qs.x * 7.0, qs.y * 40.0, qs.z * 7.0));
+        float near = smoothstep(th - 0.24, th - 0.04, dens) * (1.0 - body);
+        cloud = max(cloud, smoothstep(0.5, 0.8, streak) * near * (0.3 + 0.7 * belt) * 0.1 * ampU);
         float trades = ocean * exp(-pow((al - 0.3) / 0.15, 2.0)) * smoothstep(0.42, 0.6, weather + 0.1);
         cloud = max(cloud, smoothstep(0.6, 0.72, fbm(q * 85.0 + w * 4.0)) * trades * ampU * 0.7);
         // Sunlight at the ground, reddened by the long path through the air near the terminator.
         float ndl = dot(n, sun), ms = max(ndl, 0.0);
         vec3 sunT = exp(-beta * 0.1 / (ms + 0.05));
         vec3 ground = albedo * sunT * (1.9 * ms) + albedo * 0.006;
-        float shade = 0.6 + 0.4 * thick + (cells - 0.5) * 0.25 * ampC;   // tops catch the light, thin parts are grey
-        vec3 cloudCol = vec3(0.8, 0.81, 0.83) * shade * sunT * 1.9 * smoothstep(-0.06, 0.25, ndl) * (0.45 + 0.55 * ms);
+        // Tops catch the light, the cells between them sit in their own shade.
+        float shade = 0.72 + 0.28 * thick + (cells - 0.5) * 0.3 * ampC + (edge - 0.5) * 0.16 * ampU;
+        vec3 cloudCol = vec3(0.82, 0.83, 0.85) * shade * sunT * 1.75 * smoothstep(-0.06, 0.25, ndl) * (0.45 + 0.55 * ms);
         vec3 surf = mix(ground, cloudCol, cloud);
         // The sun's glint off open water.
         vec3 h = normalize(sun - d);
         float nh = max(dot(n, h), 0.0), nv = max(dot(n, -d), 0.0);
         float fres = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
-        surf += ocean * (1.0 - shallow) * (1.0 - cloud) * sunT * (pow(nh, 1400.0) * 40.0 + pow(nh, 160.0) * 0.6) * fres * step(0.0, ndl);
+        // Wind roughens the sea in broad patches: the glint is an uneven smear, brighter where it is calm.
+        float calm = mix(0.5, fbm3(n * 40.0 + w * 2.0), ampC);
+        surf += ocean * (1.0 - shallow) * (1.0 - cloud) * sunT * (pow(nh, 700.0) * 20.0 * (0.5 + calm) + pow(nh, 80.0) * 0.45 * (1.4 - calm * 0.8)) * fres * step(0.0, ndl);
         // The air between us and the ground: it dims and blues the surface, most toward the limb.
         float airV = 1.0 / (nv + 0.03);
         vec3 viewT = exp(-beta * 0.032 * airV);

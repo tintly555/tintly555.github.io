@@ -9,6 +9,7 @@
  */
 import { ridgeline } from "./landscape.js?v=20261220-shadow-v1";
 import { mergeGeometries } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/BufferGeometryUtils.js";
+import { batchBox } from "./world-detail.js?v=20261220-detail-v3";
 import { createSurfaces, rngFor, fbm } from "./gauntlet-surfaces.js?v=20261220-court-v3";
 
 const TAU = Math.PI * 2;
@@ -67,7 +68,7 @@ export function createGauntletThemes(THREE) {
   class Batch {
     constructor(tile = 3) { this.parts = []; this.tile = tile; }
     box(w, h, d, x, y, z, ry = 0, rz = 0) {
-      const g = boxUv(new THREE.BoxGeometry(w, h, d), w, h, d, this.tile);
+      const g = batchBox(THREE, w, h, d, this.tile) || boxUv(new THREE.BoxGeometry(w, h, d), w, h, d, this.tile);
       // Every box samples a different part of the shared texture (and half of them turn it a quarter), so a
       // long run of identical blocks does not show the texture repeating as a grid from a distance.
       const s1 = boxHash(x, y, z), s2 = boxHash(z + 7.1, x - 3.3, y + 1.9), turn = s1 > .5;
@@ -83,6 +84,8 @@ export function createGauntletThemes(THREE) {
       return this;
     }
     cyl(rt, rb, h, x, y, z, seg = 14, rx = 0, rz = 0) {
+      // Enough sides that the outline stays round (one every ~4 cm, up to 64); a deliberately coarse part keeps its own.
+      if (seg >= 8) seg = Math.max(seg, Math.min(64, Math.ceil(TAU * Math.max(rt, rb) / 0.04)));
       const g = new THREE.CylinderGeometry(rt, rb, h, seg, 1);
       const uv = g.attributes.uv;
       for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * Math.max(rt, rb) * TAU / this.tile, uv.getY(i) * h / this.tile);
@@ -96,7 +99,7 @@ export function createGauntletThemes(THREE) {
       const from = new THREE.Vector3(...a), to = new THREE.Vector3(...b);
       const length = from.distanceTo(to);
       if (length < .01) return this;
-      const g = boxUv(new THREE.BoxGeometry(t, t, length), t, t, length, this.tile);
+      const g = batchBox(THREE, t, t, length, this.tile) || boxUv(new THREE.BoxGeometry(t, t, length), t, t, length, this.tile);
       const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), to.clone().sub(from).normalize());
       g.applyMatrix4(new THREE.Matrix4().compose(from.clone().add(to).multiplyScalar(.5), q, new THREE.Vector3(1, 1, 1)));
       this.parts.push(g);

@@ -13,6 +13,8 @@ const FINGERS = ["0", "1", "2", "3", "4"];
 const JOINTS = ["", "1", "2"];
 const RADIUS = [.0105, .0085, .009, .0085, .0075];
 const LIMITS = [[.9, 1.1, 1.0], [1.6, 1.75, 1.2], [1.6, 1.75, 1.2], [1.6, 1.75, 1.2], [1.6, 1.75, 1.2]];
+// The trigger finger rests along the frame, half closed, ready to squeeze.
+const TRIGGER = [.18, .62, .34];
 
 const basisMatrix = new THREE.Matrix4();
 function basisQuat(out, x, y) {
@@ -205,7 +207,6 @@ export function createViewArmKit(rig) {
   };
 }
 
-const gripPoint = v(), gripTurn = q(), handFrame = new THREE.Matrix4();
 function placeHand(t, spec) {
   // The glove builder's grip: a bar along local Y with half sizes width (X) and depth (Z). The palm lies on
   // the +X side for the right hand (-X for the left), the fingers wrap round the front (-Z), the wrist trails
@@ -235,13 +236,11 @@ function placeHand(t, spec) {
 
 function closeFingers(t, bones, hand, spec) {
   const a = spec.width, b = spec.depth;
-  const frames = [];
   const point = v(), at = v(), from = v();
   const inside = (p, r) => (p.x / (a + r)) ** 2 + (p.z / (b + r)) ** 2 < 1 && Math.abs(p.y) < (spec.length ?? .2);
   for (const [f, finger] of t.fingers.entries()) {
-    if (!finger) continue;
     if (spec.indexed && f === 1) {
-      const pose = spec.trigger ?? [.18, .62, .34];
+      const pose = spec.trigger ?? TRIGGER;
       finger.chain.forEach((j, k) => bones[j].quaternion.setFromAxisAngle(finger.axes[k], pose[k]).multiply(t.bones[j].quaternion));
       continue;
     }
@@ -295,7 +294,7 @@ function makeArm(t, spec) {
   group.userData.viewArm = {
     t, bones, hand, side: t.side, spec,
     trigger: spec.indexed ? t.fingers[1] : null,
-    triggerPose: spec.trigger ?? [.18, .62, .34],
+    triggerPose: spec.trigger ?? TRIGGER,
   };
   return group;
 }

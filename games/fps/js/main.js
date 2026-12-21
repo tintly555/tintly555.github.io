@@ -3,8 +3,9 @@
     import { RoundedBoxGeometry } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/geometries/RoundedBoxGeometry.js";
     import { mergeGeometries, toCreasedNormals } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/BufferGeometryUtils.js";
     import { clone as cloneSkinnedModel } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/SkeletonUtils.js";
+    import { refineWorld, reliefSwitch } from "./world-detail.js?v=20261220-detail-v3";
     import { allocateBakedShadow, bakedShadowSize, buildSunMinMax, createActorShadow, dropSunMinMax, installSoftShadows, releaseShadow, sunPenumbra } from "./shadows.js?v=20261220-shadow-v5";
-    import { createPvpMaps } from "./pvp-maps.js?v=20261220-shadow-v1";
+    import { createPvpMaps } from "./pvp-maps.js?v=20261220-detail-v3";
     import { createPvpWorld } from "./pvp-world.js?v=5";
     import { createBossNavigation } from "./boss-navigation.js?v=2";
     import { BOSS_ATTACK_BY_ID, chooseBossAttack } from "./boss-attacks.js?v=2";
@@ -16,11 +17,11 @@
     import { animateImportedOperator, createImportedOperator, loadOperatorAsset } from "./operator-asset.js?v=20261220-court-v3";
     import { advanceOperatorGait, buildOperatorGlove, buildOperatorViewSleeve, operatorEnvelope,
       operatorShot, operatorStride, poseOperatorFoot, poseOperatorViewSleeve, solveOperatorLimb } from "./operator-hands.js?v=20261220-arms-v1";
-    import { createViewArmKit, poseViewArm } from "./operator-view-arms.js?v=20261220-arms-v1";
+    import { createViewArmKit, poseViewArm } from "./operator-view-arms.js?v=20261220-arms-v2";
     import { extendGauntletCourses, GAUNTLET_CHAPTERS, GAUNTLET_CHAPTER_SIZE } from "./gauntlet-courses.js?v=authored-200-routes-v17-simplify";
     import { createGauntletRuntime } from "./gauntlet-runtime.js?v=20261220-shadow-v1";
     import { createWorldAudio } from "./world-audio.js?v=6-balanced-footsteps";
-    import { createGauntletThemes } from "./gauntlet-themes.js?v=20261220-shadow-v1";
+    import { createGauntletThemes } from "./gauntlet-themes.js?v=20261220-detail-v3";
     import { createGauntletMusic } from "./gauntlet-music.js?v=1";
     import { waterAt, waterJumpSpeed, wetObject, waterShot, wakeAt } from "./water-contact.js?v=20261220-court-v3";
     import { createPostFx, applyDisplayTone } from "./post-fx.js?v=20261220-court-v3";
@@ -3436,6 +3437,7 @@
      * out of every bake, and these are watched (`watchBakeCasters`): one that moves after all is taken out of the
      * bake, which is drawn again, and casts in the actor pass from then on.
      */
+    let lastDetailStats = null;
     let bakeCasters = new WeakSet();
     let bakeCasterList = [];
     let bakeOnlyList = [];   // hidden casters drawn only into a bake (the land's finest level: see terrain.js)
@@ -3447,6 +3449,14 @@
       for (const rp of remotePlayers.values()) skip.add(rp.group);
       if (viewAvatar) skip.add(viewAvatar.group);
       for (const root of movingShadowRoots) skip.add(root);
+      // Before the bake: round the props' edges, give round parts real outlines and the lit surfaces their grain, so
+      // the sun is drawn from the finished shapes (js/world-detail.js).
+      if (!gameSettings.flatWorld) {
+        const skipDetail = new Set(skip);
+        skipDetail.add(weaponRoot); if (needleRoot) skipDetail.add(needleRoot); if (jetRoot) skipDetail.add(jetRoot);
+        try { lastDetailStats = refineWorld(THREE, scene, skipDetail, { relief: getQualityId() !== "potato" }); }
+        catch (err) { console.warn("[detail]", err); }
+      }
       bakeCasters = new WeakSet();
       bakeCasterList = [];
       bakeOnlyList = [];
@@ -9032,6 +9042,7 @@
         adsSpeed: 9,
         recoilKick: 0.018,
         recoilYaw: 0.005,
+        airKnockback: 0.10,
       },
       {
         name: "Assault Rifle",
@@ -9055,6 +9066,7 @@
         adsSpeed: 6,
         recoilKick: 0.011,
         recoilYaw: 0.004,
+        airKnockback: 0.055,
       },
       {
         name: "Shotgun",
@@ -9078,6 +9090,7 @@
         adsSpeed: 4.5,
         recoilKick: 0.042,
         recoilYaw: 0.01,
+        airKnockback: 0.18,
       },
       {
         name: "SMG",
@@ -9101,6 +9114,7 @@
         adsSpeed: 7.5,
         recoilKick: 0.008,
         recoilYaw: 0.004,
+        airKnockback: 0.045,
       },
       {
         name: "Med Kit",
@@ -9144,6 +9158,7 @@
         adsSpeed: 3.29,
         recoilKick: 0.03,
         recoilYaw: 0.006,
+        airKnockback: 0.32,
       },
       {
         name: "Paralysis Dart",
@@ -9171,6 +9186,7 @@
         projectileSpeed: 36,
         projectileGravity: 9.8,
         slowDuration: 5.0,
+        airKnockback: 0.04,
       },
       // Slot 7 (key "0"): melee knife. Front hit = 50 dmg (2 hits to kill 100 HP), backstab = 200 dmg (one-shot).
       // Head/body damage are intentionally identical per design. fireDelay gates swing rate.
@@ -9222,6 +9238,7 @@
         adsSpeed: 7.5,
         recoilKick: 0.004,
         recoilYaw: 0.002,
+        airKnockback: 0.035,
       },
       {
         // ── AS Val (index 9) ────────────────────────────────────────────────
@@ -9251,6 +9268,7 @@
         adsSpreadMul: 0.55,
         recoilKick: 0.0095,
         recoilYaw: 0.004,
+        airKnockback: 0.05,
       },
     ];
 
@@ -10517,6 +10535,8 @@
      * decaying low-frequency shake for ground slams. Walking adds stride-locked sway and nod.
      */
     const camRig = { pitch: 0, vp: 0, roll: 0, vr: 0, yaw: 0, vy: 0, fov: 0, vf: 0, quake: 0, quakeT: 0 };
+    /** What the body is doing this frame, for the rig: velocity along and across the view (m/s), turn rate (rad/s). */
+    const rigMotion = { forward: 0, side: 0, yawRate: 0, lastYaw: null };
     function addCamKick({ pitch = 0, roll = 0, yaw = 0, fov = 0 } = {}) {
       if (gameSettings.cameraMotion === false) return;
       camRig.vp += pitch * 26; camRig.vr += roll * 26; camRig.vy += yaw * 26; camRig.vf += fov * 26;
@@ -10548,7 +10568,7 @@
       if (camRig.heat > 0.4 && nowMs - (camRig.sizzleAt || 0) > 280) { camRig.sizzleAt = nowMs; playSizzleSound(); }
       if (gameSettings.cameraMotion === false) {
         camRig.pitch = camRig.vp = camRig.roll = camRig.vr = camRig.yaw = camRig.vy = camRig.fov = camRig.vf = camRig.quake = 0;
-        return { pitch: 0, roll: 0, yaw: 0, y: 0, fov: 0 };
+        return { pitch: 0, roll: 0, yaw: 0, y: 0, side: 0, fov: 0 };
       }
       let qy = 0, qr = 0, qp = 0;
       if (camRig.quake > 0.002) {
@@ -10561,11 +10581,39 @@
       const gait = grounded ? Math.min(1, stride) : 0;
       const phase = state.walkPhase || 0;
       const air = grounded ? 0 : THREE.MathUtils.clamp(-verticalSpeed * 0.0022, -0.02, 0.03);
+      // A head is carried by a body, so it moves the way one does:
+      //   - it rides over the foot that is down, a centimetre to that side, once per stride;
+      //   - each heel strike is taken up in the knee: a short drop that springs back (a kick, not a sine);
+      //   - speeding up leaves it behind (tips back), braking throws it forward, a sideways start leans it;
+      //   - turning while on the move leans the body into the turn;
+      //   - standing still it rises and falls with the breath.
+      // Aiming down the sights braces all of it to a third.
+      const steady = 1 - 0.66 * THREE.MathUtils.clamp(state.adsProgress || 0, 0, 1);
+      const m = camRig.motion || (camRig.motion = { vf: 0, vs: 0, af: 0, as: 0, step: 0, sy: 0, svy: 0, turn: 0, still: 0 });
+      const fwd = rigMotion.forward, side = rigMotion.side;
+      const inv = 1 / Math.max(dt, 1e-3);
+      const accF = grounded ? (fwd - m.vf) * inv : 0, accS = grounded ? (side - m.vs) * inv : 0;
+      m.vf = fwd; m.vs = side;
+      m.af = dampScalar(m.af, THREE.MathUtils.clamp(accF, -40, 40), dt, 6);
+      m.as = dampScalar(m.as, THREE.MathUtils.clamp(accS, -40, 40), dt, 6);
+      const step = Math.floor(phase / Math.PI);
+      if (grounded && gait > 0.15 && step !== m.step) m.svy -= 0.11 * gait;
+      m.step = step;
+      m.svy += (-180 * m.sy - 2 * 0.62 * Math.sqrt(180) * m.svy) * dt;
+      m.sy += m.svy * dt;
+      const speed = Math.hypot(fwd, side);
+      m.turn = dampScalar(m.turn, THREE.MathUtils.clamp(rigMotion.yawRate * Math.min(1, speed / 6), -4, 4), dt, 5);
+      m.still = dampScalar(m.still, grounded && speed < 0.4 ? 1 : 0, dt, 1.5);
+      const breath = Math.sin(ck * 1.55) + 0.3 * Math.sin(ck * 3.1 + 0.6);
+      const sway = Math.sin(phase) * 0.011 * gait * steady;
       return {
-        pitch: camRig.pitch + qp + Math.cos(phase * 2) * 0.0032 * gait + air + Math.sin(ck * 7.7) * 0.005 * camRig.heat + Math.sin(ck * 5.4) * 0.004 * camRig.air,
-        roll: camRig.roll + qr + Math.sin(phase) * 0.0052 * gait + Math.sin(ck * 5.3) * 0.007 * camRig.heat + (Math.sin(ck * 3.1) + Math.sin(ck * 7.9) * 0.5) * 0.006 * camRig.air,
-        yaw: camRig.yaw + Math.sin(phase * 0.5) * 0.0036 * gait,
-        y: qy,
+        pitch: camRig.pitch + qp + Math.cos(phase * 2) * 0.0032 * gait * steady + air + Math.sin(ck * 7.7) * 0.005 * camRig.heat + Math.sin(ck * 5.4) * 0.004 * camRig.air
+          + THREE.MathUtils.clamp(m.af * 0.0006, -0.012, 0.012) * steady + breath * 0.0011 * m.still * steady,
+        roll: camRig.roll + qr + Math.sin(phase) * 0.0052 * gait * steady + Math.sin(ck * 5.3) * 0.007 * camRig.heat + (Math.sin(ck * 3.1) + Math.sin(ck * 7.9) * 0.5) * 0.006 * camRig.air
+          - THREE.MathUtils.clamp(m.as * 0.0005, -0.01, 0.01) * steady - m.turn * 0.0035 * steady,
+        yaw: camRig.yaw + Math.sin(phase * 0.5) * 0.0036 * gait * steady,
+        y: qy + m.sy * steady + breath * 0.0022 * m.still * steady,
+        side: sway,
         fov: camRig.fov + camRig.air * 2 + camRig.heat * 1.2,
       };
     }
@@ -16010,7 +16058,7 @@
       updateInstancedPool(sparkGroup, _sparkP, 8, dt);
     }
 
-    function createBulletTrail(muzzle, hit, color, radius = state.weaponIndex === LOADOUT_HIDDEN ? 0.09 : 0.018) {
+    function createBulletTrail(muzzle, hit, color, radius = state.weaponIndex === LOADOUT_HIDDEN ? 0.09 : 0.018, own = false) {
       const { start, end } = bulletTrailEndpoints(muzzle, hit);
       const hex = typeof color === "number" ? color : new THREE.Color(color).getHex();
       const geomCore = new THREE.BufferGeometry().setFromPoints([start, end]);
@@ -16077,7 +16125,11 @@
         ],
         life: maxLife,
         maxLife,
+        own,
       });
+      // Your own tracer starts at the muzzle and runs down the middle of your view: in first person it only
+      // hid the target. Others see it, and it shows in third person.
+      if (own) trailGroup.visible = viewMode !== 0;
     }
 
     function emitShootNetwork(muzzle, end, color, hitType, extras = {}) {
@@ -16193,11 +16245,11 @@
 
     function createPortalAwareShotTrail(muzzle, end, color, portalPath = null) {
       if (!portalPath) {
-        createBulletTrail(muzzle, end, color);
+        createBulletTrail(muzzle, end, color, undefined, true);
         return;
       }
-      createBulletTrail(muzzle, portalPath.entryPoint, color);
-      createBulletTrail(portalPath.exitRayOrigin, end, color);
+      createBulletTrail(muzzle, portalPath.entryPoint, color, undefined, true);
+      createBulletTrail(portalPath.exitRayOrigin, end, color, undefined, true);
     }
 
     function emitPortalAwareShot(muzzle, end, color, hitType, extras = {}, portalPath = null) {
@@ -20874,6 +20926,18 @@
       player.pitch = Math.max(-limit, Math.min(limit, player.pitch));
     }
 
+    const _airKnockbackDir = new THREE.Vector3();
+    function applyAirWeaponKnockback(w) {
+      const impulse = w.airKnockback || 0;
+      if (player.onGround || impulse <= 0) return;
+      _airKnockbackDir.set(0, 0, -1).applyQuaternion(camera.quaternion);
+      _airKnockbackDir.y = 0;
+      const length = Math.hypot(_airKnockbackDir.x, _airKnockbackDir.z);
+      if (length < 1e-5) return;
+      state.velX -= (_airKnockbackDir.x / length) * impulse;
+      state.velZ -= (_airKnockbackDir.z / length) * impulse;
+    }
+
     /** Ease the banked recoil back out once the player stops shooting. */
     function updateRecoilRecovery(dt) {
       if (state.recoilPitchAccum === 0 && state.recoilYawAccum === 0) return;
@@ -20947,6 +21011,7 @@
       state.lastShot = now;
       if (state.weaponIndex !== 8) w.ammo -= 1;
       if (isTrainingMap(CURRENT_MAP)) registerTrainingShot();
+      applyAirWeaponKnockback(w);
 
       if (state.weaponIndex === 6) {
         playGunSound(w);
@@ -21939,8 +22004,17 @@
       // its 1.65 eye reference, so ground snapping, fall damage and every wall test that
       // hardcodes 1.65 keep working untouched.
       camera.position.y -= CROUCH_EYE_DROP * crouchAmt;
+      rigMotion.forward = -(state.velX * Math.sin(player.yaw) + state.velZ * Math.cos(player.yaw));
+      rigMotion.side = _latSpeed;
+      if (rigMotion.lastYaw === null) rigMotion.lastYaw = player.yaw;
+      let _dYaw = player.yaw - rigMotion.lastYaw;
+      _dYaw = Math.atan2(Math.sin(_dYaw), Math.cos(_dYaw));
+      rigMotion.lastYaw = player.yaw;
+      rigMotion.yawRate = dt > 0 ? _dYaw / dt : 0;
       const rig = updateCameraRig(dt, _stride, player.onGround, player.velocityY);
       camera.position.y += rig.y;
+      camera.position.x += right.x * rig.side;
+      camera.position.z += right.z * rig.side;
       camera.rotation.y = player.yaw + rig.yaw;
       camera.rotation.x = player.pitch + rig.pitch;
       camera.rotation.z = cameraMotionEnabled ? state.camRoll + rig.roll : 0;
@@ -25718,6 +25792,7 @@
       for (let i = state.tracers.length - 1; i >= 0; i--) {
         const t = state.tracers[i];
         t.life -= dt;
+        if (t.own) t.group.visible = viewMode !== 0;
         const k = Math.max(0, t.life / t.maxLife);
         for (const p of t.parts) {
           p.material.opacity = p.baseOpacity * k;
@@ -27856,6 +27931,9 @@
         get avatar() { return viewAvatar; },
         get water() { return pvpWaterMirrors; },
         get sunShadow() { return moon.shadow; },
+        /** What the world-detail pass rounded and refined at the last map load (js/world-detail.js). */
+        get detail() { return lastDetailStats; },
+        relief(on) { reliefSwitch.value = on ? 1 : 0; },
         /** The baked suns, the actor pass and what was found to move (js/shadows.js). */
         get shadows() {
           return {
