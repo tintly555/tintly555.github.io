@@ -8,8 +8,8 @@ import { Pass, FullScreenQuad } from "https://cdn.jsdelivr.net/npm/three@0.182.0
 import { ShaderPass } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/postprocessing/ShaderPass.js";
 import { OutputPass } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/postprocessing/OutputPass.js";
 import { FXAAShader } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/shaders/FXAAShader.js";
-import { VERTEX, LIGHTING, REFLECTION, METER, ADAPT, COMPOSITE, GRADE } from "./post-fx-shaders.js?v=20261220-court-v3";
-import { DEFAULT_FX } from "./post-fx-settings.js?v=7-no-edge-outline";
+import { VERTEX, LIGHTING, REFLECTION, METER, ADAPT, COMPOSITE, GRADE } from "./post-fx-shaders.js?v=20261220-grain-v1";
+import { DEFAULT_FX } from "./post-fx-settings.js?v=20261220-grain-v1";
 
 const wrap = values => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { value }]));
 
@@ -95,7 +95,7 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
       uShadow: new THREE.Color(), uHighlight: new THREE.Color(), uMixR: new THREE.Vector3(1,0,0),
       uMixG: new THREE.Vector3(0,1,0), uMixB: new THREE.Vector3(0,0,1),
       uCurve: new THREE.Vector4(0,.25,.5,.75), uWhitePoint: 1, uCurveRGB: new THREE.Vector3(.5,.5,.5),
-      uSplit: 0, uBalance: 0,
+      uSplit: 0, uBalance: 0, uGrain: 0, uGrainSize: 1, uGrainSeed: new THREE.Vector2(),
     }),
   };
   const grade = new ShaderPass(material(GRADE, gradeU));
@@ -199,6 +199,8 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
       rawW = Math.max(1, Math.round(w * dpr)); rawH = Math.max(1, Math.round(h * dpr));
       composer.setSize(rawW, rawH);
       matrices.uPixel.value.set(1 / rawW, 1 / rawH);
+      // Grain the same size on screen at any resolution: about 1.4 px across at 1080 lines.
+      gradeU.uGrainSize.value = Math.max(1, rawH / 1080 * 1.4);
       applyAntialiasLevel();
       resizeAnalysis();
       hasHistory = false;
@@ -244,6 +246,9 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
       gradeU.uDOF.value = cfg.dof * (aiming ? .55 : 1);
       gradeU.uDistortion.value = aiming ? 0 : cfg.distortion;
       gradeU.uPanini.value = cfg.cameraLens;
+      // A new pattern every frame, as each frame of film has its own grains.
+      gradeU.uGrain.value = cfg.grain;
+      gradeU.uGrainSeed.value.set(Math.floor(Math.random() * 512), Math.floor(Math.random() * 512));
       reflectionU.uWaterTime.value = waterTime;
       motion = motionBlur ? cfg.motion * (aiming ? .32 : 1) : 0;
     },

@@ -1722,7 +1722,7 @@
     #needleHud.nh-inject .nh-bar-fill { background: #88ccff; }
 </style>
   <link rel="stylesheet" href="interface.css?v=20261220-court-v3">
-  <link rel="stylesheet" href="hud.css?v=20261207-hud-v1">
+  <link rel="stylesheet" href="hud.css?v=20261220-hud-v2">
   <script>
     (function () {
       function normBase(b) {
@@ -2047,7 +2047,12 @@
   <div id="hudTop">
     <div id="cameraRecordOSD" aria-hidden="true">
       <span class="camera-record-state"><i></i>REC</span>
+      <span class="camera-record-time" id="cameraRecordTime">00:00:00:00</span>
       <span class="camera-record-mode">HD&nbsp;·&nbsp;60</span>
+    </div>
+    <div id="hudCompass" aria-hidden="true">
+      <div class="hc-window"><div class="hc-tape" id="hudCompassTape"></div></div>
+      <b id="hudCompassDeg">000</b>
     </div>
     <div id="gauntletObjective" role="status" hidden>
       <span class="obj-text" id="gauntletObjectiveText"></span>
@@ -2315,6 +2320,33 @@
               <p data-i18n="gfxCameraMotionHint" style="font-size:11px;opacity:0.65;margin-top:10px;max-width:480px;line-height:1.45;">
                 Toggles view shake, leaning, and landing bob. Movement and aiming still work normally.
               </p>
+            </div>
+            <div class="settings-row" id="camFxSettings">
+              <label>Camera effects</label>
+              <p style="font-size:11px;opacity:0.65;margin:0 0 8px;max-width:480px;line-height:1.45;">
+                Strength of each camera motion, 0% to 150%. 100% is the tuned feel. Off when Camera shake and tilt is off.
+              </p>
+              <div class="cam-fx-row">
+                <label><span>Head bob</span> <span class="value-pill" id="lblCamBob">100%</span></label>
+                <input type="range" id="rngCamBob" min="0" max="1.5" step="0.05" value="1" />
+                <p style="font-size:11px;opacity:0.6;margin:4px 0 0;max-width:480px;line-height:1.4;">Walking bob, footsteps, breathing and sway.</p>
+              </div>
+              <div class="cam-fx-row">
+                <label><span>Camera tilt</span> <span class="value-pill" id="lblCamTilt">100%</span></label>
+                <input type="range" id="rngCamTilt" min="0" max="1.5" step="0.05" value="1" />
+                <p style="font-size:11px;opacity:0.6;margin:4px 0 0;max-width:480px;line-height:1.4;">Lean into strafes and turns, and the heave of the view.</p>
+              </div>
+              <div class="cam-fx-row">
+                <label><span>Impact kicks</span> <span class="value-pill" id="lblCamKick">100%</span></label>
+                <input type="range" id="rngCamKick" min="0" max="1.5" step="0.05" value="1" />
+                <p style="font-size:11px;opacity:0.6;margin:4px 0 0;max-width:480px;line-height:1.4;">Recoil, landings, hits and quakes.</p>
+              </div>
+              <div class="cam-fx-row">
+                <label><span>HUD drift</span> <span class="value-pill" id="lblCamHud">100%</span></label>
+                <input type="range" id="rngCamHud" min="0" max="1.5" step="0.05" value="1" />
+                <p style="font-size:11px;opacity:0.6;margin:4px 0 0;max-width:480px;line-height:1.4;">How far the corner readouts trail behind turns and jumps.</p>
+              </div>
+              <button type="button" class="settings-action-btn" id="btnCamFxReset">Reset camera effects</button>
             </div>
             <div class="settings-row">
               <label data-i18n="gfxMotionBlurLabel">Motion blur</label>
@@ -3443,7 +3475,7 @@ if (typeof window !== "undefined") {
     {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.182.0/build/three.module.js"}}
   </script>
   <script type="module" src="js/game-cursor.js?v=1"></script>
-  <script type="module" src="js/main.js?v=20261220-detail-v3"></script>
+  <script type="module" src="js/main.js?v=20261220-speed80-v1"></script>
   <footer id="pageFooter" style="position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;align-items:center;gap:16px;padding:10px 14px;background:transparent;backdrop-filter:none;z-index:101;pointer-events:auto;">
     <img src="images/tintly555.png" alt="Tintly555" style="height:28px;width:auto;display:block;opacity:0.75;" />
     <img src="images/jimmyqrg.png" alt="JimmyQrg" style="height:32px;width:auto;display:block;margin-bottom:2px;opacity:0.75;" />

@@ -265,6 +265,52 @@ body:not(.game-active) #hud { display: none; }
   animation: cameraRecordPulse 1.25s steps(2, end) infinite;
 }
 .camera-record-mode { color: rgba(225, 233, 239, 0.55); }
+.camera-record-time { color: rgba(238, 241, 238, 0.82); letter-spacing: 0.1em; min-width: 9.4em; text-align: center; }
+
+/* Compass: a heading tape, 100 degrees wide, under the camera readout. */
+#hudCompass { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; margin-top: -3px; }
+.hc-window {
+  position: relative;
+  width: 260px;
+  height: 22px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 22%, #000 78%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 22%, #000 78%, transparent);
+}
+.hc-window::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 2px;
+  height: 9px;
+  margin-left: -1px;
+  background: var(--z-accent);
+  box-shadow: 0 0 6px rgba(241, 187, 106, 0.7);
+}
+.hc-tape { position: absolute; left: 0; top: 0; height: 100%; will-change: transform; }
+.hc-tape i { position: absolute; bottom: 0; width: 1px; height: 4px; background: rgba(238, 241, 238, 0.42); }
+.hc-tape i.m { height: 7px; background: rgba(238, 241, 238, 0.6); }
+.hc-tape span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  color: var(--z-dim);
+  font-variant-numeric: tabular-nums;
+}
+.hc-tape span.c { font-size: 11px; color: var(--z-ink); }
+.hc-tape span.c.n { color: var(--z-accent-hot); }
+#hudCompassDeg {
+  font-weight: 400;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: var(--z-accent);
+  font-variant-numeric: tabular-nums;
+}
+body.hud-dead #hudCompass { opacity: 0; }
 @keyframes cameraRecordPulse { to { opacity: 0.3; } }
 
 #gauntletObjective {

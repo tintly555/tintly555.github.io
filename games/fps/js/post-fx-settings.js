@@ -24,7 +24,8 @@ export const FX_GROUPS = [
     slider("motion", "Camera motion blur intensity", .16),
     slider("fringe", "Chromatic aberration", .14),
     slider("distortion", "Lens distortion", 0, -.35, .35),
-    slider("cameraLens", "Recording lens compression", .46),
+    slider("cameraLens", "Wide-angle lens compression", .46),
+    slider("grain", "Film grain", .5),
     slider("vignette", "Vignette", .86),
   ]],
   ["Color adjustment and white balance", [

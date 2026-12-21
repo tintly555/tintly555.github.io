@@ -254,6 +254,8 @@ export const GRADE = `
   uniform sampler2D tDiffuse;
   uniform float uVignette,uFringe,uSaturation,uContrast,uWeak;
   uniform float uDOF,uMotion,uDistortion,uPanini,uSplit,uBalance,uWhitePoint;
+  uniform float uGrain,uGrainSize;
+  uniform vec2 uGrainSeed;
   uniform vec3 uWhiteBalance,uTint,uLift,uGamma,uGain,uCurveRGB,uShadow,uHighlight,uMixR,uMixG,uMixB;
   uniform vec4 uCurve;
   uniform mat4 uPreviousVP;
@@ -278,6 +280,21 @@ export const GRADE = `
       xy*= (1.+uDistortion*r2*.26)/max(1.,1.+uDistortion*.52);
     }
     return clamp(xy*.5+.5,uPixel,1.-uPixel);
+  }
+
+  // Film grain: dye clouds a pixel or two across (value noise in two octaves), drawn fresh every frame.
+  float grainHash(vec2 p){
+    vec3 q=fract(vec3(p.xyx)*.1031);
+    q+=dot(q,q.yzx+33.33);
+    return fract((q.x+q.y)*q.z);
+  }
+  float grainNoise(vec2 p){
+    vec2 i=floor(p),f=fract(p);
+    f=f*f*(3.-2.*f);
+    return mix(mix(grainHash(i),grainHash(i+vec2(1.,0.)),f.x),mix(grainHash(i+vec2(0.,1.)),grainHash(i+1.),f.x),f.y);
+  }
+  float grainAt(vec2 p){
+    return (grainNoise(p)+grainNoise(p*1.93+vec2(11.7,5.3))*.6)/1.6-.5;
   }
 
   float channelCurve(float x,float mid){
@@ -355,6 +372,16 @@ export const GRADE = `
       float range=smoothstep(.16,.85,luma(col)+uBalance*.28);
       vec3 tint=mix(uShadow,uHighlight,range);
       col*=mix(vec3(1.),tint/max(luma(tint),.08),uSplit*.60);
+    }
+    if(uGrain>0.){
+      // On the developed image, as on film: strongest in the mid-tones and shadows, thinning in the highlights,
+      // mostly in brightness with a little colour in each layer.
+      vec2 gp=gl_FragCoord.xy/uGrainSize+uGrainSeed;
+      float g=grainAt(gp);
+      vec3 dye=vec3(grainAt(gp+vec2(41.,7.)),grainAt(gp+vec2(13.,59.)),grainAt(gp+vec2(73.,29.)));
+      float l=clamp(luma(col),0.,1.);
+      float response=(.45+2.2*l*(1.-l))*(1.-.55*l*l);
+      col+=(vec3(g)+dye*.3)*uGrain*.34*response;
     }
     col*=1.-uVignette*smoothstep(.18,.73,radial);
     col=mix(col,vec3(luma(col)),uWeak*.29);

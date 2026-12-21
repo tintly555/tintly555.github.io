@@ -24,11 +24,11 @@
     import { createGauntletThemes } from "./gauntlet-themes.js?v=20261220-detail-v3";
     import { createGauntletMusic } from "./gauntlet-music.js?v=1";
     import { waterAt, waterJumpSpeed, wetObject, waterShot, wakeAt } from "./water-contact.js?v=20261220-court-v3";
-    import { createPostFx, applyDisplayTone } from "./post-fx.js?v=20261220-court-v3";
-    import { DEFAULT_FX, loadFxSettings, mountFxSettings } from "./post-fx-settings.js?v=6";
+    import { createPostFx, applyDisplayTone } from "./post-fx.js?v=20261220-grain-v1";
+    import { DEFAULT_FX, loadFxSettings, mountFxSettings } from "./post-fx-settings.js?v=20261220-grain-v1";
     // Built once: the "post effects off" settings used by renderWorld, and the weapon-to-water-splash table.
     const NEUTRAL_FX = { ...DEFAULT_FX, bloom: 0, ao: "off", aoStrength: 0, ssr: 0, shafts: 0, flare: 0, adapt: 0,
-      blood: 0, weakness: 0, dof: 0, motion: 0, fringe: 0, distortion: 0, cameraLens: 0, vignette: 0 };
+      blood: 0, weakness: 0, dof: 0, motion: 0, fringe: 0, distortion: 0, cameraLens: 0, grain: 0, vignette: 0 };
     const WATER_SPLASH_BY_WEAPON = { Pistol: .5, SMG: .5, "Assault Rifle": .7, Shotgun: 1.2, "Anti-Materiel Rifle": 1.5, "Paralysis Dart": .25 };
     import { createImpactFx } from "./impact-fx.js?v=4";
     import { poseZombieVariant } from "./zombie-variants.js?v=5";
@@ -403,6 +403,8 @@
       postFx: true,
       motionBlur: true,
       cameraMotion: true,
+      // Camera effect strengths, 0 (off) to 1.5 (exaggerated); 1 is the authored feel.
+      cameraFx: { bob: 1, tilt: 1, kick: 1, hud: 1 },
       effects: { ...DEFAULT_FX },
       texturesOn: true,
       renderDistanceIndex: 2,
@@ -442,6 +444,11 @@
         const hasMotionBlurToggle = typeof o.motionBlur === "boolean";
         if (hasMotionBlurToggle) gameSettings.motionBlur = o.motionBlur;
         if (typeof o.cameraMotion === "boolean") gameSettings.cameraMotion = o.cameraMotion;
+        if (o.cameraFx && typeof o.cameraFx === "object") {
+          for (const k of CAM_FX_KEYS) {
+            if (typeof o.cameraFx[k] === "number") gameSettings.cameraFx[k] = THREE.MathUtils.clamp(o.cameraFx[k], 0, CAM_FX_MAX);
+          }
+        }
         gameSettings.effects = loadFxSettings(o.effects);
         // Older saves shipped with motion blur fixed at zero. This new explicit
         // toggle replaces that implicit default, so migrate once to the gentle default.
@@ -8860,7 +8867,7 @@
       yaw: 0,
       pitch: 0,
       radius: 0.34,
-      speed: 13 * PLAYER_SPEED_FACTOR,
+      speed: 12.1333333, // walking pace: 13 * 7/6 (PLAYER_SPEED_FACTOR) at 80%, precalculated
       health: 100,
       maxHealth: 100,
       regenTimer: 0,
@@ -10534,16 +10541,25 @@
      * damped springs, so the view kicks and settles with a little overshoot; `quake` is a
      * decaying low-frequency shake for ground slams. Walking adds stride-locked sway and nod.
      */
+    const CAM_FX_KEYS = ["bob", "tilt", "kick", "hud"];
+    const CAM_FX_MAX = 1.5;
     const camRig = { pitch: 0, vp: 0, roll: 0, vr: 0, yaw: 0, vy: 0, fov: 0, vf: 0, quake: 0, quakeT: 0 };
     /** What the body is doing this frame, for the rig: velocity along and across the view (m/s), turn rate (rad/s). */
     const rigMotion = { forward: 0, side: 0, yawRate: 0, lastYaw: null };
+    /** One camera effect's strength (Settings → Graphics → Camera); 0 when Camera shake and tilt is off. */
+    function camFxScale(key) {
+      if (gameSettings.cameraMotion === false) return 0;
+      return THREE.MathUtils.clamp(gameSettings.cameraFx?.[key] ?? 1, 0, CAM_FX_MAX);
+    }
     function addCamKick({ pitch = 0, roll = 0, yaw = 0, fov = 0 } = {}) {
-      if (gameSettings.cameraMotion === false) return;
-      camRig.vp += pitch * 26; camRig.vr += roll * 26; camRig.vy += yaw * 26; camRig.vf += fov * 26;
+      const k = camFxScale("kick");
+      if (k <= 0) return;
+      camRig.vp += pitch * 26 * k; camRig.vr += roll * 26 * k; camRig.vy += yaw * 26 * k; camRig.vf += fov * 26 * k;
     }
     function addQuake(amount) {
-      if (gameSettings.cameraMotion === false) return;
-      camRig.quake = Math.min(1.4, camRig.quake + amount);
+      const k = camFxScale("kick");
+      if (k <= 0) return;
+      camRig.quake = Math.min(1.4, camRig.quake + amount * k);
       camRig.quakeT = 0;
     }
     const heatVignette = document.createElement("div");
@@ -10606,14 +10622,17 @@
       m.still = dampScalar(m.still, grounded && speed < 0.4 ? 1 : 0, dt, 1.5);
       const breath = Math.sin(ck * 1.55) + 0.3 * Math.sin(ck * 3.1 + 0.6);
       const sway = Math.sin(phase) * 0.011 * gait * steady;
+      // Strengths from Settings → Camera: bob (stride, breath, sway, heave), tilt (roll and lean), and the
+      // kicks, which are already scaled where they are added (addCamKick / addQuake).
+      const bob = camFxScale("bob"), tilt = camFxScale("tilt");
       return {
-        pitch: camRig.pitch + qp + Math.cos(phase * 2) * 0.0032 * gait * steady + air + Math.sin(ck * 7.7) * 0.005 * camRig.heat + Math.sin(ck * 5.4) * 0.004 * camRig.air
-          + THREE.MathUtils.clamp(m.af * 0.0006, -0.012, 0.012) * steady + breath * 0.0011 * m.still * steady,
-        roll: camRig.roll + qr + Math.sin(phase) * 0.0052 * gait * steady + Math.sin(ck * 5.3) * 0.007 * camRig.heat + (Math.sin(ck * 3.1) + Math.sin(ck * 7.9) * 0.5) * 0.006 * camRig.air
-          - THREE.MathUtils.clamp(m.as * 0.0005, -0.01, 0.01) * steady - m.turn * 0.0035 * steady,
-        yaw: camRig.yaw + Math.sin(phase * 0.5) * 0.0036 * gait * steady,
-        y: qy + m.sy * steady + breath * 0.0022 * m.still * steady,
-        side: sway,
+        pitch: camRig.pitch + qp + (Math.cos(phase * 2) * 0.0032 * gait * steady + air + Math.sin(ck * 7.7) * 0.005 * camRig.heat + Math.sin(ck * 5.4) * 0.004 * camRig.air
+          + THREE.MathUtils.clamp(m.af * 0.0006, -0.012, 0.012) * steady + breath * 0.0011 * m.still * steady) * bob,
+        roll: camRig.roll + qr + (Math.sin(phase) * 0.0052 * gait * steady + Math.sin(ck * 5.3) * 0.007 * camRig.heat + (Math.sin(ck * 3.1) + Math.sin(ck * 7.9) * 0.5) * 0.006 * camRig.air
+          - THREE.MathUtils.clamp(m.as * 0.0005, -0.01, 0.01) * steady - m.turn * 0.0035 * steady) * tilt,
+        yaw: camRig.yaw + Math.sin(phase * 0.5) * 0.0036 * gait * steady * tilt,
+        y: qy + (m.sy * steady + breath * 0.0022 * m.still * steady) * bob,
+        side: sway * bob,
         fov: camRig.fov + camRig.air * 2 + camRig.heat * 1.2,
       };
     }
@@ -14666,10 +14685,76 @@
       _hudEls.tickEls.forEach((t, i) => t.classList.toggle("spent", i < spent));
     }
 
+    /**
+     * The HUD as worn kit rather than a sticker on the screen: a heading tape and a running timecode on the camera
+     * readout, and the corner readouts drifting a few pixels behind fast turns, looks up and down, jumps and falls
+     * (the same lag the view model takes, from viewDynamics) before settling back. The reticle never moves.
+     * Camera Motion off holds them still.
+     */
+    const HC_PX = 2.6;            // compass pixels per degree (the 260 px window shows 100 degrees)
+    const _hudPresence = { built: false, tape: null, deg: null, time: null, sway: [], recStart: 0, live: false,
+      heading: -1, timeText: "", x: 0, y: 0 };
+    function buildHudPresence() {
+      const P = _hudPresence;
+      P.built = true;
+      P.tape = document.getElementById("hudCompassTape");
+      P.deg = document.getElementById("hudCompassDeg");
+      P.time = document.getElementById("cameraRecordTime");
+      if (!P.tape) return;
+      const names = { 0: "N", 45: "NE", 90: "E", 135: "SE", 180: "S", 225: "SW", 270: "W", 315: "NW" };
+      let html = "";
+      // Two turns and a half (-180 to 540), so the window never runs off the tape.
+      for (let d = -180; d <= 540; d += 5) {
+        const x = ((d + 180) * HC_PX).toFixed(1);
+        const a = ((d % 360) + 360) % 360;
+        if (names[a] !== undefined) html += `<span class="c${a === 0 ? " n" : ""}" style="left:${x}px">${names[a]}</span><i class="m" style="left:${x}px"></i>`;
+        else if (a % 15 === 0) html += `<span style="left:${x}px">${String(a).padStart(3, "0")}</span><i class="m" style="left:${x}px"></i>`;
+        else html += `<i style="left:${x}px"></i>`;
+      }
+      P.tape.innerHTML = html;
+      P.tape.style.width = `${720 * HC_PX}px`;
+    }
+    function updateHudPresence(now) {
+      const P = _hudPresence;
+      if (!P.built) buildHudPresence();
+      const live = gameWorldReady && menuEl && menuEl.style.display === "none";
+      if (live && !P.live) P.recStart = now;
+      P.live = live;
+      if (!live) return;
+      // Heading clockwise from north (-Z): yaw 0 looks north, and yaw grows turning left.
+      const heading = (((-player.yaw * 180 / Math.PI) % 360) + 360) % 360;
+      if (P.tape && Math.abs(heading - P.heading) > 0.05) {
+        P.heading = heading;
+        P.tape.style.transform = `translate3d(${(130 - (heading + 180) * HC_PX).toFixed(1)}px,0,0)`;
+        const text = String(Math.round(heading) % 360).padStart(3, "0");
+        if (P.deg.textContent !== text) P.deg.textContent = text;
+      }
+      if (P.time) {
+        const ms = Math.max(0, now - P.recStart);
+        const sec = Math.floor(ms / 1000);
+        const two = (n) => String(n).padStart(2, "0");
+        const text = `${two(Math.floor(sec / 3600))}:${two(Math.floor(sec / 60) % 60)}:${two(sec % 60)}:${two(Math.floor((ms % 1000) * 0.06))}`;
+        if (text !== P.timeText) { P.timeText = text; P.time.textContent = text; }
+      }
+      if (!P.sway.length) {
+        for (const id of ["hudVitals", "hudArms", "hudTop", "hud"]) { const el = document.getElementById(id); if (el) P.sway.push(el); }
+      }
+      const on = player.health > 0 ? camFxScale("hud") : 0;
+      const v = viewDynamics;
+      const x = on * THREE.MathUtils.clamp(v.lagX / 0.079 * 7 + v.sidestep * 2, -9, 9);
+      const y = on * THREE.MathUtils.clamp(v.lagY / 0.065 * 5 + v.air * 3, -7, 7);
+      if (Math.abs(x - P.x) > 0.2 || Math.abs(y - P.y) > 0.2) {
+        P.x = x; P.y = y;
+        const value = `${x.toFixed(1)}px ${y.toFixed(1)}px`;
+        for (const el of P.sway) el.style.translate = value;
+      }
+    }
+
     function updateGameHud() {
       updateGauntletObjectiveHud();
       buildGameHud();
       const now = performance.now();
+      updateHudPresence(now);
       const alive = player.health > 0;
       if (_hudKeys.dead !== !alive) { _hudKeys.dead = !alive; document.body.classList.toggle("hud-dead", !alive && gameWorldReady); }
       // The controls sheet folds itself away after the intro window; the card's hint comes back.
@@ -18929,7 +19014,7 @@
           // every frame in updatePlayer): W → forward, W+A → diagonal forward-left,
           // etc. If the player has no recent movement input, fall back to camera-
           // forward. Wall sliding + the 350ms cooldown still apply.
-          const DASH_DIST = 16.0;
+          const DASH_DIST = 12.8; // 16 m at 80%
           const DASH_DURATION_MS = isJetActive() ? 290 : 200;
           const cp = Math.cos(player.pitch);
           let dirX;
@@ -21973,7 +22058,7 @@
       }
       const cameraMotionEnabled = gameSettings.cameraMotion !== false;
       const bobTarget = (cameraMotionEnabled && movingNow && player.onGround)
-        ? Math.abs(Math.sin(state.walkPhase)) * 0.026 * Math.min(1, _stride)
+        ? Math.abs(Math.sin(state.walkPhase)) * 0.026 * Math.min(1, _stride) * camFxScale("bob")
         : 0;
       state.smoothHeadBob = dampScalar(state.smoothHeadBob, bobTarget, dt, 11);
 
@@ -21983,13 +22068,13 @@
         state.landDip = Math.max(state.landDip, Math.min(0.2, (-_impactVy - 2.5) * 0.024));
         addCamKick({ pitch: -Math.min(0.06, (-_impactVy - 2.5) * 0.012), roll: (Math.random() - 0.5) * Math.min(0.03, (-_impactVy - 2.5) * 0.006) });
       }
-      state.landDipVis = dampScalar(state.landDipVis, cameraMotionEnabled ? state.landDip : 0, dt, 26);
+      state.landDipVis = dampScalar(state.landDipVis, cameraMotionEnabled ? state.landDip * camFxScale("bob") : 0, dt, 26);
       state.landDip = dampScalar(state.landDip, 0, dt, 7.5);
 
       // Lean into a strafe. Roll is derived from sideways velocity, so it eases in and out
       // with the movement itself; under 1° at full speed, identical on every quality tier.
       const _latSpeed = state.velX * right.x + state.velZ * right.z;
-      const _rollTarget = !cameraMotionEnabled || _dashing ? 0 : -THREE.MathUtils.clamp(_latSpeed / player.speed, -1, 1) * 0.036;
+      const _rollTarget = !cameraMotionEnabled || _dashing ? 0 : -THREE.MathUtils.clamp(_latSpeed / player.speed, -1, 1) * 0.036 * camFxScale("tilt");
       state.camRoll = dampScalar(state.camRoll, _rollTarget, dt, 9);
       if (!cameraMotionEnabled) state.smoothHeadBob = state.landDip = state.landDipVis = state.camRoll = state.camShake = 0;
 
@@ -27758,6 +27843,33 @@
         saveGameSettings();
       });
     }
+    // Camera effect strengths (Settings → Graphics → Camera). Each slider writes its own field; the reset puts all back to 1.
+    const CAM_FX_SLIDERS = [["rngCamBob", "lblCamBob", "bob"], ["rngCamTilt", "lblCamTilt", "tilt"],
+      ["rngCamKick", "lblCamKick", "kick"], ["rngCamHud", "lblCamHud", "hud"]];
+    const syncCamFxSliders = () => {
+      for (const [rid, lid, key] of CAM_FX_SLIDERS) {
+        const r = document.getElementById(rid), l = document.getElementById(lid);
+        const v = THREE.MathUtils.clamp(gameSettings.cameraFx?.[key] ?? 1, 0, CAM_FX_MAX);
+        if (r) r.value = String(v);
+        if (l) l.textContent = `${Math.round(v * 100)}%`;
+      }
+    };
+    for (const [rid, lid, key] of CAM_FX_SLIDERS) {
+      const r = document.getElementById(rid);
+      if (!r) continue;
+      r.min = "0"; r.max = String(CAM_FX_MAX); r.step = "0.05";
+      r.addEventListener("input", () => {
+        gameSettings.cameraFx[key] = THREE.MathUtils.clamp(+r.value, 0, CAM_FX_MAX);
+        syncCamFxSliders();
+      });
+      r.addEventListener("change", saveGameSettings);
+    }
+    document.getElementById("btnCamFxReset")?.addEventListener("click", () => {
+      for (const key of CAM_FX_KEYS) gameSettings.cameraFx[key] = 1;
+      syncCamFxSliders();
+      saveGameSettings();
+    });
+    syncCamFxSliders();
     for (const [id, key, enabled] of [
       ["btnCameraMotionOff", "cameraMotion", false],
       ["btnCameraMotionOn", "cameraMotion", true],
