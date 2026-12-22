@@ -1,4 +1,4 @@
-import { createWaterBody } from "./water-body.js?v=20261220-echo-v1";
+import { createWaterBody } from "./water-body.js?v=20261221-yard-v2";
 /*
  * DUSTFALL — a frontier town in a desert valley about 220 m across, on a hot afternoon.
  *
@@ -51,6 +51,7 @@ export function town(core) {
     bounds: { x0: -122, x1: 122, z0: -122, z1: 122 },   // the sky behind the valley wall; the wall's own foot is the edge (kit.edge)
     spawns: SPAWNS,
     env: {
+      air: 0.55,   // how strongly sunbeams show (desert dust); see LIGHTING in post-fx-shaders.js
       bg: 0xc9d4dc, fog: 0xc9d4dc, fogNear: 70, fogFar: 640, bright: true,
       hemi: [0xe8f0ff, 0x9b7a58, 1.05], sun: [0xffeccc, 8.0, [-46, 50, 30]], shadow: 132, shadowSize: 4096, envIntensity: 1.05,
       sky: { sun: [-46, 50, 30], zenith: 0x4f8ad8, horizon: 0xdfe6ea, ground: 0xb99d72, sunColor: 0xfff4d8, cloud: 0.35 },
@@ -1072,10 +1073,10 @@ export function town(core) {
         const hay = [[bzc - 1, eave + 0.3], [bzc + 1, eave + 0.3], [bzc + 1, eave + 2.0], [bzc - 1, eave + 2.0]];
         roof({ x0: bx0, x1: bx1, z0: bz0, z1: bz1, y: eave, profile: [[0, 0], [2.6, 2.7], [6, 3.9]], m: shingle, gableM: plankRed, gableHoles: [[hay], []] });
         kit.block(bx0 + 0.3, bx0 + 7, 3.25, 3.5, bz0 + 0.3, bz1 - 0.3, plank);
-        kit.stairUp(bx0 + 7, bz0 + 1.1, "-x", 1.3, 3.5, woodDark, 0.34, 0);
-        kit.hitbox(0.12, 1.1, bz1 - bz0 - 2.4, bx0 + 7.06, 3.5, bzc + 0.9, "wood", false);
-        const loft = kit.part(woodDark); loft.box(0.1, 0.1, bz1 - bz0 - 2.4, bx0 + 7.06, 4.55, bzc + 0.9);
-        for (let z = bz0 + 2.2; z < bz1; z += 1.5) loft.box(0.12, 1.1, 0.12, bx0 + 7.06, 4.05, z);
+        kit.stairUp(bx0 + 7, bz0 + 1.7, "-x", 1.3, 3.5, woodDark, 0.34, 0);
+        kit.hitbox(0.12, 1.1, bz1 - bz0 - 3.0, bx0 + 7.06, 3.5, bzc + 1.2, "wood", false);
+        const loft = kit.part(woodDark); loft.box(0.1, 0.1, bz1 - bz0 - 3.0, bx0 + 7.06, 4.55, bzc + 1.2);
+        for (let z = bz0 + 2.8; z < bz1; z += 1.5) loft.box(0.12, 1.1, 0.12, bx0 + 7.06, 4.05, z);
         // The hay door's frame and its leaf hanging open, the hoist beam over it.
         trimB.box(0.4, 0.2, 2.4, bx0 - 0.1, eave + 2.1, bzc).box(1.8, 0.2, 0.2, bx0 - 0.6, eave + 3.0, bzc);
         kit.part(plankRed).box(0.08, 1.7, 1.9, bx0 - 0.2, eave + 1.15, bzc - 1.9, 0.5);
@@ -1142,7 +1143,7 @@ export function town(core) {
         // The ranch house: adobe, a shingled gable roof, a porch on the south side.
         {
           const x0 = -66, x1 = -54, z0 = 63, z1 = 71;
-          walls({ x0, x1, z0, z1, y0: 0, y1: 3.0, t: 0.45, m: adobe, openings: [{ side: "s", at: 6, w: 1.2, h: 2.2 }, { side: "s", at: 2.5, w: 1.2, h: 1.2, sill: 0.9 }, { side: "s", at: 9.5, w: 1.2, h: 1.2, sill: 0.9 }, { side: "n", at: 3, w: 1.1, h: 1.1, sill: 1.0 }, { side: "n", at: 9, w: 1.1, h: 1.1, sill: 1.0 }, { side: "w", at: 4, w: 1.2, h: 2.2 }, { side: "e", at: 4, w: 1.1, h: 1.1, sill: 1.0 }] });
+          walls({ x0, x1, z0, z1, y0: 0, y1: 3.0, t: 0.45, m: adobe, openings: [{ side: "s", at: 3.9, w: 1.2, h: 2.2 }, { side: "s", at: 2.5, w: 1.2, h: 1.2, sill: 0.9 }, { side: "s", at: 9.5, w: 1.2, h: 1.2, sill: 0.9 }, { side: "n", at: 3, w: 1.1, h: 1.1, sill: 1.0 }, { side: "n", at: 9, w: 1.1, h: 1.1, sill: 1.0 }, { side: "w", at: 4, w: 1.2, h: 2.2 }, { side: "e", at: 4, w: 1.1, h: 1.1, sill: 1.0 }] });
           kit.block(-60.2, -59.8, 0, 3.0, z0 + 0.45, z1 - 0.45, adobe, [[-60.4, -59.6, 0, 2.2, 66, 67.4]]);
           roof({ x0, x1, z0, z1, y: 3.0, profile: [[0, 0], [4, 1.7]], m: shingle, gableM: adobe });
           const porch = kit.part(weathered);

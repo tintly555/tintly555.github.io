@@ -19,18 +19,21 @@
  * Stairs rise 0.3 per tread (the player auto-steps 0.32).
  */
 import { mergeGeometries } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/BufferGeometryUtils.js";
-import { batchBox } from "./world-detail.js?v=20261220-detail-v3";
-import { createSurfaces, rngFor, fbm } from "./gauntlet-surfaces.js?v=20261220-court-v3";
-import { createNature } from "./pvp-nature.js?v=20261220-earth-v2";
-import { Heightfield, makeNoise, terrainMaterial, buildTerrainMeshes, buildFarTerrain, terrainRayProxy, boxSetRayProxy, rockGeometry, triplanarMaterial, smooth, lerp, polylineDistance, spline, distanceField, rectIndex } from "./terrain.js?v=20261220-shadow-v1";
-import { createFlora } from "./flora.js?v=20261220-ring-v3";
-import { foundry } from "./pvp-map-foundry.js?v=20261220-echo-v1";
-import { station } from "./pvp-map-station.js?v=20261220-echo-v1";
-import { ruins } from "./pvp-map-ruins.js?v=20261220-echo-v1";
-import { bright } from "./pvp-map-bright.js?v=20261220-court-v3";
-import { town } from "./pvp-map-town.js?v=20261220-echo-v1";
+import { batchBox } from "./world-detail.js?v=20261221-huge-v5";
+import { createSurfaces, rngFor, fbm } from "./gauntlet-surfaces.js?v=20261221-yard-v2";
+import { createNature } from "./pvp-nature.js?v=20261221-huge-v5";
+import { Heightfield, makeNoise, terrainMaterial, setGroundDepth, buildTerrainMeshes, buildFarTerrain, terrainRayProxy, boxSetRayProxy, rockGeometry, triplanarMaterial, smooth, lerp, polylineDistance, spline, distanceField, rectIndex } from "./terrain.js?v=20261221-huge-v5";
+import { createFlora } from "./flora.js?v=20261221-huge-v5";
+import { foundry } from "./pvp-map-foundry.js?v=20261221-huge-v5";
+import { station } from "./pvp-map-station.js?v=20261221-huge-v5";
+import { ruins } from "./pvp-map-ruins.js?v=20261221-huge-v5";
+import { bright } from "./pvp-map-bright.js?v=20261221-huge-v5";
+import { town } from "./pvp-map-town.js?v=20261221-huge-v5";
 
 const TAU = Math.PI * 2;
+
+/** How far grass reaches on each graphics tier, POTATO to HUGE (metres). */
+const GRASS_RANGE = [0, 48, 72, 96, 128];
 
 export function createPvpMaps(THREE) {
   const surfaces = createSurfaces(THREE);
@@ -85,11 +88,34 @@ export function createPvpMaps(THREE) {
     return geometry;
   }
 
+  /**
+   * Re-map a box's UVs (built centred on the origin) so a texture tile is `tile` metres across in the world, in the
+   * same direction on every face as three's BoxGeometry uses (so normal maps keep their handedness).
+   */
+  function worldAnchoredUv(g, x, y, z, tile) {
+    const p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv;
+    if (!p || !n || !uv) return;
+    for (let i = 0; i < p.count; i++) {
+      const nx = n.getX(i), ny = n.getY(i), nz = n.getZ(i), ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
+      const wx = p.getX(i) + x, wy = p.getY(i) + y, wz = p.getZ(i) + z;
+      let u, v;
+      if (ax >= ay && ax >= az) { u = nx > 0 ? -wz : wz; v = wy; }
+      else if (ay >= az) { u = wx; v = ny > 0 ? -wz : wz; }
+      else { u = nz > 0 ? wx : -wx; v = wy; }
+      uv.setXY(i, u / tile, v / tile);
+    }
+    uv.needsUpdate = true;
+  }
+
   /** Merges boxes and cylinders into one mesh per material: scenery that is never collided with. */
   class Batch {
     constructor(tile = 3) { this.parts = []; this.tile = tile; }
     box(w, h, d, x, y, z, ry = 0, rz = 0, rx = 0) {
       const g = batchBox(THREE, w, h, d, this.tile) || boxUv(new THREE.BoxGeometry(w, h, d), w, h, d, this.tile);
+      // An upright box takes its texture from where it stands, not from its own corner: bricks, courses and
+      // mortar lines then run on across the joint between two pieces of one wall (each piece used to start a
+      // fresh pattern at its edge, so a wall read as separate panels).
+      if (!ry && !rz && !rx) worldAnchoredUv(g, x, y, z, this.tile);
       g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(1, 1, 1)));
       this.parts.push(g);
       return this;
@@ -979,7 +1005,7 @@ export function createPvpMaps(THREE) {
       if (def.env && def.env.sun) {
         const f = flora();
         f.setSun(def.env.sun[2], def.env.sun[0]);
-        f.setGrassRange(host.tier ? [0, 48, 72, 96][host.tier()] ?? 48 : 48);   // the sun shadow is baked, so grass can reach far
+        f.setGrassRange(GRASS_RANGE[host.tier ? host.tier() : 1] ?? 48);   // the sun shadow is baked, so grass can reach far
       }
       const t0 = performance.now();
       def.build(kit, host);
@@ -1001,18 +1027,23 @@ export function createPvpMaps(THREE) {
       const sky = def.env && def.env.sky;
       if (sky) {
         const n = nature();
-        const dome = sky.space ? n.space(sky) : n.sky(sky);
+        const clouds = !sky.space && host.renderer ? n.clouds(sky) : null;
+        const dome = sky.space ? n.space(sky) : n.sky(sky, clouds);
         host.scene.add(dome);
         // Point the leaf-realism sun/colour at the map's own sun (static per map).
         if (dome.material.uniforms.uSun) n.leafFx.sunDir.value.copy(dome.material.uniforms.uSun.value).normalize();
         if (dome.material.uniforms.uSunColor) n.leafFx.sunColor.value.copy(dome.material.uniforms.uSunColor.value);
         // A spinning station (`sky.spin` = seconds a turn) turns the stars about its axis (z), on the shared clock.
         const spinM = new THREE.Matrix4();
+        // The first sky is marched whole, here behind the loading screen.
+        if (clouds) clouds.update(host.renderer, sky, Date.now() / 1000, 0, host.tier ? host.tier() : 1);
         host.world.tick((dt, t, p) => {
           if (sky.spin && dome.material.uniforms.uSpin) dome.material.uniforms.uSpin.value.setFromMatrix4(spinM.makeRotationZ((t % sky.spin) / sky.spin * TAU));
-          dome.material.uniforms.uTime.value = t % 7200; if (dome.material.uniforms.uCT) dome.material.uniforms.uCT.value = t % 600; n.windTime.value = t % 7200;   // wall-clock seconds are too big for a shader float
+          dome.material.uniforms.uTime.value = t % 7200; n.windTime.value = t % 7200;   // wall-clock seconds are too big for a shader float
           n.wake.update(t, p);
-          if (dome.material.uniforms.uTier) dome.material.uniforms.uTier.value = host.tier ? host.tier() : 1;     // clouds: none, layer, raymarched, raymarched with self-shadow
+          if (clouds) clouds.update(host.renderer, sky, t, dt, host.tier ? host.tier() : 1);     // the next strip of cloud; a tier sets how finely
+          setGroundDepth(host.tier ? host.tier() : 1);
+          if (kit.floraUsed) flora().setGrassRange(GRASS_RANGE[host.tier ? host.tier() : 1] ?? 48);
           n.motion.value = host.quality ? host.quality() : 2;     // plants: 0 still, 1 wind, 2 wind and contact
           n.leafFx.fidelity.value = host.tier ? Math.max(host.tier(), host.tier() > 0 ? 2 : 0) : 2;  // leaf realism: REGULAR and HIGH alike, full at EXTREME
         });

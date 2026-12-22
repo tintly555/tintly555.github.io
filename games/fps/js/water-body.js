@@ -103,22 +103,37 @@ export function createWaterBody(THREE, field, { level, exitRise = 1.45, path = n
       varying float vDepth; varying vec2 vFlowUv; varying vec3 vW; varying vec4 vMirror;
       #include <common>
       #include <fog_pars_fragment>
-      float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      // A hash with no sine in it (a sine of a large argument loses its low bits and the noise shows its grid),
+      // value noise on a quintic curve, and a few octaves of it each turned and shifted so no cell lines up with
+      // the world axes or with the octave under it: the water has no visible tiles.
+      float h21(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
       float vnoise(vec2 p) {
-        vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        vec2 i = floor(p), f = fract(p); f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
         return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
       }
-      // Slope of the surface: travelling waves carried downstream, short chop across them, and slow boils.
+      const mat2 TURN = mat2(0.8, -0.6, 0.6, 0.8);
+      float fbm(vec2 p) {
+        float a = 0.5, sum = 0.0;
+        for (int k = 0; k < 3; k++) { sum += a * vnoise(p); p = TURN * p * 2.03 + vec2(17.1, 9.7); a *= 0.5; }
+        return sum / 0.875;
+      }
+      // Slope of the surface: travelling waves carried downstream, short chop across them, and slow boils. The
+      // plane waves are bent by a slow warp and their strength drifts, so crests wander instead of ruling the surface
+      // in straight, evenly spaced lines.
       vec2 slope(vec2 p, float t) {
         vec2 s = vec2(0.0);
-        s += vec2(0.15, 0.99) * 0.030 * cos(dot(p, vec2(0.15, 0.99)) * 1.3 - t * 1.6);
-        s += vec2(-0.55, 0.83) * 0.024 * cos(dot(p, vec2(-0.55, 0.83)) * 2.6 - t * 2.3);
+        p += (vec2(fbm(p * 0.21 + t * 0.03), fbm(p * 0.21 + 5.3 - t * 0.03)) - 0.5) * 2.6;
+        float drift = 0.65 + 0.7 * fbm(p * 0.13 + 31.0);
+        s += vec2(0.15, 0.99) * 0.030 * cos(dot(p, vec2(0.15, 0.99)) * 1.3 - t * 1.6) * drift;
+        s += vec2(-0.55, 0.83) * 0.024 * cos(dot(p, vec2(-0.55, 0.83)) * 2.6 - t * 2.3) * (1.35 - drift);
         s += vec2(0.8, 0.6) * 0.018 * cos(dot(p, vec2(0.8, 0.6)) * 4.7 - t * 3.1);
         s += vec2(-0.2, 0.98) * 0.014 * cos(dot(p, vec2(-0.2, 0.98)) * 8.3 - t * 4.4);
         s += vec2(0.62, -0.78) * 0.010 * cos(dot(p, vec2(0.62, -0.78)) * 13.1 - t * 5.9);
         s += vec2(0.97, 0.24) * 0.007 * cos(dot(p, vec2(0.97, 0.24)) * 21.0 - t * 7.4);
-        float b = vnoise(p * 0.35 + vec2(0.0, t * 0.15));
-        s += (vec2(vnoise(p * 0.9 + 3.1 - t * 0.2), vnoise(p * 0.9 - 7.7 + t * 0.2)) - 0.5) * 0.05 * b;
+        s += vec2(-0.83, -0.55) * 0.009 * cos(dot(p, vec2(-0.83, -0.55)) * 5.9 - t * 3.7);
+        s += vec2(0.41, 0.91) * 0.006 * cos(dot(p, vec2(0.41, 0.91)) * 17.3 - t * 6.6);
+        float b = fbm(p * 0.35 + vec2(0.0, t * 0.15));
+        s += (vec2(fbm(p * 0.9 + 3.1 - t * 0.2), fbm(p * 0.9 - 7.7 + t * 0.2)) - 0.5) * 0.06 * b;
         return s;
       }
       void main() {
@@ -167,15 +182,15 @@ export function createWaterBody(THREE, field, { level, exitRise = 1.45, path = n
         // The water itself: silt-green and murky. Light scatters back out of it, dimmer the deeper it is.
         float dk = smoothstep(0.05, 1.5 * uClarity, vDepth);
         vec3 body = mix(uShallow, uDeep, dk) * uLight;
-        body *= 0.92 + 0.16 * vnoise(vW.xz * 0.25 + vec2(0.0, -t * 0.12));
+        body *= 0.93 + 0.14 * fbm(vW.xz * 0.19 + vec2(0.0, -t * 0.12));
         vec3 col = mix(body, refl, F);
         // Sun glitter on the wave facets.
         vec3 R = reflect(-V, N);
         col += uSunColor * pow(max(dot(R, uSunDir), 0.0), 600.0) * 1.4 + uSunColor * pow(max(dot(R, uSunDir), 0.0), 60.0) * 0.06;
         // Foam where the water laps the bank and drifts in lines, plus splash rings.
-        float n = vnoise(vW.xz * 2.4 + vec2(t * 0.3, -t * 0.5)) * 0.6 + vnoise(vW.xz * 6.0 - t * 0.7) * 0.4;
+        float n = fbm(vW.xz * 2.4 + vec2(t * 0.3, -t * 0.5)) * 0.65 + vnoise(TURN * vW.xz * 6.0 - t * 0.7) * 0.35;
         float lap = 1.0 - smoothstep(0.0, 0.22, vDepth);
-        float streak = smoothstep(0.78, 0.95, vnoise(vec2(vFlowUv.x * 1.3, fp.y * 0.18))) * 0.35 * uFlow;
+        float streak = smoothstep(0.78, 0.95, fbm(vec2(vFlowUv.x * 1.3, fp.y * 0.18))) * 0.35 * uFlow;
         float foamA = clamp(lap * smoothstep(0.35, 0.7, n) * uFoam + streak * smoothstep(0.5, 0.8, n) + ringFoam, 0.0, 1.0);
         col = mix(col, vec3(0.78, 0.8, 0.76) * uLight, foamA * 0.75);
         float edge = smoothstep(-0.03, 0.08, vDepth);

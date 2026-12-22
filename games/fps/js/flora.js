@@ -19,7 +19,7 @@
  *              shrinking smoothly into the ground with distance, parted by the player
  *   wind       whole plants sway by height, leaves and fronds flutter at the tips, in travelling gusts
  */
-import { rngFor, fbm } from "./gauntlet-surfaces.js?v=20261220-court-v3";
+import { rngFor, fbm } from "./gauntlet-surfaces.js?v=20261221-yard-v2";
 
 const TAU = Math.PI * 2;
 const ATLAS = 2048, CELLS = 3;
@@ -112,13 +112,14 @@ function leafAtlas(THREE) {
   function twigCluster(seed, { hue, sat, lit, leafLen, leafWid, twigs = 7, perTwig = 7, spread = 1, serr = 0, gloss = 0, tipPow = 0.85, round = 1, stemCol = "rgb(92,70,48)" }) {
     return (W, H) => {
       const rnd = rngFor(seed), leaves = [];
-      const base = [W / 2, H - 10], top = [W / 2 + (rnd() - 0.5) * W * 0.1, H * 0.12];
+      const base = [W / 2, H - 10], top = [W / 2 + (rnd() - 0.5) * W * 0.1, Math.max(H * 0.12, leafLen + 16)];
       const main = []; for (let i = 0; i <= 10; i++) { const t = i / 10; main.push([base[0] + (top[0] - base[0]) * t + Math.sin(t * 3 + seed) * W * 0.025, base[1] + (top[1] - base[1]) * t]); }
       const twigLines = [main];
       for (let k = 0; k < twigs; k++) {
         const t = 0.18 + k / twigs * 0.74, side = k % 2 ? 1 : -1;
         const i = Math.floor(t * 10), p = main[i];
-        const ang = -Math.PI / 2 + side * (0.55 + rnd() * 0.45) * spread, len = W * (0.42 - t * 0.22) * (0.85 + rnd() * 0.3) * spread;
+        const ang = -Math.PI / 2 + side * (0.55 + rnd() * 0.45) * spread;
+        const len = Math.min(W * (0.42 - t * 0.22) * (0.85 + rnd() * 0.3) * spread, (W / 2 - 34) / Math.abs(Math.cos(ang - side * 0.25)), (p[1] - 30) / Math.max(0.2, -Math.sin(ang)));
         const tw = []; for (let s = 0; s <= 6; s++) { const u = s / 6; tw.push([p[0] + Math.cos(ang - side * u * 0.25) * len * u, p[1] + Math.sin(ang - side * u * 0.25) * len * u]); }
         twigLines.push(tw);
         for (let l = 0; l < perTwig; l++) {
@@ -129,6 +130,15 @@ function leafAtlas(THREE) {
       }
       for (let l = 0; l < 5; l++) { const q = main[6 + Math.min(4, l)]; leaves.push({ x: q[0], y: q[1], a: -Math.PI / 2 + (rnd() - 0.5) * 1.6, len: leafLen * (0.8 + rnd() * 0.3), depth: rnd() }); }
       leaves.push({ x: top[0], y: top[1], a: -Math.PI / 2, len: leafLen, depth: 1 });
+      // A leaf that would run off its cell is turned inward and made a little smaller: cut there, it ended in a
+      // straight edge.
+      const inside = (x, y) => x > 12 && x < W - 12 && y > 12 && y < H - 8;
+      for (const L of leaves) for (let k = 0; k < 24; k++) {
+        const cx = Math.cos(L.a), cy = Math.sin(L.a), w = L.len * leafWid, at = (u, v) => inside(L.x + cx * L.len * u - cy * w * v, L.y + cy * L.len * u + cx * w * v);
+        if (at(1, 0) && at(0.5, 1) && at(0.5, -1)) break;
+        const home = Math.atan2(H * 0.5 - L.y, W / 2 - L.x), turn = Math.atan2(Math.sin(home - L.a), Math.cos(home - L.a));
+        L.a += Math.max(-0.12, Math.min(0.12, turn)); L.len *= 0.97;
+      }
       for (const tw of twigLines) stem(tw, tw === main ? W * 0.012 : W * 0.006, stemCol, 0.55);
       leaves.sort((a, b) => a.depth - b.depth);
       for (const L of leaves) {
@@ -153,23 +163,33 @@ function leafAtlas(THREE) {
       }
     }
   });
-  // Fern frond: a rachis that curls a little, with paired pinnae that are themselves lobed.
+  // Fern frond: a rachis with paired pinnae, each a small frond of its own (a midrib with lobed pinnules), long in
+  // the lower third and shorter toward the tip, with daylight between them.
   cellClip(CELL.fern, (W, H) => {
-    const rnd = rngFor(41);
-    const spine = (t) => [W / 2 + Math.sin(t * 2.2) * W * 0.06 * t, H - 10 - t * (H - 30)];
+    const rnd = rngFor(41), PAIRS = 24;
+    const spine = (t) => [W / 2 + Math.sin(t * 2.4) * W * 0.02, H - 6 - t * (H - 16)];
     const pts = []; for (let i = 0; i <= 30; i++) pts.push(spine(i / 30));
-    stem(pts, 5, "rgb(70,90,40)", 0.6);
-    for (let k = 2; k < 42; k++) {
-      const t = k / 42, [x, y] = spine(t), len = W * 0.36 * Math.sin(Math.PI * Math.min(1, t * 1.05 + 0.04)) + 8;
+    stem(pts, 6, "rgb(104,98,52)", 0.35);
+    const pitch = (H - 16) * 0.9 / PAIRS;
+    for (let k = 0; k <= PAIRS; k++) {
+      const t = 0.09 + 0.9 * k / PAIRS, u = k / PAIRS;
+      const reach = W * 0.47 * Math.pow(Math.sin(Math.PI * Math.min(1, 0.2 + u * 0.8)), 0.85) * (1 - u * 0.25) + 5;
       for (const s of [-1, 1]) {
-        const ang = -Math.PI / 2 + s * (1.25 - t * 0.6);
-        const lobes = Math.max(3, Math.round(len / 9));
-        for (let l = 0; l < lobes; l++) {
-          const u = l / lobes, px = x + Math.cos(ang) * len * u, py = y + Math.sin(ang) * len * u + u * u * 10;
-          const lw = (1 - u) * 7 + 3;
-          blade(px, py, ang + s * 0.9, lw * 1.6, lw * 0.6, { hue: 92 + t * 10, sat: 48, lit: 26 + t * 8, dark: (1 - t) * 0.2 }, rnd);
-          blade(px, py, ang - s * 0.9, lw * 1.6, lw * 0.6, { hue: 92 + t * 10, sat: 48, lit: 24 + t * 8, dark: (1 - t) * 0.25 }, rnd);
+        const [x, y] = spine(Math.min(1, t + (s > 0 ? 0.006 : 0))), len = reach * (0.92 + rnd() * 0.14), shade = 0.86 + rnd() * 0.28;
+        const a0 = -Math.PI / 2 + s * (1.34 - u * 0.62), n = Math.max(3, Math.round(len / 13)), mid = [];
+        for (let i = 0; i <= n; i++) {
+          const v = i / n;                                   // the pinna sweeps up toward the frond's tip
+          mid.push([x + Math.cos(a0) * len * v + 0, y + Math.sin(a0) * len * v - v * v * len * 0.12]);
         }
+        stem(mid, 2.2, "rgb(96,108,48)", 0.3);
+        for (let i = 0; i < n; i++) {
+          const v = i / n, [px, py] = mid[i], ang = Math.atan2(mid[i + 1][1] - py, mid[i + 1][0] - px);
+          const l = pitch * 0.62 * Math.pow(1 - v, 0.6) + 3.5, w = Math.min(len / n * 0.52, l * 0.42);
+          const look = { hue: 88 + u * 12 + rnd() * 8, sat: 46, lit: (27 + u * 9 + v * 4) * shade, dark: (1 - v) * 0.22 };
+          blade(px, py, ang + s * 1.12, l, w, look, rnd);
+          blade(px, py, ang - s * 1.12, l * 0.92, w, { ...look, lit: look.lit * 0.9 }, rnd);
+        }
+        blade(mid[n][0], mid[n][1], a0 - s * 0.1, 7, 2.4, { hue: 96, sat: 46, lit: 34 * shade, dark: 0 }, rnd);
       }
     }
   });
@@ -369,7 +389,7 @@ function barkTexture(THREE, kind) {
 // Geometry builder
 // ────────────────────────────────────────────────────────────────────────────────────
 class Mesher {
-  constructor() { this.pos = []; this.nor = []; this.uv = []; this.col = []; this.wind = []; this.idx = []; }
+  constructor() { this.pos = []; this.nor = []; this.uv = []; this.col = []; this.wind = []; this.idx = []; this.tubes = []; this.raws = []; }
   get count() { return this.pos.length / 3; }
   vert(p, n, u, v, c, w) { this.pos.push(p[0], p[1], p[2]); this.nor.push(n[0], n[1], n[2]); this.uv.push(u, v); this.col.push(c[0], c[1], c[2]); this.wind.push(w[0], w[1]); }
   /**
@@ -392,6 +412,7 @@ class Mesher {
   sweep(pts, radii, seg, color, windFn, uvScale = 1, flat = null) {
     const n = pts.length;
     if (n < 2) return;
+    this.tubes.push({ pts, radii, seg, color, windFn, uvScale, flat });
     const T = [];
     for (let i = 0; i < n; i++) {
       const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
@@ -490,24 +511,38 @@ function grow(spec, seed) {
   const sway = (p) => [Math.pow(Math.max(0, p[1]) / H, 1.6), 0];
 
   if (spec.form === "fern" || spec.form === "bigleaf") {
-    // A rosette of arching fronds (or broad leaves on stalks): each frond is three cards chained along an arc.
-    const n = spec.form === "fern" ? 9 + ((rnd() * 6) | 0) : 5 + ((rnd() * 3) | 0);
+    // A rosette of arching fronds (or broad leaves on stalks), each one continuous strip along an arc, folded a
+    // little along its midrib.
+    // `far` is the same rosette with half the joints and no fold: the same edges, for when the difference is under a
+    // pixel (LEAF_FAR).
+    const fern = spec.form === "fern", n = fern ? 11 + ((rnd() * 6) | 0) : 5 + ((rnd() * 3) | 0), far = new Mesher();
+    const [u0, v0, u1, v1] = leafRect;
     for (let k = 0; k < n; k++) {
-      const a = k / n * TAU + rnd() * 0.5, len = H * (0.8 + rnd() * 0.4), segs = 3;
-      let p = [Math.cos(a) * 0.05, 0.02, Math.sin(a) * 0.05], elev = (spec.form === "fern" ? 1.05 : 1.25) - rnd() * 0.25;
-      const dirH = [Math.cos(a), 0, Math.sin(a)], side = [-Math.sin(a), 0, Math.cos(a)];
-      for (let s = 0; s < segs; s++) {
-        const segL = len / segs, up = norm([dirH[0] * Math.cos(elev), Math.sin(elev), dirH[2] * Math.cos(elev)]);
-        const [u0, v0, u1, v1] = leafRect, vv0 = v0 + (v1 - v0) * (s / segs), vv1 = v0 + (v1 - v0) * ((s + 1) / segs);
-        const w = (spec.form === "fern" ? 0.75 : 0.95) * len * (s === segs - 1 && segs > 1 ? 0.85 : 1);
-        const ao = 0.55 + 0.45 * (s + 1) / segs;
-        const twist = rot(side, up, (rnd() - 0.5) * 0.5);
-        leaf.card(p, up, twist, w, segL, [u0, vv0, u1, vv1], [lt[0] * ao, lt[1] * ao, lt[2] * ao], (q) => norm([q[0] * 0.6 + up[0] * 0.2, 0.8, q[2] * 0.6 + up[2] * 0.2]), [0.4, 0.5 + s * 0.25]);
-        p = add(p, up, segL);
-        elev -= spec.form === "fern" ? 0.5 : 0.35;
+      const a = k / n * TAU + (rnd() - 0.5) * 0.5, len = H * (fern ? 0.85 + rnd() * 0.45 : 0.8 + rnd() * 0.4);
+      const half = (fern ? 0.2 : 0.46) * len, fold = fern ? 0.22 : 0.3, roll = (rnd() - 0.5) * 0.5, segs = 4;
+      let p = [Math.cos(a) * 0.05, 0.0, Math.sin(a) * 0.05], elev = (fern ? 1.3 : 1.2) - rnd() * 0.3;
+      const dirH = [Math.cos(a), 0, Math.sin(a)], side = [-Math.sin(a), 0, Math.cos(a)], droop = (fern ? 0.5 : 0.4) + rnd() * 0.12, rows = [];
+      for (let s = 0; s <= segs; s++) {
+        const t = s / segs, along = [dirH[0] * Math.cos(elev), Math.sin(elev), dirH[2] * Math.cos(elev)];
+        const across = rot(side, along, roll * t), ao = 0.5 + 0.5 * t;
+        let face = cross(across, along); if (face[1] < 0) face = [-face[0], -face[1], -face[2]];
+        rows.push([-1, 0, 1].map((e) => [
+          [0, 1, 2].map((i) => p[i] + across[i] * half * e + face[i] * half * fold * Math.abs(e)),
+          norm([face[0] * 0.75 - across[0] * e * fold + dirH[0] * 0.12, face[1] * 0.75 - across[1] * e * fold + 0.3, face[2] * 0.75 - across[2] * e * fold + dirH[2] * 0.12]),
+          u0 + (u1 - u0) * (e + 1) / 2, v0 + (v1 - v0) * t, [lt[0] * ao, lt[1] * ao, lt[2] * ao], [0.4 * t, 0.12 + 0.95 * t]]));
+        p = add(p, along, len / segs);
+        elev -= droop * (0.7 + 0.6 * t);
+      }
+      for (const [mesh, grid] of [[leaf, rows], [far, [rows[0], rows[2], rows[4]].map((row) => [row[0], row[2]])]]) {
+        const base = mesh.count, C = grid[0].length;
+        for (const row of grid) for (const v of row) mesh.vert(...v);
+        for (let s = 0; s < grid.length - 1; s++) for (let c = 0; c < C - 1; c++) {
+          const i = base + s * C + c;
+          mesh.idx.push(i, i + 1, i + C + 1, i, i + C + 1, i + C);
+        }
       }
     }
-    return { leaf, bark, trunkR: 0, clearH: 0, H };
+    return { leaf, bark, far, trunkR: 0, clearH: 0, H };
   }
 
   if (spec.form === "palm") {
@@ -683,6 +718,147 @@ function grow(spec, seed) {
   return { leaf, bark, trunkR, clearH, H, roots };
 }
 
+// ────────────────────────────────────────────────────────────────────────────────────
+// Bark as it is drawn
+// ────────────────────────────────────────────────────────────────────────────────────
+/**
+ * The sizes of a pixel (metres, where the tree stands) from which each level of bark is drawn. Level 0 is the finest:
+ * trunks bend in curves and are 24 to 32 sided. Every other level is the same tree with the rings, sides and twigs
+ * left out that would move its outline by less than half a pixel at that size, so there is nothing to see when one
+ * takes over from another, at any resolution or through a scope: a forest is mostly branches thinner than a pixel,
+ * and they were most of its cost.
+ */
+const BARK_PIXELS = [0, 0.010, 0.024, 0.055, 0.12, 0.22, 0.38, 0.65];
+/** The same for ferns and broad leaves: the simple rosette past this. */
+const LEAF_FAR = [0, 0.085];
+
+/** Smooth noise over 3D, about -1 to 1: the swells and hollows of a trunk. */
+function lump(x, y, z) {
+  return (Math.sin(x * 2.1 + Math.sin(y * 1.7 + z * 1.3) * 1.4) + Math.sin(y * 2.9 + Math.sin(z * 2.3 - x * 1.9) * 1.2) + Math.sin(z * 2.5 + Math.sin(x * 1.5 + y * 2.2) * 1.3)) / 3;
+}
+
+/** The rings of a tube: its path smoothed to a curve, each with its frame, radius, v, colour and sway. */
+function tubeRings({ pts, radii, color, windFn, uvScale }) {
+  const n = pts.length, maxR = Math.max(...radii), sub = maxR > 0.12 ? 4 : maxR > 0.04 ? 2 : 1;
+  const at = (i) => pts[Math.max(0, Math.min(n - 1, i))];
+  const P = [], R = [], S = [];
+  for (let i = 0; i < n - 1; i++) for (let k = 0; k < sub; k++) {
+    // Catmull-Rom through the authored points, which stay where they were.
+    const t = k / sub, t2 = t * t, t3 = t2 * t, a = at(i - 1), b = at(i), c = at(i + 1), d = at(i + 2);
+    P.push([0, 1, 2].map((j) => 0.5 * (2 * b[j] + (c[j] - a[j]) * t + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * t2 + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * t3)));
+    R.push(radii[i] + (radii[i + 1] - radii[i]) * t);
+    S.push((i + t) / (n - 1));
+  }
+  P.push(pts[n - 1]); R.push(radii[n - 1]); S.push(1);
+  let nx = 0, ny = 0, nz = 0, v = 0;
+  const rings = [], circ = Math.max(0.05, radii[0]) * TAU;
+  for (let i = 0; i < P.length; i++) {
+    const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)], t = norm([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
+    if (!i) { nx = Math.abs(t[1]) > 0.9 ? 1 : 0; ny = nx ? 0 : 1; }
+    const d = nx * t[0] + ny * t[1] + nz * t[2];
+    nx -= t[0] * d; ny -= t[1] * d; nz -= t[2] * d;
+    const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+    if (i) v += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1], P[i][2] - P[i - 1][2]) / (circ * 0.5) * uvScale;
+    rings.push({ p: P[i], r: R[i], n: [nx, ny, nz], b: [t[1] * nz - t[2] * ny, t[2] * nx - t[0] * nz, t[0] * ny - t[1] * nx], t, v,
+      c: typeof color === "function" ? color(P[i], S[i]) : color, w: windFn(P[i], S[i]) });
+  }
+  return rings;
+}
+
+/** The rings to keep so that neither the path nor the radius strays more than `e` metres (Douglas-Peucker). */
+function keepRings(rings, e) {
+  const keep = [0], split = (a, b) => {
+    const A = rings[a], B = rings[b], d = [B.p[0] - A.p[0], B.p[1] - A.p[1], B.p[2] - A.p[2]], L2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] || 1e-9;
+    let worst = e, at = -1;
+    for (let i = a + 1; i < b; i++) {
+      const q = rings[i], t = Math.max(0, Math.min(1, ((q.p[0] - A.p[0]) * d[0] + (q.p[1] - A.p[1]) * d[1] + (q.p[2] - A.p[2]) * d[2]) / L2));
+      const off = Math.hypot(q.p[0] - A.p[0] - d[0] * t, q.p[1] - A.p[1] - d[1] * t, q.p[2] - A.p[2] - d[2] * t) + Math.abs(q.r - A.r - (B.r - A.r) * t);
+      if (off > worst) { worst = off; at = i; }
+    }
+    if (at > 0) { split(a, at); split(at, b); } else keep.push(b);
+  };
+  split(0, rings.length - 1);
+  return keep;
+}
+
+/** One level of a plant's bark (see BARK_PIXELS) as a geometry of its own, or null when nothing of it is left. */
+function barkLevel(THREE, bark, level) {
+  const px = BARK_PIXELS[level], far = level > 3, e = level ? px * (far ? 0.55 : 0.4) : 0.0022, thin = px * (far ? 0.55 : 0.3), out = new Mesher();
+  for (const tube of bark.tubes) {
+    const maxR = Math.max(...tube.radii);
+    if (2 * maxR < thin) continue;                                         // thinner than a third (far off: half) of a pixel all along
+    const rings = tube.rings || (tube.rings = tubeRings(tube));
+    let end = rings.length - 1;
+    while (end > 1 && 2 * rings[end - 1].r < thin) end--;              // and so is the tip of this one
+    const keep = keepRings(end < rings.length - 1 ? rings.slice(0, end + 1) : rings, e);
+    const sides = Math.max(3, Math.min(32, Math.ceil(Math.PI / Math.acos(1 - Math.min(0.6, e / maxR)))));
+    // A trunk or limb swells and hollows along its length; a twig is a plain tube. The same bumps at every level.
+    const bump = tube.flat ? 0 : maxR > 0.12 ? 0.075 : maxR > 0.05 ? 0.05 : 0;
+    const f = 0.55 / Math.max(0.12, maxR), base = out.count, grid = [];
+    for (const i of keep) {
+      const g = rings[i], row = [];
+      for (let k = 0; k <= sides; k++) {
+        const ang = (k % sides) / sides * TAU, cs = Math.cos(ang), sn = Math.sin(ang);
+        const o = [g.n[0] * cs + g.b[0] * sn, g.n[1] * cs + g.b[1] * sn, g.n[2] * cs + g.b[2] * sn];
+        let rr = g.r;
+        if (tube.flat) rr *= (tube.flat[0] * Math.abs(cs) + tube.flat[1] * Math.abs(sn)) / Math.max(tube.flat[0], tube.flat[1]);
+        if (bump) rr *= 1 + bump * lump(g.p[0] * f * 0.35 + o[0] * 1.2 + 3, g.p[1] * f * 0.35 + o[1] * 1.2, g.p[2] * f * 0.35 + o[2] * 1.2);
+        row.push([g.p[0] + o[0] * rr, g.p[1] + o[1] * rr, g.p[2] + o[2] * rr, o]);
+      }
+      grid.push(row);
+    }
+    for (let j = 0; j < grid.length; j++) for (let k = 0; k <= sides; k++) {
+      const g = rings[keep[j]], q = grid[j][k];
+      let nrm = q[3];
+      if (bump && sides > 5) {
+        // The normal of the bumped surface, from its neighbours along and around.
+        const a = grid[j][(k + sides - 1) % sides], b = grid[j][(k + 1) % sides], c = grid[Math.max(0, j - 1)][k], d = grid[Math.min(grid.length - 1, j + 1)][k];
+        const m = norm(cross([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [d[0] - c[0], d[1] - c[1], d[2] - c[2]]));
+        const s = m[0] * nrm[0] + m[1] * nrm[1] + m[2] * nrm[2];
+        if (Math.abs(s) > 0.3) nrm = s < 0 ? [-m[0], -m[1], -m[2]] : m;
+      }
+      out.vert(q, nrm, k / sides * tube.uvScale, g.v, g.c, g.w);
+    }
+    for (let j = 0; j < grid.length - 1; j++) for (let k = 0; k < sides; k++) {
+      const a0 = base + j * (sides + 1) + k, a1 = a0 + 1, b0 = a0 + sides + 1, b1 = b0 + 1;
+      out.idx.push(a0, a1, b0, a1, b1, b0);
+    }
+  }
+  // Buttress fins and anything else meshed by hand: kept as it is.
+  for (const { v0, v1, i0, i1 } of bark.raws) {
+    const shift = out.count - v0;
+    for (let i = v0; i < v1; i++) out.vert(bark.pos.slice(i * 3, i * 3 + 3), bark.nor.slice(i * 3, i * 3 + 3), bark.uv[i * 2], bark.uv[i * 2 + 1], bark.col.slice(i * 3, i * 3 + 3), bark.wind.slice(i * 2, i * 2 + 2));
+    for (let i = i0; i < i1; i++) out.idx.push(bark.idx[i] + shift);
+  }
+  return out.count ? out.geometry(THREE) : null;
+}
+
+/** Choose each tree's bark level from the size of a pixel where it stands, every time the batch is drawn. */
+function levelPlants(bm) {
+  const trees = bm.userData.trees = [], draw = bm.onBeforeRender;
+  bm.onBeforeRender = function (renderer, scene, camera, geometry, material) {
+    // An orthographic eye is the sun's (three draws shadows through here too): the finest, for the bake.
+    const height = renderer.getRenderTarget()?.height || renderer.domElement.height;
+    const pixel = camera.isPerspectiveCamera ? 2 / (camera.projectionMatrix.elements[5] * Math.max(1, height)) : 0;
+    const e = camera.matrixWorld.elements, cx = e[12], cy = e[13], cz = e[14];
+    for (const t of trees) {
+      let want = 0;
+      if (pixel) {
+        const out = Math.max(0, Math.hypot(cx - t.x, cz - t.z) - t.r), up = cy < t.y0 ? t.y0 - cy : cy > t.y1 ? cy - t.y1 : 0;
+        const px = Math.hypot(out, up) * pixel / t.scale;
+        const steps = t.steps;
+        while (want < steps.length - 1 && px >= steps[want + 1]) want++;
+      }
+      if (want === t.at) continue;
+      const id = t.levels[want];
+      if (id == null) { if (!t.gone) { t.gone = true; this.setVisibleAt(t.id, false); } }
+      else { this.setGeometryIdAt(t.id, id); if (t.gone) { t.gone = false; this.setVisibleAt(t.id, true); } }
+      t.at = want;
+    }
+    return draw.call(this, renderer, scene, camera, geometry, material);
+  };
+}
+
 /** Fit woody limbs above a jumping player. Terraced maps can request the full crown. */
 const BODY_TOP = 5.6;
 
@@ -804,7 +980,7 @@ function buttresses(bark, rnd, { trunkR, H, color, roots }) {
       rows.push(sec.map(([w, y]) => [px + lx * w, y, pz + lz * w]));
     }
     // Normals from the grid; the index order follows whichever way they face out.
-    const R = rows.length, K = rows[0].length, base = bark.count;
+    const R = rows.length, K = rows[0].length, base = bark.count, i0 = bark.idx.length;
     const nAt = (i, k) => {
       const p0 = rows[i][Math.max(0, k - 1)], p1 = rows[i][Math.min(K - 1, k + 1)], q0 = rows[Math.max(0, i - 1)][k], q1 = rows[Math.min(R - 1, i + 1)][k];
       return norm(cross([p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], [q1[0] - q0[0], q1[1] - q0[1], q1[2] - q0[2]]));
@@ -827,6 +1003,7 @@ function buttresses(bark, rnd, { trunkR, H, color, roots }) {
       if (flip > 0) bark.idx.push(a0, a1, b0, a1, b1, b0);
       else bark.idx.push(a0, b0, a1, a1, b0, b1);
     }
+    bark.raws.push({ v0: base, v1: bark.count, i0, i1: bark.idx.length });
     // The surface root the fin runs on into, diving as it goes so it ends under the soil on a slope.
     {
       const end = path[S], rp = [], rr = [];
@@ -890,6 +1067,28 @@ function windChunk(kind) {
     }`;
 }
 
+/** The moving vertex shader every plant material shares. */
+function plantVertex(shader, kind, uniforms) {
+  Object.assign(shader.uniforms, uniforms);
+  shader.vertexShader = shader.vertexShader
+    .replace("#include <common>", `#include <common>
+      attribute vec2 wind;
+      uniform float uWind; uniform float uMotion; uniform vec3 uPush; uniform float uGrassFar;`)
+    .replace("#include <begin_vertex>", `#include <begin_vertex>
+      ${windChunk(kind)}`);
+}
+
+/** Where a leaf's outline is cut: half way with one sample a pixel, almost nothing with several (they take the edge). */
+const leafCut = { value: 0.5 };
+/** Under multisampling a leaf's outline goes to the samples (alpha to coverage), so its edge is smooth, not stepped. */
+function cutForSamples(mesh) {
+  const draw = mesh.onBeforeRender;
+  mesh.onBeforeRender = function (renderer, ...rest) {
+    leafCut.value = renderer.getRenderTarget()?.samples ? 0.04 : 0.5;
+    return draw.call(this, renderer, ...rest);
+  };
+}
+
 function plantMaterial(THREE, kind, uniforms, opts = {}) {
   let m;
   if (kind === "leaf" || kind === "grass") {
@@ -904,17 +1103,12 @@ function plantMaterial(THREE, kind, uniforms, opts = {}) {
   }
   m.shadowSide = THREE.DoubleSide;
   m.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", `#include <common>
-        attribute vec2 wind;
-        uniform float uWind; uniform float uMotion; uniform vec3 uPush; uniform float uGrassFar;`)
-      .replace("#include <begin_vertex>", `#include <begin_vertex>
-        ${windChunk(kind)}`);
+    plantVertex(shader, kind, uniforms);
+    shader.uniforms.uCut = leafCut;
     if (kind === "leaf" || kind === "grass") {
       shader.fragmentShader = shader.fragmentShader
         .replace("#include <common>", `#include <common>
-          uniform vec3 uSunDir; uniform vec3 uSunColor; uniform float uTrans;`)
+          uniform vec3 uSunDir; uniform vec3 uSunColor; uniform float uTrans; uniform float uCut;`)
         // Keep coverage into the distance: scale alpha by the mip level, then sharpen it around the cut.
         .replace("#include <alphatest_fragment>", `
           {
@@ -922,9 +1116,8 @@ function plantMaterial(THREE, kind, uniforms, opts = {}) {
             vec2 dx = dFdx(vMapUv * tsz), dy = dFdy(vMapUv * tsz);
             float mip = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy))));
             diffuseColor.a *= 1.0 + mip * 0.28;
-            diffuseColor.a = (diffuseColor.a - 0.5) / max(fwidth(diffuseColor.a), 0.0001) + 0.5;
-            if (diffuseColor.a < 0.5) discard;
-            diffuseColor.a = 1.0;
+            diffuseColor.a = clamp((diffuseColor.a - 0.5) / max(fwidth(diffuseColor.a), 0.0001) + 0.5, 0.0, 1.0);
+            if (diffuseColor.a < uCut) discard;
           }`)
         // Leaves are lit from their bent normals on both faces: never flipped inside out on the back side.
         .replace("#include <normal_fragment_begin>", `#include <normal_fragment_begin>
@@ -951,7 +1144,8 @@ function plantMaterial(THREE, kind, uniforms, opts = {}) {
           #include <opaque_fragment>`);
     }
   };
-  m.customProgramCacheKey = () => "flora-v2-" + kind + (opts.bark || "");
+  m.customProgramCacheKey = () => "flora-v3-" + kind + (opts.bark || "");
+  m.alphaToCoverage = kind !== "bark";
   m.userData.shared = m.userData._cachedShared = true;
   m.userData.footstepSurface = kind === "bark" ? "wood" : "grass";
   return m;
@@ -980,7 +1174,10 @@ export function createFlora(THREE, { sunDir = [0.4, 0.8, 0.4], sunColor = 0xfff0
       const near = grow(spec, seed);
       list.push({
         spec, name,
-        near: { leaf: near.leaf.count ? near.leaf.geometry(THREE) : null, bark: near.bark.count ? near.bark.geometry(THREE) : null },
+        near: { leaf: near.leaf.count ? near.leaf.geometry(THREE) : null, bark: near.bark.count ? barkLevel(THREE, near.bark, 0) : null },
+        leafFar: near.far ? near.far.geometry(THREE) : null,
+        // The same tree for further off (null once nothing of it is as wide as a third of a pixel).
+        far: near.bark.count ? BARK_PIXELS.slice(1).map((_, k) => barkLevel(THREE, near.bark, k + 1)) : [],
         trunkR: near.trunkR, clearH: near.clearH, H: near.H, roots: near.roots || [], feet: rootFeet(near.bark),
         // Ferns stay soft. In a garden seen from multiple storeys, fit
         // individual branches of shrubs as well as full-height trees.
@@ -994,8 +1191,8 @@ export function createFlora(THREE, { sunDir = [0.4, 0.8, 0.4], sunColor = 0xfff0
   }
 
   /**
-   * A single geometry per variant. BatchedMesh frustum-culls each instance
-   * independently for the main camera, water and the static sun bake.
+   * One leaf geometry per variant, and its bark at each level (BARK_PIXELS). BatchedMesh frustum-culls each instance
+   * independently for the main camera, water and the static sun bake; the bake always draws the finest bark.
    */
   function plant(list, { variantsPer = 4, fullHeight = false, groundAt = null } = {}) {
     const group = new THREE.Group();
@@ -1008,15 +1205,16 @@ export function createFlora(THREE, { sunDir = [0.4, 0.8, 0.4], sunColor = 0xfff0
     const barkSize = new Map();
     for (const vs of need.values()) for (const v of vs) {
       const lod = v.near;
-      if (lod.leaf) { leafV += lod.leaf.attributes.position.count; leafI += lod.leaf.index.count; }
-      if (lod.bark) { const k = v.spec.bark || "fissured", s = barkSize.get(k) || [0, 0]; s[0] += lod.bark.attributes.position.count; s[1] += lod.bark.index.count; barkSize.set(k, s); }
+      for (const g of [lod.leaf, v.leafFar]) if (g) { leafV += g.attributes.position.count; leafI += g.index.count; }
+      if (lod.bark) { const k = v.spec.bark || "fissured", s = barkSize.get(k) || [0, 0]; for (const g of [lod.bark, ...v.far]) if (g) { s[0] += g.attributes.position.count; s[1] += g.index.count; } barkSize.set(k, s); }
     }
     const count = list.length;
     const leafBM = leafV ? new THREE.BatchedMesh(count, leafV, leafI, leafMat) : null;
-    if (leafBM) { leafBM.castShadow = true; leafBM.receiveShadow = true; leafBM.raycast = () => {}; group.add(leafBM); }
+    if (leafBM) { leafBM.castShadow = true; leafBM.receiveShadow = true; leafBM.raycast = () => {}; levelPlants(leafBM); cutForSamples(leafBM); group.add(leafBM); }
     for (const [k, s] of barkSize) {
       const bm = new THREE.BatchedMesh(count, s[0], s[1], barkMat(k));
       bm.castShadow = bm.receiveShadow = true; bm.raycast = () => {};
+      levelPlants(bm);
       group.add(bm); byBark.set(k, bm);
     }
     // Register geometries: per variant, one id in each batched mesh.
@@ -1026,7 +1224,9 @@ export function createFlora(THREE, { sunDir = [0.4, 0.8, 0.4], sunColor = 0xfff0
       return {
         v,
         leaf: v.near.leaf && leafBM.addGeometry(v.near.leaf),
+        leafFar: v.leafFar && leafBM.addGeometry(v.leafFar),
         bark: v.near.bark && bm.addGeometry(v.near.bark),
+        levels: v.near.bark && v.far.map((g) => g && bm.addGeometry(g)),
         bm,
       };
     }));
@@ -1051,8 +1251,14 @@ export function createFlora(THREE, { sunDir = [0.4, 0.8, 0.4], sunColor = 0xfff0
         const k = 0.9 + ((n * 0.6180339) % 1) * 0.2, hueK = ((n * 0.3819) % 1 - 0.5) * 0.1;
         col.setRGB(k * (1 + hueK), k, k * (1 - hueK * 1.5));
         leafBM.setColorAt(id, col);
+        if (pick.leafFar != null) leafBM.userData.trees.push({ id, levels: [pick.leaf, pick.leafFar], steps: LEAF_FAR, at: 0, scale: 1, x: p.x, z: p.z, y0: p.y, y1: p.y + v.H * sc, r: v.H * sc });
       }
-      if (pick.bark != null) pick.bm.setMatrixAt(pick.bm.addInstance(pick.bark), m4);
+      if (pick.bark != null) {
+        const id = pick.bm.addInstance(pick.bark), box = v.near.bark.boundingBox;
+        pick.bm.setMatrixAt(id, m4);
+        pick.bm.userData.trees.push({ id, levels: [pick.bark, ...pick.levels], steps: BARK_PIXELS, at: 0, scale: sc, x: p.x, z: p.z, y0: p.y + box.min.y * sc, y1: p.y + box.max.y * sc,
+          r: Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z) * sc });
+      }
       // Up to head height and a jump, the bark itself in columns (the trunk's lean, the flare at its foot, a second
       // stem, buttress fins, a low limb), turned and scaled with the tree (three.js yaw: x' = x cos + z sin,
       // z' = z cos - x sin). Above that a box up the trunk, for bullets.
@@ -1107,6 +1313,7 @@ export function createFlora(THREE, { sunDir = [0.4, 0.8, 0.4], sunColor = 0xfff0
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.computeBoundingSphere();
       im.castShadow = false; im.receiveShadow = true; im.raycast = () => {};
+      cutForSamples(im);
       im.userData.center = [tx + tile / 2, tz + tile / 2];
       group.add(im); tiles.push(im);
     }

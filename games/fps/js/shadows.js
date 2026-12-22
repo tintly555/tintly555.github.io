@@ -7,7 +7,8 @@
  *                                    A baked sun (negative shadow.radius, see sunPenumbra) widens its penumbra with
  *                                    the distance from blocker to receiver, as sunlight does: sharp where a post
  *                                    meets the ground, soft under a canopy 15 m up. Wide filters follow the slope of
- *                                    the receiver, so a hillside does not shade itself.
+ *                                    the receiver, so a hillside does not shade itself. Also skips every light's
+ *                                    BRDF (and the sun's filter) where it adds nothing: see LIGHTS_SKIP.
  *   bakedShadowSize(renderer)        the largest square the device can hold: 8192, else 4096.
  *   allocateBakedShadow(THREE, light, size)
  *                                    a lean map for a baked light (R8 + 16-bit depth, not three's RGBA8 + 32-bit),
@@ -21,6 +22,8 @@ export const SUN_ANGLE = 0.0093;   // the sun's angular diameter, radians
 
 const SOFT_PCF = /* glsl */ `
 		// SOFT_SUN_SHADOWS
+		// Set before each call: false where the surface faces away from the light, whose light is then zero anyway.
+		bool shadowFacing = true;
 		float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
 			float shadow = 1.0;
 			shadowCoord.xyz /= shadowCoord.w;
@@ -29,7 +32,7 @@ const SOFT_PCF = /* glsl */ `
 			vec3 sdx = dFdx( shadowCoord.xyz ), sdy = dFdy( shadowCoord.xyz );
 			bool inFrustum = shadowCoord.x >= 0.0 && shadowCoord.x <= 1.0 && shadowCoord.y >= 0.0 && shadowCoord.y <= 1.0;
 			bool frustumTest = inFrustum && shadowCoord.z <= 1.0;
-			if ( frustumTest ) {
+			if ( frustumTest && shadowFacing ) {
 				vec2 texel = vec2( 1.0 ) / shadowMapSize;
 				float phi = interleavedGradientNoise( gl_FragCoord.xy ) * 6.28318530718;
 				float radius = max( shadowRadius, 1.0 );
@@ -58,19 +61,27 @@ const SOFT_PCF = /* glsl */ `
 						if ( shadowCoord.z - reach - d2 > range.y ) return mix( 1.0, 0.0, shadowIntensity );
 					}
 					#endif
+					// Nothing in the way at all is the common answer near an edge, so ask that first, and sort the
+					// blockers by height only when there are some.
 					float n0 = 0.0, n1 = 0.0, n2 = 0.0;
 					for ( int i = 0; i < 9; i ++ ) {
 						vec2 o = i == 8 ? vec2( 0.0 ) : vogelDiskSample( i, 8, phi ) * SEARCH * texel;
+						n0 += 1.0 - texture( shadowMap, vec3( shadowCoord.xy + o, shadowCoord.z + dot( slope, o ) ) );
+					}
+					if ( n0 < 0.01 ) return 1.0;
+					for ( int i = 0; i < 9; i ++ ) {
+						vec2 o = i == 8 ? vec2( 0.0 ) : vogelDiskSample( i, 8, phi ) * SEARCH * texel;
 						vec3 p = vec3( shadowCoord.xy + o, shadowCoord.z + dot( slope, o ) );
-						n0 += 1.0 - texture( shadowMap, p );
 						n1 += 1.0 - texture( shadowMap, p - vec3( 0.0, 0.0, d1 ) );
 						n2 += 1.0 - texture( shadowMap, p - vec3( 0.0, 0.0, d2 ) );
 					}
-					if ( n0 < 0.01 ) return 1.0;
 					if ( n0 > 8.99 && n2 > 8.99 ) return mix( 1.0, 0.0, shadowIntensity );
 					n1 = min( n1, n0 ); n2 = min( n2, n1 );
 					// Blockers under d1 above give an edge about 2 texels wide, d1 to d2 about 6, higher about 14.
 					radius = clamp( ( ( n0 - n1 ) * 1.0 + ( n1 - n2 ) * 3.0 + n2 * 7.0 ) / max( n0, 0.5 ), 1.0, SEARCH );
+					// Never narrower than the pixel: far off, a shadow finer than a pixel would crawl as you move.
+					float pixel = 0.45 * max( length( sdx.xy ), length( sdy.xy ) ) / texel.x;
+					radius = clamp( max( radius, pixel ), 1.0, SEARCH );
 				}
 				int taps = radius > 3.0 ? 16 : 10;
 				float lit = 0.0;
@@ -85,8 +96,51 @@ const SOFT_PCF = /* glsl */ `
 		}
 	`;
 
+/**
+ * three runs the full BRDF for every light on every pixel, lit or not. Most of the scene's lights are off most of the
+ * time (the torch, the muzzle flash, the blast light are kept at zero so nothing recompiles when they fire), a lamp
+ * reaches a few metres, and a surface turned away from a light takes nothing from it: in all three cases the BRDF only
+ * multiplies by zero, and the sun's filter only dims that zero. Skip them; the picture is the same to the last bit.
+ * Off lights are a uniform test, so they cost nothing at all. (A clear coat has its own normal and a toon ramp lights
+ * its dark side, so those keep the full path.)
+ */
+function skipDarkLights(THREE) {
+  const chunk = THREE.ShaderChunk.lights_fragment_begin;
+  if (chunk.includes("LIGHT_FACES")) return true;
+  const RE = "RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );";
+  const kinds = [
+    ["pointLight = pointLights[ i ];", "pointLight.color"],
+    ["spotLight = spotLights[ i ];", "spotLight.color"],
+    ["directionalLight = directionalLights[ i ];", "directionalLight.color"],
+  ];
+  if (chunk.split(RE).length !== 4 || kinds.some(([line]) => chunk.split(line).length !== 2)
+    || !chunk.includes("getDirectionalLightInfo( directionalLight, directLight );")) {
+    console.warn("[shadows] three's lights chunk has changed; every light is shaded in full");
+    return false;
+  }
+  let out = chunk.replace("IncidentLight directLight;", `IncidentLight directLight;
+#if ( defined( STANDARD ) || defined( PHONG ) || defined( LAMBERT ) ) && ! defined( USE_CLEARCOAT )
+	#define LIGHT_FACES( d ) ( dot( geometryNormal, d ) > 0.0 )
+#else
+	#define LIGHT_FACES( d ) true
+#endif`);
+  for (const [line, color] of kinds) {
+    const at = out.indexOf(line), end = out.indexOf(RE, at);
+    out = out.slice(0, at) + line + `\n\t\tif ( ${color}.r + ${color}.g + ${color}.b > 0.0 ) {`
+      + out.slice(at + line.length, end) + "if ( directLight.visible && LIGHT_FACES( directLight.direction ) ) " + RE + "\n\t\t}" + out.slice(end + RE.length);
+  }
+  // The filter takes derivatives, which must run on every pixel of a quad: it is told which pixels may stop there.
+  out = out.replace("getDirectionalLightInfo( directionalLight, directLight );", `$&
+		#if defined( USE_SHADOWMAP ) && defined( SHADOWMAP_TYPE_PCF )
+		shadowFacing = LIGHT_FACES( directLight.direction );
+		#endif`);
+  THREE.ShaderChunk.lights_fragment_begin = out;
+  return true;
+}
+
 /** Replace three's 5-tap PCF filter for every material compiled from now on (call before the first compile). */
 export function installSoftShadows(THREE) {
+  skipDarkLights(THREE);
   const chunk = THREE.ShaderChunk.shadowmap_pars_fragment;
   if (chunk.includes("SOFT_SUN_SHADOWS")) return true;
   const start = chunk.indexOf("float getShadow( sampler2DShadow shadowMap");
@@ -492,6 +546,7 @@ export function createActorShadow(THREE) {
    * `takers` = roots whose materials take the shadows too (patched once; do it before a fight, never in one).
    */
   function update(renderer, { sun, focus, player = null, roots = [], takers = [] }) {
+    ready(renderer);
     uniforms.uActorOn.value = 0;
     uniforms.uActorBoxCount.value = 0;
     if (!sun || !focus || !renderer.shadowMap.enabled) {
@@ -563,8 +618,21 @@ export function createActorShadow(THREE) {
   }
   /** Make every map size on the GPU now (behind the loading screen), so none is allocated mid-fight. */
   function prepare(renderer) {
+    ready(renderer);
     if (!renderer.shadowMap.enabled) return;
     for (const s of SIZES) renderer.initRenderTarget(targetOf(s));
+  }
+  /**
+   * Every patched material declares `uActorDepth` (a sampler2DShadow) whether or not shadows are drawn. Until its
+   * depth texture has been uploaded with its compare mode, a draw that uses it is rejected by WebGL, and the mesh is
+   * simply not drawn. POTATO never draws the pass, so the texture was never made and most of a map vanished into
+   * the fog colour; on every other tier it was only made by the first frame's pass. Make the smallest one first.
+   */
+  let initialised = null;
+  function ready(renderer) {
+    if (initialised === renderer) return;
+    initialised = renderer;
+    renderer.initRenderTarget(targetOf(SIZES[0]));
   }
   return { receive, update, prepare, uniforms, get size() { return size; }, get casters() { return live.size; } };
 }

@@ -396,7 +396,7 @@ export function createSurfaces(THREE) {
     brick(name, { base = [146, 70, 50], mortar = [168, 160, 146], courses = 24, soot = .3, salts = .15, size = 512 } = {}) {
       return S("brick:" + name, size, c => {
         const per = 8, bh = size / courses, bw = size / per, joint = Math.max(1.5, bh * .14);
-        const n = c.noise(5, 4, .55), s = c.noise(3, 2, .6, 2), grit = c.noise(2, 96, .7, 4), salt = c.noise(4, 6, .6, 6);
+        const n = c.noise(5, 6, .55), s = c.noise(4, 5, .6, 2), grit = c.noise(2, 96, .7, 4), salt = c.noise(4, 6, .6, 6);
         const tone = Array.from({ length: courses * per }, () => {
           const r = c.rnd();
           return r < .08 ? [.55, .5, .52] : r < .16 ? [1.18, 1.12, 1.0] : [.82 + c.rnd() * .3, .82 + c.rnd() * .26, .84 + c.rnd() * .22];
@@ -410,7 +410,9 @@ export function createSurfaces(THREE) {
         };
         c.fill((x, y, i) => {
           const { id, edge } = cell(x, y);
-          const dirt = s[i] * soot;
+          // Soot: fine and low in contrast. At 2 cells a tile it was a few big blotches that repeated every 1.8 m and
+          // read as diagonal bands and joints across a whole wall.
+          const dirt = (.5 + (s[i] - .5) * .5) * soot * 1.1;
           if (edge < joint * .5) {
             const v = .86 + n[i] * .2 + (grit[i] - .5) * .25;
             return [mortar[0] * v * (1 - dirt * .5), mortar[1] * v * (1 - dirt * .5), mortar[2] * v * (1 - dirt * .45)];

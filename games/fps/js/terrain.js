@@ -18,7 +18,7 @@
  *
  * Everything is generated in code; textures are cached at module level and shared by every map.
  */
-import { rngFor, fbm } from "./gauntlet-surfaces.js?v=20261220-court-v3";
+import { rngFor, fbm } from "./gauntlet-surfaces.js?v=20261221-yard-v2";
 
 const TAU = Math.PI * 2;
 
@@ -580,6 +580,18 @@ function macroTexture(THREE) {
 // Splat material
 // ────────────────────────────────────────────────────────────────────────────────────
 /**
+ * Real depth in the ground near the eye (relief mapping): the view ray is followed down into the height map in `x`
+ * steps, so pebbles and leaves cover one another as you walk past, and with `y` steps more toward the sun they shade
+ * one another. Zero turns either off. Set from the graphics tier; one uniform shared by every ground.
+ */
+export const groundDepth = { value: { x: 0, y: 0 } };
+export function setGroundDepth(tier) {
+  groundDepth.value.x = [0, 0, 0, 9, 22][tier] ?? 0;
+  groundDepth.value.y = [0, 0, 0, 4, 8][tier] ?? 0;
+}
+const DEPTH_M = 0.045, DEPTH_FAR = 13;   // how deep the height map goes (metres), and where the effect has faded out
+
+/**
  * `layers`: four { kind, opts, tile (metres per repeat), rough? , triplanar? }. Weights come from the
  * geometry's `splat` attribute; vertex colour carries baked occlusion and tint.
  */
@@ -595,6 +607,7 @@ export function terrainMaterial(THREE, layers, { macro = 0.22, hue = 0.12, detai
     shader.uniforms.tMacro = { value: macroTexture(THREE) };
     shader.uniforms.uTile = { value: tiles };
     shader.uniforms.uRough = { value: roughs };
+    shader.uniforms.uDepthSteps = groundDepth;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", `#include <common>
         attribute vec4 splat;
@@ -609,7 +622,9 @@ export function terrainMaterial(THREE, layers, { macro = 0.22, hue = 0.12, detai
         uniform sampler2DArray tAlb; uniform sampler2DArray tNrm; uniform sampler2D tMacro;
         uniform vec4 uTile; uniform vec4 uRough;
         varying vec4 vSplat; varying vec3 vTWPos; varying vec3 vTWNrm;
-        vec3 tN; float tRough;
+        uniform vec2 uDepthSteps;
+        vec3 tN; float tRough, tShade = 1.0;
+        vec2 tOff = vec2(0.0), tDx, tDy;
         // One layer, top-projected or triplanar. Returns albedo (rgb) and height (a); writes its normal.
         vec4 tLayer(int i, float tile, vec3 n, out vec3 nW) {
           ${tri >= 0 ? `if (i == ${tri}) {
@@ -622,17 +637,60 @@ export function terrainMaterial(THREE, layers, { macro = 0.22, hue = 0.12, detai
             nW = normalize(n + wx * bw.x * 1.2 + wy * bw.y + wz * bw.z * 1.2);
             return cx * bw.x + cy * bw.y + cz * bw.z;
           }` : ""}
-          vec2 uv = vTWPos.xz * tile;
-          vec4 c = texture(tAlb, vec3(uv, float(i)));
-          vec3 tn = texture(tNrm, vec3(uv, float(i))).xyz * 2.0 - 1.0;
+          vec2 uv = (vTWPos.xz + tOff) * tile, dx = tDx * tile, dy = tDy * tile;
+          vec4 c = textureGrad(tAlb, vec3(uv, float(i)), dx, dy);
+          vec3 tn = textureGrad(tNrm, vec3(uv, float(i)), dx, dy).xyz * 2.0 - 1.0;
           vec3 T = normalize(vec3(1.0, 0.0, 0.0) - n * n.x), B = normalize(vec3(0.0, 0.0, 1.0) - n * n.z);
           nW = normalize(T * tn.x + B * tn.y + n * tn.z);
           return c;
+        }`)
+      .replace("#include <lights_physical_pars_fragment>", `#include <lights_physical_pars_fragment>
+        // Where the view ray meets the relief of layer i, as a shift over the ground, and how much of the sun it sees.
+        void tRelief(int i, float tile, vec3 n, float fade) {
+          vec3 ray = normalize(vTWPos - cameraPosition);
+          float down = max(-dot(ray, n), 0.16);
+          vec2 run = (ray.xz + n.xz * down) / down * float(${DEPTH_M}) * fade;      // shift from the top of the relief to its floor
+          vec2 dx = tDx * tile, dy = tDy * tile, at = vTWPos.xz - run * 0.4;
+          float N = mix(uDepthSteps.x, uDepthSteps.x * 0.5, smoothstep(0.35, 0.9, down)), dt = 1.0 / N;
+          float t = 0.0, h = 1.0, last = 1.0;
+          for (int k = 0; k < 24; k++) {
+            if (float(k) >= N) break;
+            last = h;
+            h = textureGrad(tAlb, vec3((at + run * t) * tile, float(i)), dx, dy).a - (1.0 - t);
+            if (h >= 0.0) break;
+            t += dt;
+          }
+          if (h >= 0.0 && t > 0.0) t -= dt * h / max(h - last, 1e-4);            // between the last two steps
+          t = clamp(t, 0.0, 1.0);
+          tOff = run * (t - 0.4);
+          #if NUM_DIR_LIGHTS > 0
+          if (uDepthSteps.y > 0.0) {
+            vec3 sun = normalize((vec4(directionalLights[0].direction, 0.0) * viewMatrix).xyz);
+            float up = max(dot(sun, n), 0.12), start = 1.0 - t, hide = 0.0;
+            vec2 toSun = (sun.xz - n.xz * up) / up * float(${DEPTH_M});
+            for (int k = 1; k <= 8; k++) {
+              if (float(k) > uDepthSteps.y) break;
+              float u = float(k) / uDepthSteps.y * (1.0 - start);
+              hide = max(hide, textureGrad(tAlb, vec3((vTWPos.xz + tOff + toSun * u) * tile, float(i)), dx, dy).a - start - u - 0.03);
+            }
+            tShade = 1.0 - clamp(hide * 5.0, 0.0, 0.8) * fade;
+          }
+          #endif
         }`)
       .replace("#include <map_fragment>", `
         {
           vec3 n0 = normalize(vTWNrm);
           vec4 w = max(vSplat, vec4(0.0));
+          tDx = dFdx(vTWPos.xz); tDy = dFdy(vTWPos.xz);
+          float near = 1.0 - smoothstep(float(${DEPTH_FAR}) * 0.55, float(${DEPTH_FAR}), distance(vTWPos, cameraPosition));
+          if (uDepthSteps.x > 0.0 && near > 0.0 && n0.y > 0.6) {
+            // The layer there is most of; the others move with it.
+            float most = max(max(w.x, w.y), max(w.z, w.w));
+            if (most == w.x) tRelief(0, uTile.x, n0, near);
+            else if (most == w.y) tRelief(1, uTile.y, n0, near);
+            else if (most == w.z) tRelief(2, uTile.z, n0, near);
+            else tRelief(3, uTile.w, n0, near);
+          }
           vec3 n1, n2, n3, n4;
           vec4 c1 = w.x > 0.004 ? tLayer(0, uTile.x, n0, n1) : vec4(0.0, 0.0, 0.0, 0.0);
           vec4 c2 = w.y > 0.004 ? tLayer(1, uTile.y, n0, n2) : vec4(0.0);
@@ -660,9 +718,11 @@ export function terrainMaterial(THREE, layers, { macro = 0.22, hue = 0.12, detai
           float camD = distance(vTWPos, cameraPosition);
           vec3 nW = normalize(mix(tN, normalize(vTWNrm), smoothstep(${(detailDistance * 0.6).toFixed(1)}, ${(detailDistance * 1.6).toFixed(1)}, camD) * 0.8));
           normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
-        }`);
+        }`)
+      .replace("#include <lights_fragment_end>", `#include <lights_fragment_end>
+        reflectedLight.directDiffuse *= tShade; reflectedLight.directSpecular *= tShade;`);
   };
-  m.customProgramCacheKey = () => "terrain-splat-" + layers.map(l => l.kind + (l.triplanar ? "T" : "")).join("-");
+  m.customProgramCacheKey = () => "terrain-splat-2-" + layers.map(l => l.kind + (l.triplanar ? "T" : "")).join("-");
   m.userData.footstepSurface = "gravel";
   return m;
 }

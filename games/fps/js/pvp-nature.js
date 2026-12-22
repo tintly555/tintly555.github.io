@@ -8,8 +8,9 @@
  * roots, forks into limbs, and carries clumps of leaves — never a cone.
  */
 import { mergeGeometries } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/BufferGeometryUtils.js";
-import { fbm, rngFor } from "./gauntlet-surfaces.js?v=20261220-court-v3";
+import { fbm, rngFor } from "./gauntlet-surfaces.js?v=20261221-yard-v2";
 import { TEMPLE_WATER_GLSL, TEMPLE_WATER_Y, templeWaterBank, templeWaterGeometry } from "./water-shape.js";
+import { createCloudMap, CLOUD_LOOKUP } from "./cloud-map.js?v=20261221-huge-v5";
 import { makeFoliageFx, enhanceFoliage } from "./foliage-realism.js?v=20261117-foliage-backlit-v5";
 
 const TAU = Math.PI * 2;
@@ -1375,6 +1376,7 @@ const float PHASE[10] = float[10](${waves.map(([,,,, ph]) => ph.toFixed(5)).join
         regular: { rip: 10, spray: 60,  wade: true,  rich: true,  max: 4,   k: 0.09 },
         high:    { rip: 18, spray: 120, wade: true,  rich: true,  max: 4,   k: 0.09 },
         extreme: { rip: 24, spray: 200, wade: true,  rich: true,  max: 4,   k: 0.09 },
+        huge:    { rip: 24, spray: 320, wade: true,  rich: true,  max: 4,   k: 0.09 },
       }[id] || { rip: 24, spray: 200, wade: true, rich: true, max: 4, k: 0.09 };
       ripCap = tier.rip; sprayCap = tier.spray; wade = tier.wade; rich = tier.rich; maxStr = tier.max; landK = tier.k;
       // Potato: four wave trains instead of ten, no crest foam, and no mirror pass (set in renderWorld).
@@ -1541,30 +1543,8 @@ const float PHASE[10] = float[10](${waves.map(([,,,, ph]) => ph.toFixed(5)).join
   const SKY_FRAG = `
     varying vec3 vDir;
     uniform vec3 uSun, uZenith, uHorizon, uGround, uSunColor;
-    uniform float uTime, uCloud, uStars, uTier, uCT;
-    uniform sampler3D uNoise3;
-    float remap(float v, float lo, float hi, float nlo, float nhi) { return nlo + (v - lo) / (hi - lo) * (nhi - nlo); }
-    vec2 sphereHit(vec3 ro, vec3 rd, float r) { float b = dot(ro, rd), c = dot(ro, ro) - r * r, h = b * b - c; if (h < 0.0) return vec2(-1.0); h = sqrt(h); return vec2(-b - h, -b + h); }
-    float hgp(float c, float g) { float g2 = g * g; return (1.0 - g2) / (12.566 * pow(1.0 + g2 - 2.0 * g * c, 1.5)); }
-    // Cloud density at a point 'rel' metres from the viewer, 'h' = 0 at the cloud base, 1 at the top. The wind moves the
-    // whole field; every drift is a whole number of texture tiles per 600 s, so the clock can wrap without a jump.
-    float cdens(vec3 rel, float h, bool erode) {
-      vec3 p = rel + vec3(30.0, 0.0, 10.0) * uCT;
-      float wx = texture(uNoise3, vec3(p.x / 18000.0, p.z / 6000.0, 0.37)).r;
-      float cov = clamp((wx - (1.0 - uCloud * 1.25)) * 3.0, 0.0, 1.0);                   // gathers into clusters, with clear sky between
-      float top = mix(0.3, 0.75, cov);
-      float prof = smoothstep(0.0, 0.06, h) * smoothstep(top, top * 0.5, h);             // flat base, rounded tops, taller in the thick of it
-      vec4 s = texture(uNoise3, p * 0.001);
-      float wf = s.g * 0.625 + s.b * 0.25 + s.a * 0.125;
-      float base = clamp(remap(s.r, wf - 1.0, 1.0, 0.0, 1.0), 0.0, 1.0) * prof;
-      float d = clamp(remap(base, 1.0 - cov, 1.0, 0.0, 1.0), 0.0, 1.0) * cov;
-      if (erode && d > 0.0) {
-        vec4 e = texture(uNoise3, (p + vec3(0.0, uCT * 10.0, 0.0)) * 0.0035);
-        float hf = e.g * 0.625 + e.b * 0.25 + e.a * 0.125;
-        d = clamp(remap(d, hf * 0.34 * mix(1.0, 0.6, h), 1.0, 0.0, 1.0), 0.0, 1.0);
-      }
-      return d;
-    }
+    uniform float uTime, uCloud, uStars, uMapped;
+    ${CLOUD_LOOKUP}
     float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
       return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
@@ -1577,59 +1557,19 @@ const float PHASE[10] = float[10](${waves.map(([,,,, ph]) => ph.toFixed(5)).join
       vec3 sun = normalize(uSun);
       float sd = max(dot(d, sun), 0.0);
       col += uSunColor * (pow(sd, 1400.0) * 9.0 + pow(sd, 40.0) * 0.55 + pow(sd, 5.0) * 0.16);
-      if (d.y > 0.015 && uCloud > 0.0 && uTier > 0.5) {
-        if (uTier < 1.5) {
-          // REGULAR: a flat layer of drifting noise, lit from the sun's side.
-          vec2 uv = d.xz / (d.y + 0.16) * 1.35 + vec2(uTime * 0.02, uTime * 0.007);
-          float c = fbm(uv * 1.25);
-          float cover = smoothstep(1.0 - uCloud, 1.0 - uCloud + 0.28, c);
-          float shade = fbm(uv * 1.25 + sun.xz * 0.12);
-          vec3 lit = mix(vec3(0.58, 0.62, 0.70), vec3(1.0, 0.97, 0.9), clamp((c - shade) * 3.2 + 0.55, 0.0, 1.0));
-          lit += uSunColor * pow(sd, 6.0) * 0.4;
-          col = mix(col, lit, cover * smoothstep(0.015, 0.2, d.y));
-        } else {
-          // HIGH and EXTREME: volumetric cloud in a shell round a curved earth, raymarched from the ground, so
-          // clouds are distinct lumps with flat bases that thin and fade toward the horizon. Weather decides where
-          // clouds gather and where the sky is clear; Perlin-Worley builds the billows, Worley fbm erodes them;
-          // light is attenuated through the cloud toward the sun (Beer), brightened at thin edges (powder), lifted
-          // by a multiple-scattering term and pushed forward toward the sun (silver lining). It all drifts with the wind.
-          bool fine = uTier > 2.5;
-          int steps = fine ? 28 : 15, lsteps = fine ? 5 : 3;
-          vec3 ro = vec3(0.0, 6371000.0 + 2.0, 0.0);
-          float tA = sphereHit(ro, d, 6371000.0 + 1500.0).y, tB = sphereHit(ro, d, 6371000.0 + 4300.0).y;
-          tB = min(tB, tA + 30000.0);
-          float dt = (tB - tA) / float(steps);
-          float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-          float T = 1.0; vec3 C = vec3(0.0);
-          float cosT = dot(d, sun);
-          float phase = 0.35 + 2.6 * mix(hgp(cosT, 0.6), hgp(cosT, -0.3), 0.3);
-          for (int i = 0; i < 28; i++) {
-            if (i >= steps) break;
-            float t = tA + (float(i) + jit) * dt;
-            vec3 rel = d * t;
-            float h = (length(ro + rel) - 6371000.0 - 1500.0) / 2800.0;
-            float den = cdens(rel, h, fine);
-            if (den > 0.004) {
-              float ld = 0.0, ls = 110.0, dist = 0.0;
-              for (int j = 0; j < 5; j++) {
-                if (j >= lsteps) break;
-                dist += ls; ls *= 1.55;
-                ld += cdens(rel + sun * dist, clamp(h + sun.y * dist / 2800.0, 0.0, 1.0), false) * ls * 0.5;
-              }
-              float beer = exp(-ld * 0.0012), multi = 0.4 * exp(-ld * 0.0003);
-              float powder = 1.0 - exp(-den * 5.0);
-              vec3 sunL = uSunColor * (beer + multi) * phase * 3.2 * mix(1.0, powder, 0.7);
-              vec3 amb = mix(uHorizon * 0.45, uZenith * 1.0, clamp(h, 0.0, 1.0)) * (0.3 + 0.7 * h) + 0.03;
-              float a = 1.0 - exp(-den * dt * 0.0036);
-              C += T * a * (sunL + amb);
-              T *= 1.0 - a;
-              if (T < 0.02) break;
-            }
-          }
-          float haze = 1.0 - exp(-tA / 42000.0);                  // distant cloud dissolves into the horizon haze
-          C = mix(C, uHorizon * (1.0 - T), haze);
-          col = col * T + C;
-        }
+      if (d.y > 0.004 && uMapped > 0.5) {
+        // The volumetric clouds, marched into a map of the sky a strip at a time (cloud-map.js).
+        vec4 c = cloudAt(d);
+        col = col * c.a + c.rgb;
+      } else if (d.y > 0.015 && uCloud > 0.0) {
+        // Only the reflection environment, drawn once at load: a flat layer of noise, lit from the sun's side.
+        vec2 uv = d.xz / (d.y + 0.16) * 1.35 + vec2(uTime * 0.02, uTime * 0.007);
+        float c = fbm(uv * 1.25);
+        float cover = smoothstep(1.0 - uCloud, 1.0 - uCloud + 0.28, c);
+        float shade = fbm(uv * 1.25 + sun.xz * 0.12);
+        vec3 lit = mix(vec3(0.58, 0.62, 0.70), vec3(1.0, 0.97, 0.9), clamp((c - shade) * 3.2 + 0.55, 0.0, 1.0));
+        lit += uSunColor * pow(sd, 6.0) * 0.4;
+        col = mix(col, lit, cover * smoothstep(0.015, 0.2, d.y));
       }
       if (uStars > 0.0 && d.y > -0.1) {
         vec2 sp = d.xz / (abs(d.y) + 0.3) * 90.0;
@@ -1640,14 +1580,20 @@ const float PHASE[10] = float[10](${waves.map(([,,,, ph]) => ph.toFixed(5)).join
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }`;
-  /** A sky dome that always sits on the camera. `look` = { sun: [x,y,z], zenith, horizon, ground, sunColor, cloud, stars }. */
-  function sky(look) {
+  let cloudMap = null;
+  /** The marched cloud map (one, shared by the maps), or null under a cloudless look. Keep it fed with `.update`. */
+  function clouds(look) {
+    if (!((look.cloud ?? 0.4) > 0)) return null;
+    return cloudMap || (cloudMap = createCloudMap(THREE, cloudNoise3D()));
+  }
+  /** A sky dome that always sits on the camera; `clouds` = the cloud map to show on it. `look` = { sun: [x,y,z], zenith, horizon, ground, sunColor, cloud, stars }. */
+  function sky(look, clouds = null) {
     const m = new THREE.ShaderMaterial({
       vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false,
       uniforms: {
         uSun: { value: new THREE.Vector3(...look.sun) }, uZenith: { value: new THREE.Color(look.zenith) }, uHorizon: { value: new THREE.Color(look.horizon) },
         uGround: { value: new THREE.Color(look.ground ?? look.horizon) }, uSunColor: { value: new THREE.Color(look.sunColor ?? 0xfff2cf) },
-        uTime: { value: 0 }, uCloud: { value: look.cloud ?? 0.4 }, uStars: { value: look.stars ?? 0 }, uTier: { value: 1 }, uCT: { value: 0 }, uNoise3: { value: (look.cloud ?? 0.4) > 0 ? cloudNoise3D() : null },
+        uTime: { value: 0 }, uCloud: { value: look.cloud ?? 0.4 }, uStars: { value: look.stars ?? 0 }, uMapped: { value: clouds ? 1 : 0 }, ...(clouds ? clouds.uniforms : { uCloudA: { value: null }, uCloudB: { value: null }, uCloudT: { value: new THREE.Vector3() } }),
       },
     });
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), m);
@@ -1868,5 +1814,5 @@ const float PHASE[10] = float[10](${waves.map(([,,,, ph]) => ph.toFixed(5)).join
     return target.texture;
   }
 
-  return { motion, leafFx, wake, fire, embers, steam, cloudTexture, Mesher, molten, dirt, road, strata, shingles, tumbleTexture, cactus, butte, skyline, setFromCanvas, ground, bed, tiled, fbm, soil, pebbles, glyphs, normalFromHeight, material, tree, fern, grass, bush, vine, palm, rock, water, foam, templeWater, sky, space, glass, solarTexture, environment, windTime, leafAtlas, groundAtlas, barkTexture, canvasTexture, rngFor, mergeGeometries };
+  return { motion, leafFx, wake, clouds, fire, embers, steam, cloudTexture, Mesher, molten, dirt, road, strata, shingles, tumbleTexture, cactus, butte, skyline, setFromCanvas, ground, bed, tiled, fbm, soil, pebbles, glyphs, normalFromHeight, material, tree, fern, grass, bush, vine, palm, rock, water, foam, templeWater, sky, space, glass, solarTexture, environment, windTime, leafAtlas, groundAtlas, barkTexture, canvasTexture, rngFor, mergeGeometries };
 }

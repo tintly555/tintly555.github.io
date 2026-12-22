@@ -152,17 +152,18 @@ vec4 reliefNoise( vec3 x ) {
 }
 `;
 const RELIEF_ROUGH = /* glsl */ `
-if ( uReliefOn > 0.5 ) {
+float reliefPx = length( fwidth( vReliefW ) );   // metres a pixel covers here: past its size a detail costs nothing
+if ( uReliefOn > 0.5 && reliefPx < 0.15 ) {
 	// Smudges: half-metre patches a little glossier or duller, as handling, weather and dust leave any surface.
 	float sm = reliefNoise( vReliefW * 1.7 ).x * 0.6 + reliefNoise( vReliefW * 5.3 + 7.1 ).x * 0.4;
-	roughnessFactor = clamp( roughnessFactor * ( 0.84 + 0.32 * sm ), 0.04, 1.0 );
+	roughnessFactor = clamp( roughnessFactor * mix( 0.84 + 0.32 * sm, 1.0, smoothstep( 0.08, 0.15, reliefPx ) ), 0.04, 1.0 );
 }
 `;
 const RELIEF_NORMAL = /* glsl */ `
-if ( uReliefOn > 0.5 ) {
+if ( uReliefOn > 0.5 && reliefPx < 0.025 ) {
 	// Grain at 2.5 cm and 8 mm. Each octave fades once a pixel covers half a cell.
-	float px = length( fwidth( vReliefW ) );
-	vec4 n1 = reliefNoise( vReliefW * 40.0 ), n2 = reliefNoise( vReliefW * 125.0 + 3.7 );
+	float px = reliefPx;
+	vec4 n1 = reliefNoise( vReliefW * 40.0 ), n2 = px < 0.008 ? reliefNoise( vReliefW * 125.0 + 3.7 ) : vec4( 0.0 );
 	float f1 = 1.0 - smoothstep( 0.0125, 0.025, px ), f2 = 1.0 - smoothstep( 0.004, 0.008, px );
 	// The slope of the grain (the noise gradient is up to about 1.5): a few degrees, more on rough surfaces.
 	vec3 g = ( n1.yzw * f1 * 0.05 + n2.yzw * f2 * 0.03 ) * uReliefAmp * ( 0.35 + 0.65 * roughnessFactor );
@@ -194,7 +195,7 @@ function patchSurface(m) {
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n" + RELIEF_ROUGH)
       .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n" + RELIEF_NORMAL);
   };
-  m.customProgramCacheKey = () => key + "/relief-1";
+  m.customProgramCacheKey = () => key + "/relief-2";
   m.needsUpdate = true;
 }
 

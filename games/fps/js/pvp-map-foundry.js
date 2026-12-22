@@ -23,9 +23,43 @@
  * torpedo car is shunted out from under the spout and back), the slag car tips every 50 s, the cranes travel,
  * the skip runs up the incline. Nothing floats: every wall and post goes down into the ground.
  */
-import { createWaterBody } from "./water-body.js?v=20261220-echo-v1";
+import { createWaterBody } from "./water-body.js?v=20261221-yard-v2";
 
 export const WORKS_HALF = 100;
+
+/**
+ * Standing water on uneven ground, for a CircleGeometry laid flat: a ragged shoreline (noise in world space, so no two
+ * are alike) and a damp margin that fades into the dry ground.
+ */
+function puddleMaterial(THREE, color, opacity) {
+  const m = new THREE.MeshStandardMaterial({ color, roughness: 0.05, metalness: 0.15, transparent: true, opacity, depthWrite: false });
+  m.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec2 vPud; varying vec2 vPudW;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvPud = uv * 2.0 - 1.0; vPudW = (modelMatrix * vec4(transformed, 1.0)).xz;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>
+        varying vec2 vPud; varying vec2 vPudW;
+        float pudWater;
+        float pudHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+        float pudNoise(vec2 p) {
+          vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(pudHash(i), pudHash(i + vec2(1.0, 0.0)), f.x), mix(pudHash(i + vec2(0.0, 1.0)), pudHash(i + vec2(1.0)), f.x), f.y);
+        }`)
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        {
+          float n = pudNoise(vPudW * 1.1) * 0.5 + pudNoise(vPudW * 2.9) * 0.32 + pudNoise(vPudW * 8.3) * 0.18, r = length(vPud);
+          float shore = r + (n - 0.5) * 1.1;
+          pudWater = 1.0 - smoothstep(0.60, 0.66, shore);
+          float damp = (1.0 - smoothstep(0.66, 0.98, shore)) * (1.0 - smoothstep(0.8, 1.0, r));
+          diffuseColor.a = mix(damp * 0.5, diffuseColor.a, pudWater);
+          pudWater *= 1.0 - smoothstep(0.9, 1.0, r); diffuseColor.a *= 1.0 - smoothstep(0.9, 1.0, r);
+        }`)
+      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = mix(0.75, roughness, pudWater);");
+  };
+  m.customProgramCacheKey = () => "yard-puddle-1";
+  return m;
+}
 
 const CF = 6.0;                                         // the cast floor
 const FURN = { x: -54, z: -12 };                        // the blast furnace
@@ -69,6 +103,7 @@ export function foundry(core) {
     inside: (x, z) => Math.abs(x) < BOUND - 1 && Math.abs(z) < BOUND - 1,
     spawns: SPAWNS,
     env: {
+      air: 0.8,   // how strongly sunbeams show (dust and smoke); see LIGHTING in post-fx-shaders.js
       bg: 0xbcae9e, fog: 0xbcae9e, fogNear: 50, fogFar: 520, bright: true,
       hemi: [0xc2c9da, 0x5e4e42, 0.95], sun: [0xffbe84, 6.6, [-92, 36, 26]], shadow: 136, shadowSize: 4096, envIntensity: 0.95, highlightGuard: true,
       sky: { sun: [-92, 36, 26], zenith: 0x4b6088, horizon: 0xf0c69c, ground: 0x6a5a4c, sunColor: 0xffc68c, cloud: 0.5 },
@@ -130,7 +165,7 @@ export function foundry(core) {
       const trackField = kit.distanceField([loopPts, mainPts], { x0: -EXT, z0: -EXT, x1: EXT, z1: EXT, cell: 0.5, maxD: 6 });
       const trackDist = (x, z) => (Math.abs(x) < EXT - 1 && Math.abs(z) < EXT - 1 ? trackField.d(x, z) : 6);
       const roads = [
-        [[-104, 14], [104, 14]],
+        [[-104, 14], [MILL.x0 - 0.5, 14]],            // ends at the rolling mill
         [[44, 14], [44, 0], [46, -16], [50, -28]],
         [[-104, 58], [46, 58]],
         [[-62, 14], [-62, 58]],
@@ -803,10 +838,11 @@ export function foundry(core) {
           kit.autoCollide([...junk.parts, ...junk2.parts], { cell: 0.4, tol: 0.12, surface: "metal", split: 0.35 });
           kit.part(rusty).parts.push(...junk.parts); kit.part(steelDark).parts.push(...junk2.parts);
         }
-        // A weighbridge office and its scale plate by the road out of the yard.
-        kit.walls({ x0: 28, x1: 33, z0: -24, z1: -20, y0: 0, y1: 2.8, t: 0.25, m: brick, openings: [{ side: "s", at: 1.5, w: 1.0, h: 2.1 }, { side: "w", at: 2, w: 1.4, h: 1.0, sill: 1.0 }] });
-        kit.roof({ x0: 28, x1: 33, z0: -24, z1: -20, y: 2.8, profile: [[0, 0], [2, 0.4]], m: roofSheet, gableM: brick, over: 0.3 });
-        keepRect(28, 33, -24, -20, 1);
+        // A weighbridge office and its scale plate by the road out of the yard. It stands clear outside the loop line
+        // (at x 28 to 33 the rails ran through it).
+        kit.walls({ x0: 36, x1: 41, z0: -24, z1: -20, y0: 0, y1: 2.8, t: 0.25, m: brick, openings: [{ side: "s", at: 1.5, w: 1.0, h: 2.1 }, { side: "w", at: 2, w: 1.4, h: 1.0, sill: 1.0 }] });
+        kit.roof({ x0: 36, x1: 41, z0: -24, z1: -20, y: 2.8, profile: [[0, 0], [2, 0.4]], m: roofSheet, gableM: brick, over: 0.3 });
+        keepRect(36, 41, -24, -20, 1);
       }
 
       // ── The pipe bridge from the cast house to the mill road ──────────────────────────
@@ -816,7 +852,7 @@ export function foundry(core) {
         S(2.6, 0.3, z0 - CAST.z1 + 0.15, -14.9, y - 0.3, (CAST.z1 + z0) / 2 - 0.05, grate);
         handrail(-16.2, CAST.z1, -16.2, z0, y); handrail(-13.6, CAST.z1, -13.6, z0 - 0.02, y);
         S(xb - xa, 0.3, z1 - z0, (xa + xb) / 2, y - 0.3, (z0 + z1) / 2, grate);
-        handrail(-13.6, z0, xb, z0, y); handrail(xa, z1, 13.3, z1, y); handrail(14.7, z1, 36.8, z1, y); handrail(xb, z0, xb, z1, y);
+        handrail(-13.6, z0, 13.3, z0, y); handrail(14.7, z0, 37.9, z0, y); handrail(39.3, z0, xb, z0, y); handrail(xa, z1, xb, z1, y); handrail(xb, z0, xb, z1, y);
         const pr = kit.part(steelDark), pipes = kit.part(steel);
         for (let x = -12; x <= xb; x += 8) {
           for (const z of [z0 - 0.2, 8.6]) { S(0.4, 9.6, 0.4, x, G(x, z) - 0.2, z, steelDark); }
@@ -826,10 +862,10 @@ export function foundry(core) {
         pipes.cyl(0.85, 0.85, xb + 12, (xb - 12) / 2, 7.2, 7.0, 16, 0, Math.PI / 2).cyl(0.4, 0.4, xb + 12, (xb - 12) / 2, 6.3, 8.1, 12, 0, Math.PI / 2).cyl(0.3, 0.3, xb + 12, (xb - 12) / 2, 9.9, 6.0, 10, 0, Math.PI / 2).cyl(0.3, 0.3, xb + 12, (xb - 12) / 2, 9.9, 7.4, 10, 0, Math.PI / 2);
         kit.hitbox(xb + 12, 1.8, 2.8, (xb - 12) / 2, 6.0, 7.1, "metal", true);
         kit.hitbox(xb + 12, 0.8, 2.2, (xb - 12) / 2, 9.5, 6.7, "metal", true);
-        // Down to the yard by the power house, and at the far end down to the mill road.
-        steelStair({ x: 14, z: z1, dir: "+z", w: 1.3, y0: 0, y1: y, run: 0.3 }) && null;
-        kit.stairUp(14, z1, "-z", 1.3, y, steel, 0.3, 0);
-        kit.stairUp(38.6, z1, "-z", 1.3, y, steel, 0.3, 0);
+        // Down to the yard by the power house, and at the far end down to the mill road. Both flights come off the
+        // north side: the gas mains run along the south side at head height.
+        kit.stairUp(14, z0, "+z", 1.3, y, steel, 0.3, 0);
+        kit.stairUp(38.6, z0, "+z", 1.3, y, steel, 0.3, 0);
       }
 
       // ── The rolling mill ─────────────────────────────────────────────────────────────
@@ -922,10 +958,10 @@ export function foundry(core) {
           world.tick((dt, t) => { fw.rotation.z = (t * 0.6) % TAU; });
         }
         // The gallery along the north wall, a stair up at the east end.
-        S(x1 - x0 - 4, 0.25, 2.2, (x0 + x1) / 2 - 1.2, 4.25, z0 + 1.55, grate);
-        handrail(x0 + 1, z0 + 2.65, x1 - 4.8, z0 + 2.65, 4.5);
-        steelStair({ x: x1 - 4.4, z: z0 + 1.55, dir: "+x", w: 1.4, y0: 0, y1: 4.5, run: 0.25, rails: false });
-        handrail(x1 - 4.4, z0 + 2.3, x1 - 0.6, z0 + 2.3, 0.2);
+        S(x1 - x0 - 6.2, 0.25, 2.2, (x0 + x1) / 2 - 2.3, 4.25, z0 + 1.55, grate);          // ends where the stair comes up
+        handrail(x0 + 1, z0 + 2.65, x1 - 5.4, z0 + 2.65, 4.5);
+        steelStair({ x: x1 - 1.4, z: z0 + 1.55, dir: "-x", w: 1.4, y0: 0, y1: 4.5, run: 0.25, rails: false });
+        handrail(x1 - 5.4, z0 + 2.3, x1 - 1.8, z0 + 2.3, 0.2);
         // The chimney beside it.
         const [hx, hz] = [42, 25];
         const chim = [[0.01, 0], [3.0, 0], [3.0, 2.5], [2.6, 2.8], [1.5, 52], [1.85, 52.4], [1.85, 53.2], [1.3, 53.4], [1.3, 53]];
@@ -948,7 +984,8 @@ export function foundry(core) {
         // The legs: pairs leaning into a V, open between.
         const legs = kit.part(tower), n = 32;
         for (let k = 0; k < n; k++) {
-          const a = k / n * TAU, fx = x + Math.cos(a) * (r + 0.4), fz = z + Math.sin(a) * (r + 0.4);
+          // Half a pitch round, so the basin steps on the four axes come out between two legs, not into one.
+          const a = (k + 0.5) / n * TAU, fx = x + Math.cos(a) * (r + 0.4), fz = z + Math.sin(a) * (r + 0.4);
           for (const s of [-1, 1]) { const b = a + s * 0.055; legs.beam([fx, G(fx, fz) - 0.3, fz], [x + Math.cos(b) * rAt(ys), ys + 0.1, z + Math.sin(b) * rAt(ys)], 0.42); }
           kit.hitbox(0.9, ys + 0.2, 0.9, fx, 0, fz, "concrete", true);
         }
@@ -966,9 +1003,9 @@ export function foundry(core) {
           const a = rnd() * TAU, rr = 4 + rnd() * 8, px = x + Math.cos(a) * rr, pz = z + Math.sin(a) * rr, hh = 0.8 + rnd() * 1.6;
           S(1.8 + rnd() * 2, hh, 1.2 + rnd() * 1.6, px, -1.2, pz, timber, { ry: rnd() * 0.3 });
         }
-        const puddle = new THREE.MeshStandardMaterial({ color: 0x15181a, roughness: 0.06, metalness: 0.2, transparent: true, opacity: 0.88 });
+        const puddle = puddleMaterial(THREE, 0x15181a, 0.88);
         for (let i = 0; i < 6; i++) {
-          const a = rnd() * TAU, rr = 2 + rnd() * 10, p = new THREE.Mesh(new THREE.CircleGeometry(1.4 + rnd() * 2.4, 18), puddle);
+          const a = rnd() * TAU, rr = 2 + rnd() * 10, p = new THREE.Mesh(new THREE.CircleGeometry(1.3 * (1.4 + rnd() * 2.4), 24), puddle);
           p.rotation.x = -Math.PI / 2; p.scale.set(1, 0.6 + rnd() * 0.5, 1); p.position.set(x + Math.cos(a) * rr, -1.17, z + Math.sin(a) * rr); p.raycast = () => {}; p.receiveShadow = true; kit.deco(p);
         }
         keepRect(x - r - 1, x + r + 1, z - r - 1, z + r + 1, 1);
@@ -1043,6 +1080,8 @@ export function foundry(core) {
           kit.hitbox(0.5, 0.8, 0.5, x, 0.2, q + 0.5, "metal", true);
           kit.part(steelDark).box(0.05, 4.2, 0.05, x + 4, -2.0, q + 1.06).box(0.05, 4.2, 0.05, x + 4.5, -2.0, q + 1.06);
           for (let y = -4; y < 0; y += 0.3) kit.part(steelDark).box(0.5, 0.04, 0.04, x + 4.25, y, q + 1.07);
+          // The ladder works: a climbing zone in front of the rungs, from the bed to a little above the quay.
+          world.zone({ kind: "ladder", x: x + 4.25, z: q + 1.6, w: 1.0, d: 1.2, y0: CANAL.bed, h: 4.9 });
         }
         for (const sx of [-40, 22]) kit.stair({ x: sx, z: q + 1.75, dir: "-x", w: 1.4, y0: CANAL.bed, y1: 0.22, run: 0.34, m: stone });
         // The water: still, brown-green, a little scum at the edges.
@@ -1068,13 +1107,116 @@ export function foundry(core) {
         for (const zz of [q + 4, CANAL.far - 4]) { S(1.2, -CANAL.bed + fy - 0.3, 1.2, fx, CANAL.bed - 0.3, zz, conc); }
         // The barge: aground on the bed, deck a step down from the quay, a gangplank over.
         const bx0 = 27, bx1 = 53, bz0 = q + 6.5, bz1 = q + 12.5, deck = -1.6, bzc = (bz0 + bz1) / 2;
-        const hull = kit.solidMesh(rusty, [[bx0 + 3, deck, bz0], [bx1, deck, bz0], [bx1, deck, bz1], [bx0 + 3, deck, bz1], [bx0 + 4, CANAL.bed, bz0 + 0.5], [bx1, CANAL.bed, bz0 + 0.3], [bx1, CANAL.bed, bz1 - 0.3], [bx0 + 4, CANAL.bed, bz1 - 0.5]]);
-        const bow = kit.solidMesh(rusty, [[bx0, deck + 0.4, bzc - 0.6], [bx0 + 3, deck, bz0], [bx0 + 3, deck, bz1], [bx0, deck + 0.4, bzc + 0.6], [bx0 + 2.2, CANAL.bed + 1.2, bzc], [bx0 + 4, CANAL.bed, bz0 + 0.5], [bx0 + 4, CANAL.bed, bz1 - 0.5], [bx0 + 2.2, CANAL.bed + 1.2, bzc + 0.01]]);
-        // The hull collides from its own shape: the raked bow and the sides drawn in toward the bed.
-        kit.autoCollide([hull, bow], { cell: 0.5, surface: "metal", tol: 0.2 });
-        for (const s of [-1, 1]) S(bx1 - bx0 - 3, 0.55, 0.25, (bx0 + bx1) / 2 + 1.5, deck, bzc + s * (bz1 - bz0) / 2 - s * 0.12, rusty);
+        // The hull is lofted, not boxed: a pointed, raked bow, a rounded bilge over a flat run along the bed, the
+        // gunwale sweeping up toward the bow, a tapered stern, and thin bulwarks standing on the deck edge (with a gap
+        // where the gangplank lands). Stations run bow (x = bx0) to stern (x = bx1); each is a section of the hull.
+        {
+          const NS = 56, M = 14, L = bx1 - bx0, hw = (bz1 - bz0) / 2, TH = 0.08, ROW = 2 * M + 1;
+          const widthAt = (u) => {
+            let w = hw * Math.pow(Math.sin(Math.min(1, u / 0.27) * Math.PI / 2), 0.85);
+            if (u > 0.9) w *= 1 - 0.22 * Math.pow((u - 0.9) / 0.1, 2);
+            return w;
+          };
+          const keelAt = (u) => CANAL.bed + 0.12 + 1.9 * Math.pow(Math.max(0, 1 - u / 0.24), 2.2);   // the forefoot lifts
+          const rimAt = (u) => 0.55 + 0.6 * Math.pow(Math.max(0, 1 - u / 0.3), 2);                    // the sheer rises to the bow
+          const xAt = (i) => bx0 + L * i / NS;
+          const planarUv = (geo) => {
+            geo.computeVertexNormals();
+            const P = geo.attributes.position, N = geo.attributes.normal, uv = new Float32Array(P.count * 2), tile = rusty.userData.tile || 3;
+            for (let i = 0; i < P.count; i++) {
+              const ax = Math.abs(N.getX(i)), ay = Math.abs(N.getY(i)), az = Math.abs(N.getZ(i));
+              if (ay >= ax && ay >= az) { uv[i * 2] = P.getX(i) / tile; uv[i * 2 + 1] = P.getZ(i) / tile; }
+              else if (ax >= az) { uv[i * 2] = P.getZ(i) / tile; uv[i * 2 + 1] = P.getY(i) / tile; }
+              else { uv[i * 2] = P.getX(i) / tile; uv[i * 2 + 1] = P.getY(i) / tile; }
+            }
+            geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+            return geo;
+          };
+          // The shell: one smooth, indexed surface from the port deck edge down round the keel to the starboard edge.
+          const sp = [], si = [];
+          for (let i = 0; i <= NS; i++) {
+            const u = i / NS, w = widthAt(u), kl = keelAt(u);
+            for (let j = 0; j <= 2 * M; j++) {
+              const al = (j / (2 * M) - 0.5) * Math.PI;
+              sp.push(xAt(i), kl + (deck - kl) * (1 - Math.cos(al)), bzc + w * Math.sign(al) * Math.pow(Math.abs(Math.sin(al)), 0.55));
+            }
+          }
+          for (let i = 0; i < NS; i++) for (let j = 0; j < 2 * M; j++) {
+            const a = i * ROW + j, b = a + 1, c = a + ROW, d = c + 1;
+            for (const t of [[a, c, b], [b, c, d]]) {
+              const [p0, p1, p2] = t.map((k) => [sp[k * 3], sp[k * 3 + 1], sp[k * 3 + 2]]);
+              const nx = (p1[1] - p0[1]) * (p2[2] - p0[2]) - (p1[2] - p0[2]) * (p2[1] - p0[1]);
+              const ny = (p1[2] - p0[2]) * (p2[0] - p0[0]) - (p1[0] - p0[0]) * (p2[2] - p0[2]);
+              const nz = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0]);
+              // Wind every triangle outward from the middle of the hull.
+              const cx = (p0[0] + p1[0] + p2[0]) / 3 - (bx0 + L / 2), cy = (p0[1] + p1[1] + p2[1]) / 3 - (deck + CANAL.bed) / 2, cz = (p0[2] + p1[2] + p2[2]) / 3 - bzc;
+              si.push(...(nx * cx + ny * cy + nz * cz >= 0 ? t : [t[0], t[2], t[1]]));
+            }
+          }
+          const shell = new THREE.BufferGeometry();
+          shell.setAttribute("position", new THREE.BufferAttribute(new Float32Array(sp), 3));
+          shell.setIndex(si);
+          planarUv(shell);
+          // Flat parts: the deck, the transom closing the stern, and the bulwarks (outer wall, inner wall, capping).
+          const fp = [];
+          const quad = (a, b, c, d, out) => {
+            for (const t of [[a, b, c], [a, c, d]]) {
+              const e1 = [t[1][0] - t[0][0], t[1][1] - t[0][1], t[1][2] - t[0][2]], e2 = [t[2][0] - t[0][0], t[2][1] - t[0][1], t[2][2] - t[0][2]];
+              const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+              const flip = n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0;
+              for (const v of (flip ? [t[0], t[2], t[1]] : t)) fp.push(...v);
+            }
+          };
+          for (let i = 0; i < NS; i++) {
+            const u0 = i / NS, u1 = (i + 1) / NS, w0 = widthAt(u0), w1 = widthAt(u1), xa = xAt(i), xb = xAt(i + 1);
+            quad([xa, deck, bzc - w0], [xa, deck, bzc + w0], [xb, deck, bzc + w1], [xb, deck, bzc - w1], [0, 1, 0]);
+            for (const sg of [-1, 1]) {
+              if (sg < 0 && xb > 32.8 && xa < 35.2) continue;        // the gangplank lands here
+              const h0 = rimAt(u0), h1 = rimAt(u1);
+              const zo0 = bzc + sg * w0, zo1 = bzc + sg * w1, zi0 = bzc + sg * Math.max(0, w0 - TH), zi1 = bzc + sg * Math.max(0, w1 - TH);
+              quad([xa, deck, zo0], [xa, deck + h0, zo0], [xb, deck + h1, zo1], [xb, deck, zo1], [0, 0, sg]);
+              quad([xa, deck, zi0], [xa, deck + h0, zi0], [xb, deck + h1, zi1], [xb, deck, zi1], [0, 0, -sg]);
+              quad([xa, deck + h0, zo0], [xa, deck + h0, zi0], [xb, deck + h1, zi1], [xb, deck + h1, zo1], [0, 1, 0]);
+            }
+          }
+          {   // The transom: the last station's outline closed with a fan.
+            const k = NS * ROW, mid = [xAt(NS), (deck + keelAt(1)) / 2, bzc];
+            for (let j = 0; j < 2 * M; j++) {
+              const a = [sp[(k + j) * 3], sp[(k + j) * 3 + 1], sp[(k + j) * 3 + 2]], b = [sp[(k + j + 1) * 3], sp[(k + j + 1) * 3 + 1], sp[(k + j + 1) * 3 + 2]];
+              quad(mid, a, b, b, [1, 0, 0]);
+            }
+            const a = [sp[k * 3], sp[k * 3 + 1], sp[k * 3 + 2]], b = [sp[(k + 2 * M) * 3], sp[(k + 2 * M) * 3 + 1], sp[(k + 2 * M) * 3 + 2]];
+            quad(mid, b, a, a, [1, 0, 0]);
+          }
+          const flat = new THREE.BufferGeometry();
+          flat.setAttribute("position", new THREE.BufferAttribute(new Float32Array(fp), 3));
+          planarUv(flat);
+          kit.part(rusty).parts.push(shell, flat);
+          // The hull collides from its own drawn surface: the shell down to the bed, the deck, the bulwarks.
+          kit.autoCollide([shell, flat], { cell: 0.5, surface: "metal", tol: 0.2 });
+          // The coal in the hold: lumpy heaps, not a block.
+          const heaps = [];
+          for (const [cx, rx, rz, h, oz] of [[bx0 + 8.4, 2.5, 2.1, 1.0, 0.2], [bx0 + 11.6, 2.8, 2.3, 1.35, -0.25], [bx0 + 14.9, 2.6, 2.2, 1.15, 0.3], [bx0 + 17.7, 2.1, 1.9, 0.85, -0.15]]) {
+            const g = new THREE.SphereGeometry(1, 28, 14);
+            const P = g.attributes.position;
+            for (let i = 0; i < P.count; i++) {
+              const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
+              const lump = 1 + 0.09 * Math.sin(x * 5.3 + z * 2.1 + cx) + 0.07 * Math.sin(z * 6.7 - x * 3.4 + 1.3) + 0.04 * Math.sin(y * 9 + x * 4);
+              P.setXYZ(i, x * rx * lump, y * h * lump, z * rz * lump);
+            }
+            g.translate(cx, deck + 0.02, bzc + oz);
+            planarUv(g);
+            heaps.push(g);
+          }
+          kit.part(coal).parts.push(...heaps);
+          kit.autoCollide(heaps, { cell: 0.4, surface: "gravel", tol: 0.2 });
+          // Bollards on the bulwark and a funnel behind the wheelhouse: round things on a round-bottomed boat.
+          for (const [bx, sg] of [[bx0 + 4.2, -1], [bx0 + 4.2, 1], [bx1 - 5.5, 1], [bx1 - 5.5, -1]]) {
+            const w = widthAt((bx - bx0) / L) - 0.25;
+            kit.part(steelDark).cyl(0.11, 0.14, 0.34, bx, deck + 0.17, bzc + sg * w, 12).cyl(0.17, 0.17, 0.06, bx, deck + 0.37, bzc + sg * w, 12);
+          }
+        }
         // Coal in the open hold, the wheelhouse aft.
-        kit.block(bx0 + 6, bx0 + 19, deck, deck + 1.0, bz0 + 0.6, bz1 - 0.6, coal);
         kit.walls({ x0: bx1 - 3.6, x1: bx1 - 0.4, z0: bz0 + 1.2, z1: bz1 - 1.2, y0: deck, y1: deck + 2.4, t: 0.12, m: timber, base: deck, openings: [{ side: "w", at: 1.8, w: 0.9, h: 2.0 }, { side: "n", at: 1.6, w: 1.6, h: 0.8, sill: 1.1 }, { side: "s", at: 1.6, w: 1.6, h: 0.8, sill: 1.1 }] });
         S(3.6, 0.15, 3.8, bx1 - 2.0, deck + 2.4, bzc, steelDark);
         kit.slope({ x0: 33, x1: 35, z0: q + 1.05, z1: bz0 + 0.3, yLow: deck, yHigh: 0.22, dir: "-z", m: timber });
@@ -1203,12 +1345,12 @@ export function foundry(core) {
         kit.deco(sprite(0xffa850, 2.6, x, y - 0.2, z, 0.55, true));
       }
       {
-        const puddle = new THREE.MeshStandardMaterial({ color: 0x1b1d1f, roughness: 0.05, metalness: 0.15, transparent: true, opacity: 0.85 });
+        const puddle = puddleMaterial(THREE, 0x1b1d1f, 0.85);
         let n = 0;
         for (let i = 0; i < 400 && n < 26; i++) {
           const x = (rnd() - 0.5) * 2 * (H - 6), z = (rnd() - 0.5) * 2 * (H - 6);
           if (field.slopeAt(x, z) > 0.04 || trackDist(x, z) < 3 || roadDist(x, z) > 4 || keep.some(([kx, kz, hx, hz]) => Math.abs(x - kx) < hx && Math.abs(z - kz) < hz)) continue;
-          const p = new THREE.Mesh(new THREE.CircleGeometry(0.8 + rnd() * 1.8, 18), puddle);
+          const p = new THREE.Mesh(new THREE.CircleGeometry(1.3 * (0.8 + rnd() * 1.8), 24), puddle);
           p.rotation.x = -Math.PI / 2; p.rotation.z = rnd() * TAU; p.scale.set(1, 0.5 + rnd() * 0.5, 1); p.position.set(x, G(x, z) + 0.025, z); p.raycast = () => {}; p.receiveShadow = true; kit.deco(p);
           n++;
         }

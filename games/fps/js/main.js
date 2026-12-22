@@ -3,13 +3,13 @@
     import { RoundedBoxGeometry } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/geometries/RoundedBoxGeometry.js";
     import { mergeGeometries, toCreasedNormals } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/BufferGeometryUtils.js";
     import { clone as cloneSkinnedModel } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/SkeletonUtils.js";
-    import { refineWorld, reliefSwitch } from "./world-detail.js?v=20261220-detail-v3";
-    import { allocateBakedShadow, bakedShadowSize, buildSunMinMax, createActorShadow, dropSunMinMax, installSoftShadows, releaseShadow, sunPenumbra } from "./shadows.js?v=20261220-shadow-v5";
-    import { createPvpMaps } from "./pvp-maps.js?v=20261220-echo-v1";
-    import { createPvpWorld } from "./pvp-world.js?v=5";
+    import { refineWorld, reliefSwitch } from "./world-detail.js?v=20261221-huge-v5";
+    import { allocateBakedShadow, bakedShadowSize, buildSunMinMax, createActorShadow, dropSunMinMax, installSoftShadows, releaseShadow, sunPenumbra } from "./shadows.js?v=20261221-huge-v5";
+    import { createPvpMaps } from "./pvp-maps.js?v=20261221-huge-v5";
+    import { createPvpWorld } from "./pvp-world.js?v=20261221-yard-v2";
     import { createBossNavigation } from "./boss-navigation.js?v=2";
     import { BOSS_ATTACK_BY_ID, chooseBossAttack } from "./boss-attacks.js?v=2";
-    import { BOSS_ARENA_HALF, createCombatEnvironment } from "./combat-environments.js?v=20261220-shadow-v1";
+    import { BOSS_ARENA_HALF, createCombatEnvironment } from "./combat-environments.js?v=20261221-huge-v5";
     import { createTrainingWallMaterial, createTrainingDust } from "./training-realism.js?v=20261112-train-v2";
     import { createArenaRealism } from "./arena-realism.js?v=20261112-arena-v1";
     import { fixCoplanar, coplanarSwitch } from "./coplanar-fix.js?v=20261221-coplanar-v7";
@@ -21,12 +21,12 @@
       operatorShot, operatorStride, poseOperatorFoot, poseOperatorViewSleeve, solveOperatorLimb } from "./operator-hands.js?v=20261220-arms-v1";
     import { createViewArmKit, poseViewArm } from "./operator-view-arms.js?v=20261220-arms-v2";
     import { extendGauntletCourses, GAUNTLET_CHAPTERS, GAUNTLET_CHAPTER_SIZE } from "./gauntlet-courses.js?v=authored-200-routes-v17-simplify";
-    import { createGauntletRuntime } from "./gauntlet-runtime.js?v=20261220-gdoor-v1";
+    import { createGauntletRuntime } from "./gauntlet-runtime.js?v=20261221-yard-v2";
     import { createWorldAudio } from "./world-audio.js?v=6-balanced-footsteps";
-    import { createGauntletThemes } from "./gauntlet-themes.js?v=20261220-detail-v3";
+    import { createGauntletThemes } from "./gauntlet-themes.js?v=20261221-huge-v5";
     import { createGauntletMusic } from "./gauntlet-music.js?v=1";
     import { waterAt, waterJumpSpeed, wetObject, waterShot, wakeAt } from "./water-contact.js?v=20261220-court-v3";
-    import { createPostFx, applyDisplayTone } from "./post-fx.js?v=20261220-echo-v1";
+    import { createPostFx, applyDisplayTone, POST_TIERS } from "./post-fx.js?v=20261221-huge-v5";
     import { DEFAULT_FX, loadFxSettings, mountFxSettings } from "./post-fx-settings.js?v=20261220-grain-v1";
     // Built once: the "post effects off" settings used by renderWorld, and the weapon-to-water-splash table.
     const NEUTRAL_FX = { ...DEFAULT_FX, bloom: 0, ao: "off", aoStrength: 0, ssr: 0, shafts: 0, flare: 0, adapt: 0,
@@ -46,12 +46,19 @@
     import { layoutSeg, FIXED, GAUNTLET_GAP_SCALE, GAUNTLET_W, GAP_JUMP, GAP_DASH } from "./gauntlet-legs.js?v=12-simplify";
     // Before any material compiles: every shadow filters wide and smooth, and a baked sun's edge softens with height.
     installSoftShadows(THREE);
+    // three sizes points for the canvas; the scene may be drawn into a target of another size (see syncGameRendererSize).
+    // A typed array is shared by every points material and uploaded each time it is used.
+    const POINT_SCALE = new Float32Array([1]);
+    THREE.ShaderLib.points.uniforms.uPointScale = { value: POINT_SCALE };
+    THREE.ShaderLib.points.vertexShader = THREE.ShaderLib.points.vertexShader
+      .replace("uniform float size;", "uniform float size;\nuniform float uPointScale[1];")
+      .replace("gl_PointSize = size;", "gl_PointSize = size * uPointScale[0];");
     // The deployed file is translation.js (not translate.js — earlier versions of this HTML had the
     // wrong path and 404'd, which aborted the whole module and left Start unresponsive). The dynamic
     // import + catch is kept so a missing/renamed i18n file still lets the menu boot with a minimal stub.
     let GAME_I18N, LANG_META, translateGame;
     try {
-      const _i18n = await import("./translation.js?v=20261221-armoury-v1");
+      const _i18n = await import("./translation.js?v=20261221-huge-v5");
       GAME_I18N     = _i18n.GAME_I18N;
       LANG_META     = _i18n.LANGUAGE_OPTIONS;
       translateGame = _i18n.translate;
@@ -209,15 +216,18 @@
     const SETTINGS_STORAGE_KEY = "fpsGameSettingsV1";
     /**
      * Per-tier rendering preset. Values stay strictly monotonic so the performance
-     * ladder (potato fastest → extreme slowest) and the realism ladder (extreme best
+     * ladder (potato fastest → huge slowest) and the realism ladder (huge best
      * → potato worst) are both preserved. Filtering and shadow fidelity
      * scale independently; visibility and player/camera behavior never do.
+     * HUGE is for strong graphics cards: the scene is drawn at up to twice the pixels of EXTREME each way and
+     * averaged down. New tiers go at the end: the saved setting is the index.
      */
     const QUALITY_PRESETS = {
       potato:  { label: "POTATO",  aniso: 2,  shadowSz: 256,  shadowDist: 28, shadowSoft: false, bias: -0.0009,  normalBias: 0.018 },
       regular: { label: "REGULAR", aniso: 6,  shadowSz: 512,  shadowDist: 40, shadowSoft: false, bias: -0.0008,  normalBias: 0.015 },
       high:    { label: "HIGH",    aniso: 12, shadowSz: 1024, shadowDist: 55, shadowSoft: true,  bias: -0.00065, normalBias: 0.012 },
       extreme: { label: "EXTREME", aniso: 16, shadowSz: 2048, shadowDist: 72, shadowSoft: true,  bias: -0.00055, normalBias: 0.008 },
+      huge:    { label: "HUGE",    aniso: 16, shadowSz: 4096, shadowDist: 96, shadowSoft: true,  bias: -0.0005,  normalBias: 0.006 },
     };
     // Fairness-critical presentation is intentionally identical on every tier.
     // Quality may change fidelity and cost, never visibility, brightness, camera
@@ -1063,8 +1073,7 @@
       _fpsTimeAccum += dt;
       if (_fpsTimeAccum >= 0.5 && fpsValueEl) {
         const fps = Math.round(_fpsFrames / _fpsTimeAccum);
-        const baseDpr = Math.min(window.devicePixelRatio || 1, 1);
-        const renderPct = Math.round((renderer.getPixelRatio() / Math.max(0.01, baseDpr)) * 100);
+        const renderPct = Math.round(resolutionScale * 100);
         fpsValueEl.innerHTML = `<b>${fps}</b> FPS <span>· 3D ${renderPct}%</span>`;
         fpsValueEl.dataset.tier = fps >= 50 ? "ok" : fps >= 30 ? "mid" : "low";
         _fpsFrames = 0;
@@ -3120,7 +3129,9 @@
     let appliedCameraAspect = _vpInit.w / _vpInit.h;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.shadowMap.enabled = true;
-    renderer.sortObjects = false;
+    // Sorted: opaque things by material and then near to far (fewer state changes, and what a wall hides is rejected
+    // by depth before it is shaded), the sky after them, see-through things far to near over each other.
+    renderer.sortObjects = true;
     app.appendChild(renderer.domElement);
 
     /** Precompile programs after scene/map changes so gameplay avoids shader hitch spikes. */
@@ -3161,8 +3172,17 @@
       return QUALITY_PRESETS[getQualityId()] || QUALITY_PRESETS.regular;
     }
 
+    /** Pixels of the canvas per CSS pixel: HUGE uses the whole of a sharp screen. */
     function getNativePixelRatio() {
-      return Math.min(window.devicePixelRatio || 1, 1);
+      return Math.min(window.devicePixelRatio || 1, getQualityId() === "huge" ? 2 : 1);
+    }
+    /** Pixels of the 3D scene per CSS pixel at a render scale of 100%. HUGE draws more than the screen has. */
+    function getScenePixelRatio() {
+      return getQualityId() === "huge" ? THREE.MathUtils.clamp(window.devicePixelRatio || 1, 1.5, 2) : getNativePixelRatio();
+    }
+    /** How far auto-adapt may lower the render scale: HUGE starts from more pixels, so it may fall further. */
+    function renderScaleFloor() {
+      return getQualityId() === "huge" ? 0.5 : RENDER_SCALE_MIN;
     }
 
     function clearAdaptiveRenderWindow() {
@@ -3175,8 +3195,8 @@
       // On sustained low FPS, lower the actual 3D pixel count first. Spending
       // several cooldowns stepping AA down while the scale stays at 76% made
       // severely GPU-limited machines appear stuck above their 65% floor.
-      if (resolutionScale > RENDER_SCALE_MIN) {
-        resolutionScale = Math.max(RENDER_SCALE_MIN, resolutionScale - 0.05);
+      if (resolutionScale > renderScaleFloor()) {
+        resolutionScale = Math.max(renderScaleFloor(), resolutionScale - 0.05);
         syncRenderControlsUI();
         return true;
       }
@@ -3407,7 +3427,7 @@
     }
 
     // ── Post-processing ──────────────────
-    let postFx = null, postFxBroken = false, _postW = 0, _postH = 0, _postDpr = 0, _postLookKey = "";
+    let postFx = null, postFxBroken = false, _postW = 0, _postH = 0, _postDpr = 0, _postScale = 1, _postLookKey = "";
     let postConfigDirty = true, postTier = "", fallbackBlur = "", _postFxMode = null;
     const bossOptics = { water: "puddles" };
     const syncFxControls = mountFxSettings(document.getElementById("fxSettings"), () => gameSettings.effects, saveGameSettings, () => {
@@ -3453,6 +3473,12 @@
       allocateBakedShadow(THREE, light, bakedShadowSize(renderer));
       sunPenumbra(light, light.userData.sourceAngle);
     }
+    /** The baked sun whose map has been drawn, or null. */
+    function bakedSunNow() {
+      if (!bakeReady || !renderer.shadowMap.enabled) return null;
+      for (const light of bakedLights) if (light.parent && light.visible && light.castShadow && light.shadow.map?.depthTexture) return light;
+      return null;
+    }
     function forgetBakedLights() {
       for (const light of bakedLights) if (light !== moon) releaseShadow(light);
       bakedLights.clear();
@@ -3474,6 +3500,14 @@
     let bakeOnlyList = [];   // hidden casters drawn only into a bake (the land's finest level: see terrain.js)
     let bakeReady = false;   // set once the map's casters are known: until then a bake waits
     const bakeWatch = { snap: null, next: 0, rebakeAt: 0 };
+    /** Cut-out materials (leaves, mesh, chains) give their outline to the scene's samples, so it is smooth. */
+    function smoothCutouts(material) {
+      for (const m of Array.isArray(material) ? material : [material]) {
+        if (!m || !(m.alphaTest > 0) || m.transparent || m.alphaToCoverage) continue;
+        m.alphaToCoverage = true;
+        m.needsUpdate = true;
+      }
+    }
     function markBakeCasters() {
       const skip = new Set([camera]);
       for (const e of state.enemies) if (e.group) skip.add(e.group);
@@ -3503,6 +3537,7 @@
         if (skip.has(o)) return;
         if (o.userData.bakeOnly) { bakeCasters.add(o); bakeOnlyList.push(o); return; }
         if (o.castShadow) { bakeCasters.add(o); bakeCasterList.push(o); }
+        if (o.isMesh) smoothCutouts(o.material);
         for (const c of o.children) walk(c);
       };
       walk(scene);
@@ -3674,17 +3709,22 @@
       const weak = impactFx.update(dt, weakGoal, hurt, postEffectsEnabled, cfg.blood);
       const blur = !postEffectsEnabled && weak > .018 ? `blur(${(weak * 5.5).toFixed(2)}px)` : "";
       if (blur !== fallbackBlur) { renderer.domElement.style.filter = blur; fallbackBlur = blur; }
+      if (usePost !== canvasForPost) { canvasForPost = usePost; syncGameRendererSize(); }
+      POINT_SCALE[0] = usePost ? sceneScale : 1;
       if (!usePost) { renderer.render(scene, camera); return; }
       try {
         const size = renderer.getSize(_postSizeVec), dpr = renderer.getPixelRatio();
         if (!postFx) {
-          postFx = createPostFx(THREE, renderer, scene, camera, { width: size.x, height: size.y, pixelRatio: dpr });
+          postFx = createPostFx(THREE, renderer, scene, camera, { width: size.x, height: size.y, pixelRatio: dpr, scale: sceneScale });
           postConfigDirty = true;
-          _postW = size.x; _postH = size.y; _postDpr = dpr;
-        } else if (size.x !== _postW || size.y !== _postH || dpr !== _postDpr) {
-          postFx.setSize(size.x, size.y, dpr);
-          _postW = size.x; _postH = size.y; _postDpr = dpr;
+          _postW = size.x; _postH = size.y; _postDpr = dpr; _postScale = sceneScale;
+        } else if (size.x !== _postW || size.y !== _postH || dpr !== _postDpr || sceneScale !== _postScale) {
+          postFx.setSize(size.x, size.y, dpr, sceneScale);
+          _postW = size.x; _postH = size.y; _postDpr = dpr; _postScale = sceneScale;
         }
+        // Beams of light through leaves, trusses and doorways, marched through the baked sun (post-fx-shaders.js).
+        const sun = bakedSunNow();
+        postFx.setSun(sun && { light: sun, air: pvpDef(CURRENT_MAP)?.env.air ?? (isGauntletMap(CURRENT_MAP) ? 0.4 : isTrainingMap(CURRENT_MAP) ? 0.12 : 0) });
         postFx.setAntialiasLevel(adaptiveAaLevel);
         const key = CURRENT_MAP + (isGauntletMap(CURRENT_MAP) ? currentGauntletTheme().id : "");
         const environment = pvpDef(CURRENT_MAP)?.env || (isBossArenaMap(CURRENT_MAP) ? bossOptics : null);
@@ -3751,7 +3791,7 @@
       for (const light of bakedLights) bakeSun(light);
       // The torch's shadow is drawn live while it is lit, so its size follows the tier.
       try {
-        const torch = ({ potato: 512, regular: 1024, high: 2048, extreme: 2048 })[getQualityId()] ?? 1024;
+        const torch = ({ potato: 512, regular: 1024, high: 2048, extreme: 2048, huge: 4096 })[getQualityId()] ?? 1024;
         if (flashlight.shadow.mapSize.x !== torch) { flashlight.shadow.mapSize.set(torch, torch); releaseShadow(flashlight); }
         flashlight.shadow.radius = 1.5;
         flashlight.shadow.needsUpdate = true;
@@ -3768,6 +3808,9 @@
       applyWallTexture();
       compileSceneShaders();
     }
+
+    let canvasForPost = false;   // the scene goes through the post chain, which resizes it itself
+    let sceneScale = 1;          // size of the 3D scene, as a fraction of the canvas
 
     function syncGameRendererSize() {
       try {
@@ -3799,11 +3842,13 @@
         h = Math.max(2, Math.min(8192, h));
         const aspect = w / h;
         if (!Number.isFinite(aspect) || aspect <= 0) return;
-        // Post FX adds several full-frame passes. Render the 3D scene a little smaller
-        // while those passes are active; FXAA softens the final upscale without another
-        // blur pass or its extra GPU cost.
-        // Only the 3D canvas backing store is scaled; all HUD/menu elements remain DOM-sized.
-        const desiredDpr = getNativePixelRatio() * Math.min(1, Math.max(RENDER_SCALE_MIN, resolutionScale));
+        // With post-processing the canvas keeps the screen's size: the 3D scene is drawn at the render scale into a
+        // target of its own and brought up to it by an edge-directed filter (RESIZE in post-fx-shaders.js). Without
+        // it (POTATO, effects off) the canvas itself is drawn smaller and the browser stretches it.
+        // All HUD/menu elements remain DOM-sized either way.
+        const sceneDpr = getScenePixelRatio() * Math.min(1, Math.max(renderScaleFloor(), resolutionScale));
+        const desiredDpr = canvasForPost ? getNativePixelRatio() : Math.min(sceneDpr, getNativePixelRatio());
+        sceneScale = canvasForPost ? sceneDpr / desiredDpr : 1;
         const sizeChanged = w !== appliedRendererWidth || h !== appliedRendererHeight;
         const dprChanged = Math.abs(desiredDpr - appliedRendererDpr) > 0.001;
         if (Math.abs(aspect - appliedCameraAspect) > 0.000001) {
@@ -6313,8 +6358,8 @@
         ground(field, surfaceAt) { groundField = field; groundSurfaceAt = surfaceAt || null; },
         /** An invisible object that answers bullet and sight-line rays (terrain, merged scenery). */
         rayProxy(mesh) { pvpMapRoot.add(mesh); wallMeshes.push(mesh); },
-        tier: () => ({ potato: 0, regular: 1, high: 2, extreme: 3 })[getQualityId()] ?? 1,
-        quality: () => ({ potato: 0, regular: 2, high: 2, extreme: 2 })[getQualityId()] ?? 2,   // plants: wind and the player's push from REGULAR up
+        tier: () => ({ potato: 0, regular: 1, high: 2, extreme: 3, huge: 4 })[getQualityId()] ?? 1,
+        quality: () => ({ potato: 0, regular: 2, high: 2, extreme: 2, huge: 2 })[getQualityId()] ?? 2,   // plants: wind and the player's push from REGULAR up
         shotBlocker(mesh) { pvpGlassShotMeshes.push(mesh); },
         waterMirror(mirror) { pvpWaterMirrors.push(mirror); },
         environment(texture, intensity) {
@@ -6995,7 +7040,7 @@
       // A real sun shadow, without adding or removing a light. The court never moves, so it is drawn once
       // at full size; the targets (patrolling or not), the demo mannequin and the players cast through
       // the actor pass every frame.
-      const tier = ({ potato: 0, regular: 1, high: 2, extreme: 3 })[getQualityId()] ?? 1;
+      const tier = ({ potato: 0, regular: 1, high: 2, extreme: 3, huge: 4 })[getQualityId()] ?? 1;
       sun.castShadow = true;
       const sc = sun.shadow.camera;
       sc.left = -44; sc.right = 44; sc.top = 44; sc.bottom = -44; sc.near = 20; sc.far = 220;
@@ -7337,6 +7382,7 @@
       portalViewRenderMsLastFrame = 0;
       if (!gauntletRuntime || !gauntletRuntime.portals || !gauntletRuntime.portals.length) return;
       renderer.getDrawingBufferSize(_portalBuffer);
+      if (canvasForPost && postFx) _portalBuffer.set(postFx.scene.width, postFx.scene.height);
       // Match the game buffer at 1:1 so the destination is neither magnified nor blurred.
       const viewScale = 1;
       const w = Math.max(1, Math.floor(_portalBuffer.x * viewScale)), h = Math.max(1, Math.floor(_portalBuffer.y * viewScale));
@@ -7368,7 +7414,7 @@
       portalViewCursor = (portalViewCursor + 1) % _visiblePortalViews.length;
       if (!portal.rt || portal.rt.width !== w || portal.rt.height !== h) {
         if (portal.rt) portal.rt.dispose();
-        portal.rt = new THREE.WebGLRenderTarget(w, h, { depthBuffer: true });
+        portal.rt = new THREE.WebGLRenderTarget(w, h, { depthBuffer: true, samples: canvasForPost && postFx ? postFx.samples : 0 });
         portal.uniforms.tView.value = portal.rt.texture;
       }
       gauntletRuntime.portalTransform(portal, _portalMapping);
@@ -13931,6 +13977,66 @@
 
     }
 
+    // AR family (5.56 / 7.62 rifles), designed rather than recorded: the old AR recording carried a long boom
+    // that sounded like the anti-materiel rifle. A rifle is a hard, bright crack (the bullet going supersonic)
+    // on a short mid-range pop from the muzzle, a little low punch, the bolt carrier slamming back and
+    // forward, and a short slap off the surroundings: under half a second, where the AMR rolls for 1.6 s.
+    // Every shot varies slightly, so automatic fire doesn't sound like one sample on repeat.
+    let _arWhite = null;
+    function playArGunSound(pitch = 1) {
+      if (!audioCtx || !audioSfx) return;
+      const sr = audioCtx.sampleRate;
+      if (!_arWhite) {
+        _arWhite = audioCtx.createBuffer(1, Math.floor(sr * 0.5), sr);
+        const d = _arWhite.getChannelData(0);
+        for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      }
+      const t = audioCtx.currentTime + 0.002;
+      const v = 1 + (Math.random() - 0.5) * 0.06;      // ±3 % per shot
+      const f = pitch * v;
+      const lvl = 0.92 + Math.random() * 0.16;
+      const out = audioCtx.createGain();
+      out.gain.value = 1.15 * lvl;
+      out.connect(audioSfx);
+      const noise = (at, len, type, freq, q, peak, attack, decay, offset = Math.random() * 0.3) => {
+        const n = audioCtx.createBufferSource();
+        n.buffer = _arWhite;
+        const flt = audioCtx.createBiquadFilter();
+        flt.type = type; flt.frequency.setValueAtTime(freq, at);
+        if (q != null) flt.Q.value = q;
+        const g = audioCtx.createGain();
+        g.gain.setValueAtTime(0.0001, at);
+        g.gain.exponentialRampToValueAtTime(peak, at + attack);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + attack + decay);
+        n.connect(flt); flt.connect(g); g.connect(out);
+        n.start(at, offset, len);
+        return flt;
+      };
+      // 1. Supersonic crack: a few milliseconds of very bright noise.
+      noise(t, 0.03, "highpass", 3200 * f, 0.7, 1.25, 0.0008, 0.018);
+      // 2. Muzzle pop: the body of the report, centred in the mids.
+      const pop = noise(t, 0.12, "bandpass", 1050 * f, 0.9, 0.95, 0.002, 0.085);
+      pop.frequency.exponentialRampToValueAtTime(620 * f, t + 0.08);
+      // 3. Punch: a quick low thump, nowhere near the AMR's long sub.
+      const o = audioCtx.createOscillator();
+      o.type = "sine";
+      o.frequency.setValueAtTime(140 * f, t);
+      o.frequency.exponentialRampToValueAtTime(62 * f, t + 0.07);
+      const og = audioCtx.createGain();
+      og.gain.setValueAtTime(0.0001, t);
+      og.gain.exponentialRampToValueAtTime(0.75, t + 0.003);
+      og.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+      o.connect(og); og.connect(out);
+      o.start(t); o.stop(t + 0.1);
+      // 4. Action: bolt carrier hitting the buffer, then slamming home on the next round.
+      noise(t + 0.028, 0.02, "bandpass", 3600 * f, 6, 0.16, 0.001, 0.014);
+      noise(t + 0.062, 0.025, "bandpass", 2300 * f, 5, 0.2, 0.001, 0.02);
+      // 5. Slap and tail: an early reflection, then a short, darkening decay.
+      noise(t + 0.024, 0.06, "bandpass", 1400 * f, 1.2, 0.22, 0.004, 0.05);
+      const tail = noise(t + 0.03, 0.42, "lowpass", 2400 * f, 0.5, 0.2, 0.025, 0.36);
+      tail.frequency.exponentialRampToValueAtTime(520 * f, t + 0.4);
+    }
+
     /** 1–4 号枪：backup 分层枪声；AMR(5) 走 playAmrGunSound（轰鸣+滚动尾音）。 */
     /** SMG voice with a suppressed low thump under it — same family, obviously heavier. */
     function playAsValGunSound(w) {
@@ -14047,19 +14153,8 @@
       // weapon. Peaks will clip into the destination — that's intentional, gunshots clipping
       // sound punchier than clean levels. Slightly quieter than before (1.6 vs 1.8) so the
       // AR is loud but not painfully so in headphones.
-      if (idx === 1 && arFireBuffer) {
-        if (arCurrentSource) {
-          try { arCurrentSource.stop(); } catch (_) {}
-        }
-        const bs = audioCtx.createBufferSource();
-        bs.buffer = arFireBuffer;
-        bs.playbackRate.value = pitch;
-        const g = audioCtx.createGain();
-        g.gain.value = 1.6;
-        bs.connect(g);
-        g.connect(audioSfx);
-        arCurrentSource = bs;
-        try { bs.start(); } catch (_) {}
+      if (idx === 1) {
+        playArGunSound(pitch);
         return;
       }
       // Shotgun (index 2): front section of the cinematic shotgun MP3 = the blast
@@ -14439,7 +14534,7 @@
       }
       return arLoadPromise;
     }
-    void ensureArBuffer();
+    // The AR recording is no longer played (playArGunSound replaces it), so it is not decoded at boot.
 
     let drawSoundBuffer = null;
     let drawSoundLoadPromise = null;
@@ -22606,7 +22701,11 @@
       let _jumped = false;
       // Take priority over both the ordinary jump and wall kick. A fresh press
       // works even while floating, without needing contact with a wall or bed.
-      if (water && _spacePressed && !_dashing && !healLock && !moveLocked && !isJetActive() && !lowCeilingAbove()) {
+      // The strong jump out of the water is Halcyon Ring's alone (its ponds are cut into the plaza). Everywhere else
+      // water is only water: a jump needs something under the feet, and a canal or a pit is left by its stairs and
+      // ladders.
+      const waterBoost = !!water && CURRENT_MAP === "crossfire_grid";
+      if (waterBoost && _spacePressed && !_dashing && !healLock && !moveLocked && !isJetActive() && !lowCeilingAbove()) {
         const { x,y,z } = player.position;
         player.velocityY = waterJumpSpeed(water, x, y - 1.65, z);
         player.onGround = false;
@@ -22614,7 +22713,7 @@
         _jumped = true;
         addCamKick({ pitch: .014 });
       }
-      if (!water && !_dashing && !healLock && !moveLocked && keys.space && (player.onGround || _canCoyote) && crouchAmt < 0.5) {
+      if (!waterBoost && !_dashing && !healLock && !moveLocked && keys.space && (player.onGround || _canCoyote) && crouchAmt < 0.5 && !terrain?.ladder) {
         // Dustfall's crates, planters and steps reach 1.2–1.4 m, just past a 1.2 m jump. Its jump is
         // 15% stronger (apex about 1.6 m) so those tops can be jumped without changing the boxes.
         player.velocityY = 5.8 * (terrain?.jump ?? 1) * (CURRENT_MAP === "pvp_town" ? 1.15 : 1);
@@ -22650,7 +22749,12 @@
       // already wrote a fresh position and reset velocityY to 0.
       if (!_dashing) {
         const acceleration = (terrain?.lift || 0) - 14 * (terrain?.gravity ?? 1);
-        if (terrain?.climb) {
+        if (terrain?.ladder) {
+          // A ladder: forward or jump climbs, crouch or back lets you down, nothing holds you on the rung.
+          const up = keys.w || keys.space, down = keys.crouch || keys.s;
+          player.velocityY = up ? 3.3 : down ? -3.3 : 0;
+          player.onGround = false;
+        } else if (terrain?.climb) {
           player.velocityY = terrain.climb;
           player.onGround = false;
         } else if (isJetActive() && !player.onGround) {
@@ -28788,6 +28892,13 @@
         get course() { return gauntletCourse; },
         get progress() { return gauntletState; },
         get post() { return postFx; },
+        /** What each tier spends on the post chain; `postTune({ samples: 0 })` changes the current tier's (to measure it). */
+        postTune(changes = {}) { Object.assign(POST_TIERS[getQualityId()], changes); postConfigDirty = true; postTier = ""; return POST_TIERS[getQualityId()]; },
+        /** The live settings object (call applyGraphics() after changing what a tier or the render scale depends on). */
+        get settings() { return gameSettings; },
+        applyGraphics() { resetAdaptiveRenderControl(true); applyGraphicsQuality(); syncGameRendererSize(); },
+        /** One frame of the world, drawn now (tools/frame-bench.js times it). */
+        renderFrame(dt = 1 / 60) { renderWorld(dt); },
         setPost(on) {
           gameSettings.postFx = on;
           resetAdaptiveRenderControl(true);
@@ -28815,7 +28926,7 @@
         },
         showClear() { showGauntletClear(); },
         remotes() { return [...remotePlayers.entries()].map(([id, rp]) => ({ id, name: rp.name, level: rp.partyLevel, cleared: rp.partyCleared, visible: rp.group.visible })); },
-        /** Starts a map by id, quality tier (0 potato .. 3 extreme) and gauntlet level without the menus (look-testing across tiers). */
+        /** Starts a map by id, quality tier (0 potato .. 4 huge) and gauntlet level without the menus (look-testing across tiers). */
         start(map, tier, level) {
           if (tier != null) { gameSettings.qualityIndex = tier; applyGraphicsQuality(); }
           if (level != null) gauntletLevel = THREE.MathUtils.clamp(level | 0, 1, GAUNTLET_LEVEL_COUNT);
@@ -28873,7 +28984,7 @@
           const url = renderer.domElement.toDataURL("image/jpeg", quality);
           renderer.setPixelRatio(dpr); renderer.setSize(size.x, size.y, false);
           camera.aspect = aspect; camera.updateProjectionMatrix();
-          if (postFx) postFx.setSize(size.x, size.y, dpr);
+          if (postFx) postFx.setSize(size.x, size.y, dpr, sceneScale);
           hidden.forEach((c) => { c.visible = true; });
           return url;
         },

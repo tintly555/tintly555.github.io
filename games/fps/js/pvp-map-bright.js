@@ -9,6 +9,7 @@ export function bright({ THREE, surfaces, mat, rngFor }) {
     half: 42, bounds: { x0: -42, x1: 42, z0: -42, z1: 42 }, spawns,
     preview: { eye: 1.7, path: [[0,33],[-16,31],[-15,8],[-6,0],[-8,-23],[0,-35],[14,-23],[14,22],[0,33]] },
     env: {
+      air: 0.4,   // how strongly sunbeams show (clean air under glass); see LIGHTING in post-fx-shaders.js
       bg: 0xd9ebe9, fog: 0xc2dadd, fogNear: 54, fogFar: 240, camFar: 800, bright: true,
       hemi: [0xf3f8ff, 0x967a55, 1.25], ambient: [0xf1e5d5, .19],
       sun: [0xffedce, 5.8, [-60, 89, 40]], shadow: 64, shadowSize: 4096, envIntensity: .48,

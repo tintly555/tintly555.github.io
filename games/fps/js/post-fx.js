@@ -1,17 +1,53 @@
-// HDR scene + depth -> local lighting and water -> bloom -> display tone map
-// -> anti-aliasing and lens/color treatment. HUD and impact droplets are drawn
-// separately so the reticle and text never get blurred or warped.
-import { EffectComposer } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/postprocessing/EffectComposer.js";
-import { RenderPass } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/postprocessing/RenderPass.js";
-import { UnrealBloomPass } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/postprocessing/UnrealBloomPass.js";
-import { Pass, FullScreenQuad } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/postprocessing/Pass.js";
-import { ShaderPass } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/postprocessing/ShaderPass.js";
-import { OutputPass } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/postprocessing/OutputPass.js";
+// HDR scene (multisampled) + depth -> occlusion, sunlight in the air, water -> bloom -> tone map and grade in one pass
+// -> the screen's own size, with film grain. HUD and impact droplets are drawn separately so the reticle and text never
+// get blurred or warped.
+//
+// Every tier shows the same picture (same light, same haze, same exposure); a tier sets how finely it is worked out:
+//   samples   of the scene's edges and leaf outlines (multisampling)
+//   light     size of the occlusion and sun-beam pass, as a fraction of the frame
+//   slices, steps   of occlusion; air: steps through the sun's shadow map; rays: steps of a water reflection
+import { FullScreenQuad } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/postprocessing/Pass.js";
 import { FXAAShader } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/shaders/FXAAShader.js";
-import { VERTEX, LIGHTING, REFLECTION, METER, ADAPT, COMPOSITE, GRADE } from "./post-fx-shaders.js?v=20261220-grain-v1";
+import { VERTEX, LIGHTING, LIGHTING_BLUR, REFLECTION, METER, ADAPT, COMPOSITE, GRADE, TONE, BLOOM_DOWN, BLOOM_UP, RESIZE } from "./post-fx-shaders.js?v=20261221-huge-v5";
 import { DEFAULT_FX } from "./post-fx-settings.js?v=20261220-grain-v1";
 
+export const POST_TIERS = {
+  potato:  { samples: 0, light: .29, slices: 1, steps: 2, air: 0,  rays: 16 },
+  regular: { samples: 0, light: .33, slices: 1, steps: 4, air: 10, rays: 16 },
+  high:    { samples: 2, light: .42, slices: 2, steps: 3, air: 14, rays: 23 },
+  extreme: { samples: 2, light: .50, slices: 2, steps: 5, air: 20, rays: 28 },
+  huge:    { samples: 4, light: .70, slices: 3, steps: 6, air: 36, rays: 40 },
+};
+const TONES = { aces: "ACESFilmicToneMapping", agx: "AgXToneMapping", neutral: "NeutralToneMapping", reinhard: "ReinhardToneMapping" };
+const BLOOM_LEVELS = 6;
+// How much each size of halo adds, small to wide; together as bright as the picture that was authored against.
+const BLOOM_KEEP = [1, .92, .84, .76, .7, .66], BLOOM_GAIN = 3 / BLOOM_KEEP.reduce((a, b) => a + b, 0);
+
 const wrap = values => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { value }]));
+
+/** Four layers of two-octave value noise on one repeating sheet (128 grains across): the film grain. */
+function grainSheet(THREE) {
+  const S = 512, CELLS = 128, data = new Uint8Array(S * S * 4);
+  const lattice = (n) => { const a = new Float32Array(n * n); for (let i = 0; i < a.length; i++) a[i] = Math.random(); return a; };
+  for (let ch = 0; ch < 4; ch++) {
+    const octaves = [[CELLS, 1], [CELLS * 2, .6]].map(([n, k]) => [lattice(n), n, k]);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      let v = 0;
+      for (const [L, n, k] of octaves) {
+        const px = x / S * n, py = y / S * n, ix = px | 0, iy = py | 0, jx = (ix + 1) % n, jy = (iy + 1) % n;
+        let fx = px - ix, fy = py - iy;
+        fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+        const a = L[iy * n + ix], b = L[iy * n + jx], c = L[jy * n + ix], d = L[jy * n + jx];
+        v += (a + (b - a) * fx + (c - a + (a - b - c + d) * fx) * fy) * k;
+      }
+      data[(y * S + x) * 4 + ch] = Math.round(v / 1.6 * 255);
+    }
+  }
+  const t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
 
 export function applyDisplayTone(THREE, renderer, settings, exposure) {
   const modes = { aces: THREE.ACESFilmicToneMapping, agx: THREE.AgXToneMapping,
@@ -20,20 +56,26 @@ export function applyDisplayTone(THREE, renderer, settings, exposure) {
   renderer.toneMappingExposure = exposure * (2 ** settings.exposure);
 }
 
-export function createPostFx(THREE, renderer, scene, camera, { width, height, pixelRatio = 1 }) {
-  const sceneTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: true });
-  const depthTexture = () => new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
-  sceneTarget.depthTexture = depthTexture();
-  const composer = new EffectComposer(renderer, sceneTarget);
-  // The composer can swap its scene buffer after an odd number of passes.
-  composer.renderTarget2.depthTexture = depthTexture();
-  composer.setPixelRatio(1);
-  composer.addPass(new RenderPass(scene, camera));
+export function createPostFx(THREE, renderer, scene, camera, { width, height, pixelRatio = 1, scale = 1 }) {
+  // The scene is drawn into `scene3d`; its samples and depth resolve into textures the passes below read.
+  let scene3d = null;
+  function buildScene(samples) {
+    scene3d?.depthTexture?.dispose();
+    scene3d?.dispose();
+    // Packed 32-bit light with several samples a pixel (half the memory traffic of half floats, which is most of what
+    // the samples cost); the film grain hides its coarser steps.
+    const format = samples ? { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type } : { type: THREE.HalfFloatType };
+    scene3d = new THREE.WebGLRenderTarget(rawW, rawH, { ...format, depthBuffer: true, stencilBuffer: false, samples });
+    scene3d.depthTexture = new THREE.DepthTexture(rawW, rawH, THREE.UnsignedIntType);
+    scene3d.texture.name = "scene";
+  }
 
   const target = (w = 1, h = 1, options = {}) => new THREE.WebGLRenderTarget(w, h, {
     type: THREE.HalfFloatType, depthBuffer: false, stencilBuffer: false, ...options,
   });
-  const lightingTarget = target(), reflectionTarget = target();
+  const lightingTargets = [target(), target()], reflectionTarget = target();
+  const composed = target(), bloomTargets = Array.from({ length: BLOOM_LEVELS }, () => target()), bloomSums = Array.from({ length: BLOOM_LEVELS - 1 }, () => target());
+  const display = [0, 1].map(() => target(1, 1, { type: THREE.UnsignedByteType }));
   const meterTarget = target(32, 32, {
     type: THREE.UnsignedByteType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter,
   });
@@ -47,7 +89,7 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
   const sunlight = wrap({ uSun: new THREE.Vector3(), uSunColor: new THREE.Color(1, 1, 1) });
   const water = wrap({ uWater: 0 });
   const sunPoint = new THREE.Vector3(), sunView = new THREE.Vector3(), sunDirection = new THREE.Vector3();
-  const lightU = { ...matrices, ...sunlight, ...wrap({ tScene: null, uAO: 0, uShafts: 0 }) };
+  const lightU = { ...matrices, ...wrap({ uAO: 0, uShafts: 0, uSunDir: new THREE.Vector3(0, 1, 0), uSunMap: null, uSunMatrix: new THREE.Matrix4() }) };
   const reflectionU = { ...matrices, ...water, ...wrap({ tScene: null, uWaterTime: 0, uRaySteps: 18 }) };
   const meterU = wrap({ tScene: null });
   const adaptU = wrap({ tMeter: meterTarget.texture, tPrevious: exposures[0].texture, uDelta: 0, uReset: 1, uHighlightGuard: 0 });
@@ -55,6 +97,9 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
     vertexShader: VERTEX, fragmentShader, uniforms, depthWrite: false, depthTest: false, toneMapped: false,
   });
   const lightMat = material(LIGHTING, lightU);
+  lightMat.defines = { SLICES: 2, STEPS: 4, AIR_STEPS: 0 };
+  const blurU = wrap({ tDiffuse: lightingTargets[0].texture, uTexel: new THREE.Vector2() });
+  const blurMat = material(LIGHTING_BLUR, blurU);
   const reflectionMat = material(REFLECTION, reflectionU);
   const meterMat = material(METER, meterU);
   // Water echo: a half-resolution copy of each frame's lit scene (before bloom and tone mapping), with the camera
@@ -75,20 +120,25 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
   const compositeU = {
     ...matrices, ...sunlight, ...water,
     ...wrap({
-      tDiffuse: null, tLighting: lightingTarget.texture, tReflection: reflectionTarget.texture, tExposure: exposures[0].texture,
+      tDiffuse: null, tLighting: lightingTargets[1].texture, tReflection: reflectionTarget.texture, tExposure: exposures[0].texture,
       uLightTexel: new THREE.Vector2(), uAOAmount: 0, uSSR: 0, uShafts: 0, uFlare: 0, uAdapt: 0,
     }),
   };
-  const composite = new ShaderPass(material(COMPOSITE, compositeU));
-
-  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .28, .55, 1);
-  const output = new OutputPass();
-  const fxaa = new ShaderPass(FXAAShader);
-  fxaa.enabled = false;
-  for (const pass of [output, fxaa]) {
-    pass.material.depthTest = false;
-    pass.material.depthWrite = false;
-  }
+  const compositeMat = material(COMPOSITE, compositeU);
+  const downU = wrap({ tDiffuse: null, uTexel: new THREE.Vector2(), uThreshold: 1.2 }), upU = wrap({ tDiffuse: null, tFine: null, uTexel: new THREE.Vector2(), uKeep: 1 });
+  const downMats = [1, 0].map((first) => { const m = material(BLOOM_DOWN, downU); m.defines = { FIRST: first }; return m; });
+  const upMat = material(BLOOM_UP, upU);
+  const black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+  black.needsUpdate = true;
+  const tone = wrap({ tBloom: black, uBloom: 0, toneMappingExposure: 1 });
+  const toneU = { ...tone, ...wrap({ tDiffuse: null }) };
+  const toneMat = material(TONE, toneU);
+  const fxaaU = wrap({ tDiffuse: null, resolution: new THREE.Vector2() });
+  const fxaaMat = new THREE.ShaderMaterial({ vertexShader: FXAAShader.vertexShader, fragmentShader: FXAAShader.fragmentShader, uniforms: fxaaU, depthTest: false, depthWrite: false, toneMapped: false });
+  const film = wrap({ tGrain: grainSheet(THREE), uGrain: 0, uGrainSize: 1, uGrainSeed: new THREE.Vector2() });
+  const resizeU = { ...film, ...wrap({ tDiffuse: null, uFrom: new THREE.Vector2(1, 1), uTo: new THREE.Vector2(1, 1) }) };
+  const resizeMat = material(RESIZE, resizeU);
+  let bloomOn = false, bloomThreshold = 1.2, bloomStrength = 0;
   const previousVP = new THREE.Matrix4();
   const lastPosition = new THREE.Vector3(), lastQuat = new THREE.Quaternion();
   let lastProjection = 0, hasHistory = false;
@@ -102,24 +152,49 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
       uShadow: new THREE.Color(), uHighlight: new THREE.Color(), uMixR: new THREE.Vector3(1,0,0),
       uMixG: new THREE.Vector3(0,1,0), uMixB: new THREE.Vector3(0,0,1),
       uCurve: new THREE.Vector4(0,.25,.5,.75), uWhitePoint: 1, uCurveRGB: new THREE.Vector3(.5,.5,.5),
-      uSplit: 0, uBalance: 0, uGrain: 0, uGrainSize: 1, uGrainSeed: new THREE.Vector2(),
+      uSplit: 0, uBalance: 0,
     }),
+    ...film, ...tone,
   };
-  const grade = new ShaderPass(material(GRADE, gradeU));
+  // The grade develops the scene itself (INLINE_TONE), or takes FXAA's already developed picture; and it draws straight
+  // to the screen with the grain (FINAL), or hands over to the resize pass.
+  const grades = new Map();
+  let operator = TONES.aces;
+  function gradeMat(inline, final) {
+    const key = inline + "/" + final + "/" + operator;
+    if (!grades.has(key)) {
+      const m = material(GRADE, gradeU);
+      m.defines = { INLINE_TONE: inline ? 1 : 0, FINAL: final ? 1 : 0, OPERATOR: operator };
+      grades.set(key, m);
+    }
+    return grades.get(key);
+  }
 
-  let cfg = DEFAULT_FX, tier = "regular", look = {}, surface = false, sky = null;
-  let rawW = 0, rawH = 0, dt = 0, motion = 0, antialiasLevel = 0;
+  /**
+   * Build every program a later change of resolution or softening would need, before the match: three compiles one the
+   * first time it draws, and apart for the screen and for a target. The real frame then covers what this drew.
+   */
+  let warmed = "";
+  function warm() {
+    if (warmed === operator) return;
+    warmed = operator;
+    toneU.tDiffuse.value = fxaaU.tDiffuse.value = gradeU.tDiffuse.value = resizeU.tDiffuse.value = black;
+    for (const inline of [true, false]) { draw(gradeMat(inline, true), null); draw(gradeMat(inline, false), display[0]); }
+    draw(toneMat, display[0]); draw(fxaaMat, display[1]); draw(resizeMat, null);
+  }
+
+  let cfg = DEFAULT_FX, tier = "regular", grain = POST_TIERS.regular, look = {}, surface = false, sky = null, sunSource = null;
+  let rawW = 1, rawH = 1, outW = 1, outH = 1, dt = 0, motion = 0, antialiasLevel = 0;
   const fxaaFootprints = [1, 1.1, 1.2, 1.32, 1.46];
   function applyAntialiasLevel() {
     const footprint = fxaaFootprints[antialiasLevel];
-    fxaa.uniforms.resolution.value.set(matrices.uPixel.value.x * footprint, matrices.uPixel.value.y * footprint);
+    fxaaU.resolution.value.set(matrices.uPixel.value.x * footprint, matrices.uPixel.value.y * footprint);
   }
-  const analysis = new Pass();
-  analysis.needsSwap = false;
-  analysis.render = (activeRenderer, writeBuffer, readBuffer) => {
-    matrices.tDepth.value = readBuffer.depthTexture;
+  /** Everything worked out from the finished scene and its depth, into small targets. Returns whether to composite. */
+  function analyse() {
+    matrices.tDepth.value = scene3d.depthTexture;
     if (echo.wanted) {
-      echoU.tScene.value = readBuffer.texture;
+      echoU.tScene.value = scene3d.texture;
       draw(echoMat, echoTarget);
       echo.viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       echo.ready = true;
@@ -133,7 +208,7 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
 
     let sun = sunlight.uSun.value;
     sun.set(0, 0, 0);
-    if (sky && (cfg.shafts || cfg.flare)) {
+    if (sky && cfg.flare) {
       sunDirection.set(...sky.sun).normalize();
       sunPoint.setFromMatrixPosition(camera.matrixWorld).addScaledVector(sunDirection, 100);
       sunView.copy(sunPoint).applyMatrix4(camera.matrixWorldInverse);
@@ -144,24 +219,34 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
       }
     }
     const ao = lightU.uAO.value > 0 && cfg.aoStrength > 0;
-    const shafts = sun.z > 0 && cfg.shafts > 0;
+    // Beams need the baked sun map: the light, and whether this frame has it.
+    const map = sunSource?.light?.shadow?.map?.depthTexture, beams = !!map && cfg.shafts > 0 && grain.air > 0 && (sunSource.air ?? 1) > 0;
+    const air = beams ? grain.air : 0;
+    if (lightMat.defines.AIR_STEPS !== air) { lightMat.defines.AIR_STEPS = air; lightMat.needsUpdate = true; }
+    if (beams) {
+      const light = sunSource.light;
+      lightU.uSunMap.value = map;
+      lightU.uSunMatrix.value.copy(light.shadow.matrix);
+      lightU.uSunDir.value.copy(light.position).sub(light.target.position).normalize();
+      lightU.uShafts.value = 1;
+      sunlight.uSunColor.value.set(sky?.sunColor ?? light.color);
+    }
     const reflect = surface && cfg.ssr > 0;
     compositeU.uAOAmount.value = ao ? cfg.aoStrength : 0;
     compositeU.uSSR.value = reflect ? cfg.ssr : 0;
-    compositeU.uShafts.value = shafts ? cfg.shafts : 0;
+    compositeU.uShafts.value = beams ? cfg.shafts * 1.7 * (sunSource.air ?? 1) : 0;
     compositeU.uFlare.value = cfg.flare;
     compositeU.uAdapt.value = cfg.adapt;
-    composite.enabled = ao || shafts || reflect || (sun.z > 0 && cfg.flare > 0) || cfg.adapt > 0;
-    if (ao || shafts) {
-      lightU.tScene.value = readBuffer.texture;
-      draw(lightMat, lightingTarget);
+    if (ao || beams) {
+      draw(lightMat, lightingTargets[0]);
+      draw(blurMat, lightingTargets[1]);
     }
     if (reflect) {
-      reflectionU.tScene.value = readBuffer.texture;
+      reflectionU.tScene.value = scene3d.texture;
       draw(reflectionMat, reflectionTarget);
     }
     if (cfg.adapt > 0) {
-      meterU.tScene.value = readBuffer.texture;
+      meterU.tScene.value = scene3d.texture;
       draw(meterMat, meterTarget);
       adaptU.tPrevious.value = exposures[exposureIndex].texture;
       adaptU.uDelta.value = dt;
@@ -173,21 +258,34 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
     } else {
       needsExposureReset = true;
     }
-  };
-
-  composer.addPass(analysis);
-  composer.addPass(composite);
-  composer.addPass(bloom);
-  composer.addPass(output);
-  composer.addPass(fxaa);
-  composer.addPass(grade);
+    return ao || beams || reflect || (sun.z > 0 && cfg.flare > 0) || cfg.adapt > 0;
+  }
+  function drawBloom(source) {
+    downU.uThreshold.value = bloomThreshold;
+    let from = source;
+    bloomTargets.forEach((to, i) => {
+      downU.tDiffuse.value = from.texture;
+      downU.uTexel.value.set(1 / from.width, 1 / from.height);
+      draw(downMats[i ? 1 : 0], to);
+      from = to;
+    });
+    for (let i = BLOOM_LEVELS - 2; i >= 0; i--) {
+      upU.tDiffuse.value = from.texture;
+      upU.tFine.value = bloomTargets[i].texture;
+      upU.uTexel.value.set(1.15 / from.width, 1.15 / from.height);
+      upU.uKeep.value = BLOOM_KEEP[i] / BLOOM_KEEP[BLOOM_LEVELS - 1];
+      draw(upMat, bloomSums[i]);
+      from = bloomSums[i];
+    }
+    return from.texture;
+  }
 
   function resizeAnalysis() {
-    const scale = tier === "extreme" ? .50 : tier === "high" ? .41 : .29;
-    const w = Math.max(1, Math.round(rawW * scale)), h = Math.max(1, Math.round(rawH * scale));
-    lightingTarget.setSize(w, h);
+    const w = Math.max(1, Math.round(rawW * grain.light)), h = Math.max(1, Math.round(rawH * grain.light));
+    for (const t of lightingTargets) t.setSize(w, h);
     reflectionTarget.setSize(w, h);
     compositeU.uLightTexel.value.set(1 / w, 1 / h);
+    blurU.uTexel.value.set(1 / w, 1 / h);
   }
   function applyLook() {
     gradeU.uTint.value.set(look.tint ?? 0xffffff).convertLinearToSRGB();
@@ -196,30 +294,42 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
     gradeU.uContrast.value = (look.contrast ?? 1.035) * cfg.contrast;
     // Stronger bloom on the real highlights (sun, lamps). The threshold stays as authored, so a bright sky
     // does not bleed into a haze over the whole frame.
-    bloom.threshold = look.threshold ?? 1.23;
-    bloom.strength = (look.bloom ?? .33) * cfg.bloom * 2.4;
-    bloom.enabled = bloom.strength > .001;
+    bloomThreshold = look.threshold ?? 1.23;
+    bloomStrength = (look.bloom ?? .33) * cfg.bloom * 2.4;
+    bloomOn = bloomStrength > .001;
   }
 
   const api = {
-    composer, bloom, grade, echo,
+    echo,
+    /** The scene as drawn, before any pass: `width` and `height` are the 3D resolution. */
+    get scene() { return scene3d; },
+    get samples() { return scene3d.samples; },
+    /** The baked sun to march for beams of light: { light, air } (air: how dusty, 1 = outdoors), or null. */
+    setSun(source) { sunSource = source; },
     /** Keep (or stop keeping) the water echo copy of each frame. */
     setEcho(on) { echo.wanted = !!on; if (!on) echo.ready = false; },
     setAntialiasLevel(level) {
       const next = THREE.MathUtils.clamp(Math.round(level || 0), 0, fxaaFootprints.length - 1);
       if (next === antialiasLevel) return;
       antialiasLevel = next;
-      fxaa.enabled = next > 0;
       applyAntialiasLevel();
     },
-    setSize(w, h, dpr) {
-      rawW = Math.max(1, Math.round(w * dpr)); rawH = Math.max(1, Math.round(h * dpr));
-      composer.setSize(rawW, rawH);
+    /** The screen is `w` x `h` CSS pixels at `dpr`; the 3D scene is drawn at `scale` of that and resized at the end. */
+    setSize(w, h, dpr, scale = 1) {
+      outW = Math.max(1, Math.round(w * dpr)); outH = Math.max(1, Math.round(h * dpr));
+      rawW = Math.max(1, Math.round(outW * scale)); rawH = Math.max(1, Math.round(outH * scale));
+      scene3d.setSize(rawW, rawH);
+      composed.setSize(rawW, rawH);
+      for (const t of display) t.setSize(rawW, rawH);
+      bloomTargets.forEach((t, i) => t.setSize(Math.max(1, rawW >> (i + 1)), Math.max(1, rawH >> (i + 1))));
+      bloomSums.forEach((t, i) => t.setSize(bloomTargets[i].width, bloomTargets[i].height));
       echoTarget.setSize(Math.max(1, rawW >> 1), Math.max(1, rawH >> 1));
       echo.ready = false;
       matrices.uPixel.value.set(1 / rawW, 1 / rawH);
+      resizeU.uFrom.value.set(rawW, rawH);
+      resizeU.uTo.value.set(outW, outH);
       // Grain the same size on screen at any resolution: about 1.4 px across at 1080 lines.
-      gradeU.uGrainSize.value = Math.max(1, rawH / 1080 * 1.4);
+      film.uGrainSize.value = Math.max(1, outH / 1080 * 1.4);
       applyAntialiasLevel();
       resizeAnalysis();
       hasHistory = false;
@@ -227,18 +337,23 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
     configure(settings, quality, environment) {
       cfg = settings;
       adaptU.uHighlightGuard.value = environment?.highlightGuard ? 1 : 0;
-      if (quality !== tier) {
-        tier = quality;
-        resizeAnalysis();
-      }
+      tier = quality;
+      grain = POST_TIERS[tier] || POST_TIERS.regular;
+      resizeAnalysis();
+      const samples = Math.min(grain.samples, renderer.capabilities.maxSamples || 0);
+      if (samples !== scene3d.samples) buildScene(samples);
+      operator = TONES[cfg.tone] || TONES.aces;
+      if (toneMat.defines?.OPERATOR !== operator) { toneMat.defines = { OPERATOR: operator }; toneMat.needsUpdate = true; }
       sky = environment?.sky || environment?.space || null;
       if (!sky?.sun) sky = null;
       sunlight.uSunColor.value.set(sky?.sunColor ?? 0xffefd7);
       surface = !!environment?.water;
       water.uWater.value = !surface ? 0 : environment.water === "puddles" ? 2 : 1;
-      lightU.uAO.value = cfg.ao === "off" ? 0 : cfg.ao === "hbao" || (cfg.ao === "auto" && tier === "extreme") ? 2 : 1;
-      lightU.uShafts.value = cfg.shafts;
-      reflectionU.uRaySteps.value = tier === "extreme" ? 28 : tier === "high" ? 23 : 16;
+      lightU.uAO.value = cfg.ao === "off" ? 0 : 1;
+      // Auto follows the tier; the two named kinds are a light and a thorough one on any tier.
+      const [slices, steps] = cfg.ao === "ssao" ? [1, 4] : cfg.ao === "hbao" ? [Math.max(2, grain.slices), Math.max(5, grain.steps)] : [grain.slices, grain.steps];
+      if (lightMat.defines.SLICES !== slices || lightMat.defines.STEPS !== steps) { Object.assign(lightMat.defines, { SLICES: slices, STEPS: steps }); lightMat.needsUpdate = true; }
+      reflectionU.uRaySteps.value = grain.rays;
       const vec = (key, src) => gradeU[key].value.set(cfg[src + 0], cfg[src + 1], cfg[src + 2]);
       for (const [u, setting] of [["uLift","lift"], ["uGamma","gamma"], ["uGain","gain"], ["uMixR","mixR"],
         ["uMixG","mixG"], ["uMixB","mixB"], ["uCurveRGB","curveRgb"]]) vec(u, setting);
@@ -266,13 +381,46 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
       gradeU.uDistortion.value = aiming ? 0 : cfg.distortion;
       gradeU.uPanini.value = cfg.cameraLens;
       // A new pattern every frame, as each frame of film has its own grains.
-      gradeU.uGrain.value = cfg.grain;
-      gradeU.uGrainSeed.value.set(Math.floor(Math.random() * 512), Math.floor(Math.random() * 512));
+      film.uGrain.value = cfg.grain;
+      film.uGrainSeed.value.set(Math.floor(Math.random() * 512), Math.floor(Math.random() * 512));
       reflectionU.uWaterTime.value = waterTime;
       motion = motionBlur ? cfg.motion * (aiming ? .32 : 1) : 0;
     },
-    render(delta) {
-      composer.render(delta);
+    render() {
+      const autoClear = renderer.autoClear;
+      try {
+        renderer.autoClear = false;
+        warm();
+        renderer.setRenderTarget(scene3d);
+        renderer.autoClear = true;
+        renderer.render(scene, camera);
+        renderer.autoClear = false;
+        let source = scene3d;
+        if (analyse()) {
+          compositeU.tDiffuse.value = scene3d.texture;
+          draw(compositeMat, composed);
+          source = composed;
+        }
+        tone.tBloom.value = bloomOn ? drawBloom(source) : black;
+        tone.uBloom.value = bloomOn ? bloomStrength * BLOOM_GAIN * BLOOM_KEEP[BLOOM_LEVELS - 1] : 0;
+        tone.toneMappingExposure.value = renderer.toneMappingExposure;
+        const soften = antialiasLevel > 0, same = rawW === outW && rawH === outH;
+        if (soften) {
+          toneU.tDiffuse.value = source.texture;
+          draw(toneMat, display[0]);
+          fxaaU.tDiffuse.value = display[0].texture;
+          draw(fxaaMat, display[1]);
+          source = display[1];
+        }
+        gradeU.tDiffuse.value = source.texture;
+        draw(gradeMat(!soften, same), same ? null : display[0]);
+        if (!same) {
+          resizeU.tDiffuse.value = display[0].texture;
+          draw(resizeMat, null);
+        }
+      } finally {
+        renderer.autoClear = autoClear;
+      }
       previousVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       lastPosition.copy(camera.position);
       lastQuat.copy(camera.quaternion);
@@ -280,13 +428,14 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
       hasHistory = true;
     },
     dispose() {
-      composer.dispose();
-      for (const pass of [composite, bloom, output, fxaa, grade]) pass.dispose();
-      for (const rt of [lightingTarget, reflectionTarget, meterTarget, echoTarget, ...exposures]) rt.dispose();
-      for (const m of [lightMat, reflectionMat, meterMat, adaptMat, echoMat]) m.dispose();
+      scene3d.depthTexture.dispose();
+      for (const rt of [scene3d, composed, ...display, ...bloomTargets, ...bloomSums, ...lightingTargets, reflectionTarget, meterTarget, echoTarget, ...exposures]) rt.dispose();
+      for (const m of [lightMat, blurMat, reflectionMat, meterMat, adaptMat, echoMat, compositeMat, ...downMats, upMat, toneMat, fxaaMat, resizeMat, ...grades.values()]) m.dispose();
+      film.tGrain.value.dispose(); black.dispose();
       quad.dispose();
     },
   };
-  api.setSize(width, height, pixelRatio);
+  buildScene(0);
+  api.setSize(width, height, pixelRatio, scale);
   return api;
 }

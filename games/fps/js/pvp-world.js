@@ -15,7 +15,7 @@
  * }
  */
 const BURIED = -120;
-const rests = { speed: 1, grip: 1, jump: 1, gravity: 1, x: 0, z: 0, lift: 0, climb: 0, locked: false };
+const rests = { speed: 1, grip: 1, jump: 1, gravity: 1, x: 0, z: 0, lift: 0, climb: 0, ladder: false, locked: false };
 
 export function createPvpWorld(THREE, hooks) {
   const movers = [];
@@ -107,6 +107,7 @@ export function createPvpWorld(THREE, hooks) {
         if (z.kind === "conveyor" && p.onGround) { mods.x += z.vx; mods.z += z.vz; mods.grip *= z.grip ?? 1; }
         if (z.kind === "slow") { mods.speed *= z.speed ?? .6; mods.jump *= z.jump ?? 1; mods.grip *= z.grip ?? 1; }
         if (z.kind === "lowgrav") mods.gravity *= z.gravity ?? .3;
+        if (z.kind === "ladder") mods.ladder = true;
         if (z.kind === "updraft" && !p.onGround) mods.lift += z.lift ?? 24;
         if (z.kind === "updraft" && p.onGround) mods.lift += (z.lift ?? 24) * 0.5;
         if (z.kind === "wind") { mods.x += z.vx || 0; mods.z += z.vz || 0; }

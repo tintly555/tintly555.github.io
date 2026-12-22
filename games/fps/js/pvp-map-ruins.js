@@ -16,7 +16,7 @@
  *
  * Everything stands on the ground it is built on: footings go down into the land, nothing floats.
  */
-import { createWaterBody } from "./water-body.js?v=20261220-echo-v1";
+import { createWaterBody } from "./water-body.js?v=20261221-yard-v2";
 
 export const RUINS_HALF = 110;
 
@@ -51,6 +51,7 @@ export function ruins(core) {
     bounds: { x0: -128, x1: 128, z0: -128, z1: 128 },   // the sky behind the valley wall; the wall's own foot is the edge (kit.edge)
     spawns: SPAWNS,
     env: {
+      air: 1,   // how strongly sunbeams show (damp forest air); see LIGHTING in post-fx-shaders.js
       water: true,
       bg: 0xb4c6c2, fog: 0xb4c6c2, fogNear: 28, fogFar: 260, bright: true,
       hemi: [0xd2e6f4, 0x4c5a30, 0.72], sun: [0xfff0d4, 8.2, [-58, 96, 42]], shadow: 132, shadowSize: 4096, envIntensity: 0.95,

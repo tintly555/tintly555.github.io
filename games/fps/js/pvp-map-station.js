@@ -20,7 +20,7 @@
  * The light comes down from the hub mirror, so it never moves; the stars and the planet wheel past on the shared
  * clock. Nothing else moves but the water and the lift boards.
  */
-import { createWaterBody } from "./water-body.js?v=20261220-echo-v1";
+import { createWaterBody } from "./water-body.js?v=20261221-yard-v2";
 
 const TAU = Math.PI * 2;
 const R = 640;                                           // ring radius
@@ -64,6 +64,7 @@ export function station(core) {
     inside: (x, z) => Math.abs(x) < XB - 1 && Math.abs(z) < ZW - 1,
     spawns: SPAWNS,
     env: {
+      air: 0.22,   // how strongly sunbeams show (a little dust); see LIGHTING in post-fx-shaders.js
       bg: 0x02040a, fog: 0xc6cdd2, fogNear: 70, fogFar: 430, camFar: 1800, bright: true,
       hemi: [0xf3efe6, 0x857a68, 0.85], ambient: [0xe6edf4, 0.16],
       sun: [0xfff2e0, 6.0, [-26, 100, 17]], shadow: 100, shadowSize: 4096, envIntensity: 0.56, highlightGuard: true,
@@ -888,13 +889,13 @@ export function station(core) {
         }
         if (!parasol) return;
         S(0.07, 2.57, 0.07, x, y + 0.78, z, steel);
-        const um = new THREE.Mesh(new THREE.ConeGeometry(1.5, 0.45, 12, 1, true), fabricWarm);
+        const um = new THREE.Mesh(new THREE.ConeGeometry(1.4, 0.45, 24, 1, true), fabricWarm);
         um.position.set(x, y + 3.15, z);
         um.castShadow = true;
         um.raycast = () => {};
         um.material.side = THREE.DoubleSide;
         kit.deco(um);
-        kit.latheCollider([[1.46, 0], [0.05, 0.45]], x, y + 2.925, z, { solid: true });
+        kit.latheCollider([[1.36, 0], [0.05, 0.45]], x, y + 2.925, z, { solid: true });
       }
 
       function buildTown() {
@@ -937,7 +938,8 @@ export function station(core) {
         }
         for (const x of [18, 44]) { S(2.4, 0.22, 3.2, x, -0.05, 9.5, conc); for (const s of [-1, 1]) rail(x - 1.2, 9.5 + s * 1.5, x + 1.2, 9.5 + s * 1.5, 0.17, { h: 0.9 }); }
         // The café terrace against the south wall: tables under umbrellas.
-        for (const [x, z] of [[24, 12.5], [29, 13], [34, 12.4], [39, 12.9]]) {
+        // Kept inside the two stair flights at either end of the terrace (their canopies used to hang over the steps).
+        for (const [x, z] of [[26.6, 12.5], [30.2, 13], [33.8, 12.4], [37.2, 12.9]]) {
           cafeTable(x, 0, z, true);
         }
         // Trees in planters round the square, benches, a sculpture of the ring.
@@ -963,13 +965,19 @@ export function station(core) {
           bands.cyl(r + 0.15, r + 0.15, 0.4, x, 0.2, z, 40);
           // A caged ladder up the side away from the yard.
           const la = Math.atan2(z, x - 66) + Math.PI, lx = x + Math.cos(la) * (r + 0.35), lz = z + Math.sin(la) * (r + 0.35);
-          S(0.5, h, 0.08, lx, 0, lz, steelDark, { ry: -la });
+          // It climbs (a ladder zone in front of the rungs, up over the rim).
+          const ux = Math.cos(la), uz = Math.sin(la);
+          S(0.06, h, 0.5, lx, 0, lz, steelDark, { ry: -la, draw: false });
+          const lad = kit.part(steelDark);
+          for (const e of [-0.25, 0.25]) lad.box(0.06, h + 0.3, 0.06, lx - uz * e, (h + 0.3) / 2, lz + ux * e, -la);
+          for (let y = 0.3; y < h; y += 0.3) lad.box(0.04, 0.04, 0.5, lx, y, lz, -la);
+          world.zone({ kind: "ladder", x: lx + ux * 0.45, z: lz + uz * 0.45, w: 0.9, d: 0.9, y0: 0, h: h + 0.6 });
           kit.deco(bands.mesh(steelDark, { shadow: true }));
           sign("POTABLE · 1.4 ML", 2.2, 0.5, x + Math.cos(la + Math.PI) * (r + 0.07), 3.2, z + Math.sin(la + Math.PI) * (r + 0.07), -(la + Math.PI) + Math.PI / 2, SIGN_B);
         }
         // The pump house.
         const px0 = 64, px1 = 78, pz0 = 5.4, pz1 = 12.6;
-        kit.walls({ x0: px0, x1: px1, z0: pz0, z1: pz1, y0: 0, y1: 5, t: 0.3, m: panelSlate, base: -0.5, openings: [{ side: "n", at: 4.5, w: 3.2, h: 3.2, sill: 0.015 }, { side: "w", at: 3.6, w: 1.4, h: 2.4, sill: 0.015 }, { side: "n", at: 10.5, w: 2.4, h: 1.4, sill: 1.4 }], trim: steelDark });
+        kit.walls({ x0: px0, x1: px1, z0: pz0, z1: pz1, y0: 0, y1: 5, t: 0.3, m: panelSlate, base: -0.5, openings: [{ side: "n", at: 4.5, w: 3.2, h: 3.2, sill: 0.015 }, { side: "w", at: 1.6, w: 1.4, h: 2.4, sill: 0.015 }, { side: "n", at: 10.5, w: 2.4, h: 1.4, sill: 1.4 }], trim: steelDark });
         S(px1 - px0 + 0.4, 0.3, pz1 - pz0 + 0.4, (px0 + px1) / 2, 5, (pz0 + pz1) / 2, hullDark);
         sign("PUMP HOUSE · WATER RECLAMATION", 6.5, 0.6, (px0 + px1) / 2 + 1, 4.1, pz0 - 0.03, Math.PI, SIGN_B);
         for (const x of [67, 70.5, 74]) { kit.lathe([[0.7, 0], [0.7, 1.2], [0.45, 1.5], [0.2, 1.6]], orange, x, 0, 10.4, 20); kit.latheCollider([[0.7, 0], [0.7, 1.2], [0.45, 1.5]], x, 0, 10.4, { solid: true }); }

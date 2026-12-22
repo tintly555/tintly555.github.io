@@ -593,6 +593,27 @@
       outline: none;
     }
     .menu button:not(.menu-float-icon):active { transform: translateY(1px); filter: brightness(0.96); }
+    .menu #btnTraining,
+    .menu #btnArena,
+    .menu #btnBossFight,
+    .menu #btnCrossfire {
+      background-color: #080b10;
+      background-repeat: no-repeat;
+      background-size: cover;
+      background-position: center;
+    }
+    .menu #btnTraining {
+      background-image: linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.5)), url("images/menu-mode-training.jpg?v=20261221-modes-v1");
+    }
+    .menu #btnArena {
+      background-image: linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.5)), url("images/menu-mode-arena.jpg?v=20261221-modes-v1");
+    }
+    .menu #btnBossFight {
+      background-image: linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.5)), url("images/menu-mode-boss.jpg?v=20261221-modes-v1");
+    }
+    .menu #btnCrossfire {
+      background-image: linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.5)), url("images/menu-mode-pvp.jpg?v=20261221-modes-v1");
+    }
     /* Mode buttons carry a one-line description underneath the name. */
     .menu button[data-desc] { width: 300px; padding-bottom: 12px; }
     .menu button[data-desc]::after {
@@ -2265,7 +2286,7 @@
                 <button type="button" class="cycle-arrow" id="btnQualityNext" aria-label="Higher quality">▶</button>
               </div>
               <p data-i18n="gfxQualityHint" style="font-size:11px;opacity:0.65;margin-top:10px;max-width:480px;line-height:1.45;">
-                Adjusts render resolution, texture filtering, and shadow fidelity. Visibility, aiming, lighting, fog, and gameplay stay identical.
+                Sets how finely the picture is drawn: edges, shadows, reflections, ground depth and resolution. Visibility, aiming, lighting, fog and gameplay stay identical. HUGE is for strong graphics cards.
               </p>
             </div>
             <div class="settings-row" id="autoAdaptRow">
@@ -3475,7 +3496,7 @@ if (typeof window !== "undefined") {
     {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.182.0/build/three.module.js"}}
   </script>
   <script type="module" src="js/game-cursor.js?v=1"></script>
-  <script type="module" src="js/main.js?v=20261221-armoury-v1"></script>
+  <script type="module" src="js/main.js?v=20261221-huge-v5"></script>
   <footer id="pageFooter" style="position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;align-items:center;gap:16px;padding:10px 14px;background:transparent;backdrop-filter:none;z-index:101;pointer-events:auto;">
     <img src="images/tintly555.png" alt="Tintly555" style="height:28px;width:auto;display:block;opacity:0.75;" />
     <img src="images/jimmyqrg.png" alt="JimmyQrg" style="height:32px;width:auto;display:block;margin-bottom:2px;opacity:0.75;" />
