@@ -8,7 +8,7 @@
 //   slices, steps   of occlusion; air: steps through the sun's shadow map; rays: steps of a water reflection
 import { FullScreenQuad } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/postprocessing/Pass.js";
 import { FXAAShader } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/shaders/FXAAShader.js";
-import { VERTEX, LIGHTING, LIGHTING_BLUR, REFLECTION, METER, ADAPT, COMPOSITE, GRADE, TONE, BLOOM_DOWN, BLOOM_UP, RESIZE } from "./post-fx-shaders.js?v=20261221-huge-v5";
+import { VERTEX, LIGHTING, LIGHTING_BLUR, REFLECTION, METER, ADAPT, COMPOSITE, GRADE, TONE, BLOOM_DOWN, BLOOM_UP, RESIZE } from "./post-fx-shaders.js?v=20261222-dof-v1";
 import { DEFAULT_FX } from "./post-fx-settings.js?v=20261220-grain-v1";
 
 export const POST_TIERS = {

@@ -468,6 +468,56 @@ export const GRADE = `
     return curveSegment(uCurve.w,uWhitePoint,m3,d.w,min(1.,x-3.));
   }
 
+  // Depth of field, a thin lens. A point is sharp when it sits at the focus distance. Its blur, in pixels at 1080
+  // lines, is DOF_K times the gap between its distance and the focus in dioptres (1/m), on either side, so a far focus
+  // blurs what is near and a near focus blurs what is far, by the same rule. Each pixel gathers the points round it,
+  // and a point counts only when its own blur reaches this pixel: a sharp edge does not take on the far background
+  // behind it, while a blurred near thing spreads over what it covers, as a close object hides what lies behind it.
+  const float DOF_K=22., DOF_MAX=30.;
+  float dofRadius(float e,float focus,float hScale){
+    return min(uDOF*DOF_K*abs(1./e-1./focus)*hScale,DOF_MAX*hScale);
+  }
+  // How far nearer blur reaches onto this pixel: probes round it, out to 30 px at 1080 lines, that are nearer and whose
+  // own blur covers the distance to this pixel. A covering probe's whole blur radius is needed, so the gather reaches its disc.
+  float dofSpill(vec2 uv,float here,float focus,float hScale){
+    float reach=0.;
+    for(int i=0;i<8;i++){
+      float a=float(i)*.785398;
+      vec2 dir=vec2(cos(a),sin(a));
+      for(int k=0;k<3;k++){
+        float d=(k==0?10.:(k==1?20.:30.))*hScale;
+        vec2 q=clamp(uv+dir*d*uPixel,uPixel,1.-uPixel);
+        float e=clamp(eyeDepth(depthAt(q)),.1,400.);
+        float rr=dofRadius(e,focus,hScale);
+        if(e<here&&rr>=d)reach=max(reach,rr);
+      }
+    }
+    return reach;
+  }
+  vec3 dofBlur(vec2 uv,vec3 col,float here,float focus,float hScale,float weak){
+    float R=dofRadius(here,focus,hScale);
+    float G=max(max(R,weak),dofSpill(uv,here,focus,hScale));
+    if(G<.5)return col;
+    float turn=6.2831853*hash(gl_FragCoord.xy);
+    vec3 sum=col;
+    float total=1.;
+    for(int i=0;i<24;i++){
+      float r=sqrt((float(i)+.5)/24.);
+      float a=float(i)*2.3999632+turn;
+      vec2 o=vec2(cos(a),sin(a))*r*G;
+      float d=length(o);
+      vec2 q=clamp(uv+o*uPixel,uPixel,1.-uPixel);
+      float e=clamp(eyeDepth(depthAt(q)),.1,400.);
+      float cover=smoothstep(d-.5,d+.5,dofRadius(e,focus,hScale));
+      float behind=step(here,e);
+      float w=cover*mix(1.,smoothstep(.5,2.5,R),behind);
+      if(weak>.28)w=max(w,1.-smoothstep(weak-.5,weak+.5,d));
+      sum+=scene(q)*w;
+      total+=w;
+    }
+    return sum/total;
+  }
+
   void main(){
     vec2 uv=lens(vUv);
     vec2 centered=vUv-.5;
@@ -497,12 +547,12 @@ export const GRADE = `
       }
     }
     float blur=uWeak*smoothstep(.06,.62,radial)*8.5;
-    if(uDOF>0.&&eye>.72){
-      float focus=clamp(eyeDepth(depthAt(vec2(.5,.512))),2.4,26.);
-      float coc=abs(1./max(.7,eye)-1./focus);
-      blur+=uDOF*min(coc*16.,5.5)*smoothstep(.72,1.45,eye);
-    }
-    if(blur>.28){
+    if(uDOF>0.){
+      // Focus is whatever sits at the crosshair, so the lens follows where the player looks.
+      float hScale=(1./uPixel.y)/1080.;
+      float focus=clamp(eyeDepth(depthAt(vec2(.5,.512))),.35,400.);
+      col=dofBlur(uv,col,clamp(eye,.1,400.),focus,hScale,blur);
+    }else if(blur>.28){
       vec3 soft=col*2.;
       for(int i=0;i<8;i++){
         float a=float(i)*.785398;

@@ -513,9 +513,7 @@ function grow(spec, seed) {
   if (spec.form === "fern" || spec.form === "bigleaf") {
     // A rosette of arching fronds (or broad leaves on stalks), each one continuous strip along an arc, folded a
     // little along its midrib.
-    // `far` is the same rosette with half the joints and no fold: the same edges, for when the difference is under a
-    // pixel (LEAF_FAR).
-    const fern = spec.form === "fern", n = fern ? 11 + ((rnd() * 6) | 0) : 5 + ((rnd() * 3) | 0), far = new Mesher();
+    const fern = spec.form === "fern", n = fern ? 11 + ((rnd() * 6) | 0) : 5 + ((rnd() * 3) | 0);
     const [u0, v0, u1, v1] = leafRect;
     for (let k = 0; k < n; k++) {
       const a = k / n * TAU + (rnd() - 0.5) * 0.5, len = H * (fern ? 0.85 + rnd() * 0.45 : 0.8 + rnd() * 0.4);
@@ -533,16 +531,16 @@ function grow(spec, seed) {
         p = add(p, along, len / segs);
         elev -= droop * (0.7 + 0.6 * t);
       }
-      for (const [mesh, grid] of [[leaf, rows], [far, [rows[0], rows[2], rows[4]].map((row) => [row[0], row[2]])]]) {
-        const base = mesh.count, C = grid[0].length;
-        for (const row of grid) for (const v of row) mesh.vert(...v);
-        for (let s = 0; s < grid.length - 1; s++) for (let c = 0; c < C - 1; c++) {
+      {
+        const base = leaf.count, C = rows[0].length;
+        for (const row of rows) for (const v of row) leaf.vert(...v);
+        for (let s = 0; s < rows.length - 1; s++) for (let c = 0; c < C - 1; c++) {
           const i = base + s * C + c;
-          mesh.idx.push(i, i + 1, i + C + 1, i, i + C + 1, i + C);
+          leaf.idx.push(i, i + 1, i + C + 1, i, i + C + 1, i + C);
         }
       }
     }
-    return { leaf, bark, far, trunkR: 0, clearH: 0, H };
+    return { leaf, bark, trunkR: 0, clearH: 0, H };
   }
 
   if (spec.form === "palm") {
@@ -729,9 +727,6 @@ function grow(spec, seed) {
  * and they were most of its cost.
  */
 const BARK_PIXELS = [0, 0.010, 0.024, 0.055, 0.12, 0.22, 0.38, 0.65];
-/** The same for ferns and broad leaves: the simple rosette past this. */
-const LEAF_FAR = [0, 0.085];
-
 /** Smooth noise over 3D, about -1 to 1: the swells and hollows of a trunk. */
 function lump(x, y, z) {
   return (Math.sin(x * 2.1 + Math.sin(y * 1.7 + z * 1.3) * 1.4) + Math.sin(y * 2.9 + Math.sin(z * 2.3 - x * 1.9) * 1.2) + Math.sin(z * 2.5 + Math.sin(x * 1.5 + y * 2.2) * 1.3)) / 3;
@@ -1175,7 +1170,6 @@ export function createFlora(THREE, { sunDir = [0.4, 0.8, 0.4], sunColor = 0xfff0
       list.push({
         spec, name,
         near: { leaf: near.leaf.count ? near.leaf.geometry(THREE) : null, bark: near.bark.count ? barkLevel(THREE, near.bark, 0) : null },
-        leafFar: near.far ? near.far.geometry(THREE) : null,
         // The same tree for further off (null once nothing of it is as wide as a third of a pixel).
         far: near.bark.count ? BARK_PIXELS.slice(1).map((_, k) => barkLevel(THREE, near.bark, k + 1)) : [],
         trunkR: near.trunkR, clearH: near.clearH, H: near.H, roots: near.roots || [], feet: rootFeet(near.bark),
@@ -1205,12 +1199,12 @@ export function createFlora(THREE, { sunDir = [0.4, 0.8, 0.4], sunColor = 0xfff0
     const barkSize = new Map();
     for (const vs of need.values()) for (const v of vs) {
       const lod = v.near;
-      for (const g of [lod.leaf, v.leafFar]) if (g) { leafV += g.attributes.position.count; leafI += g.index.count; }
+      if (lod.leaf) { leafV += lod.leaf.attributes.position.count; leafI += lod.leaf.index.count; }
       if (lod.bark) { const k = v.spec.bark || "fissured", s = barkSize.get(k) || [0, 0]; for (const g of [lod.bark, ...v.far]) if (g) { s[0] += g.attributes.position.count; s[1] += g.index.count; } barkSize.set(k, s); }
     }
     const count = list.length;
     const leafBM = leafV ? new THREE.BatchedMesh(count, leafV, leafI, leafMat) : null;
-    if (leafBM) { leafBM.castShadow = true; leafBM.receiveShadow = true; leafBM.raycast = () => {}; levelPlants(leafBM); cutForSamples(leafBM); group.add(leafBM); }
+    if (leafBM) { leafBM.castShadow = true; leafBM.receiveShadow = true; leafBM.raycast = () => {}; cutForSamples(leafBM); group.add(leafBM); }
     for (const [k, s] of barkSize) {
       const bm = new THREE.BatchedMesh(count, s[0], s[1], barkMat(k));
       bm.castShadow = bm.receiveShadow = true; bm.raycast = () => {};
@@ -1224,7 +1218,6 @@ export function createFlora(THREE, { sunDir = [0.4, 0.8, 0.4], sunColor = 0xfff0
       return {
         v,
         leaf: v.near.leaf && leafBM.addGeometry(v.near.leaf),
-        leafFar: v.leafFar && leafBM.addGeometry(v.leafFar),
         bark: v.near.bark && bm.addGeometry(v.near.bark),
         levels: v.near.bark && v.far.map((g) => g && bm.addGeometry(g)),
         bm,
@@ -1251,7 +1244,6 @@ export function createFlora(THREE, { sunDir = [0.4, 0.8, 0.4], sunColor = 0xfff0
         const k = 0.9 + ((n * 0.6180339) % 1) * 0.2, hueK = ((n * 0.3819) % 1 - 0.5) * 0.1;
         col.setRGB(k * (1 + hueK), k, k * (1 - hueK * 1.5));
         leafBM.setColorAt(id, col);
-        if (pick.leafFar != null) leafBM.userData.trees.push({ id, levels: [pick.leaf, pick.leafFar], steps: LEAF_FAR, at: 0, scale: 1, x: p.x, z: p.z, y0: p.y, y1: p.y + v.H * sc, r: v.H * sc });
       }
       if (pick.bark != null) {
         const id = pick.bm.addInstance(pick.bark), box = v.near.bark.boundingBox;

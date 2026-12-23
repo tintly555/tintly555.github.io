@@ -19,11 +19,11 @@
  * Stairs rise 0.3 per tread (the player auto-steps 0.32).
  */
 import { mergeGeometries } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/BufferGeometryUtils.js";
-import { batchBox } from "./world-detail.js?v=20261221-huge-v5";
+import { batchBox } from "./world-detail.js?v=20261222-maze-v6";
 import { createSurfaces, rngFor, fbm } from "./gauntlet-surfaces.js?v=20261221-yard-v2";
 import { createNature } from "./pvp-nature.js?v=20261221-huge-v5";
 import { Heightfield, makeNoise, terrainMaterial, setGroundDepth, buildTerrainMeshes, buildFarTerrain, terrainRayProxy, boxSetRayProxy, rockGeometry, triplanarMaterial, smooth, lerp, polylineDistance, spline, distanceField, rectIndex } from "./terrain.js?v=20261221-huge-v5";
-import { createFlora } from "./flora.js?v=20261221-huge-v5";
+import { createFlora } from "./flora.js?v=20261223-no-leaf-lod-v1";
 import { foundry } from "./pvp-map-foundry.js?v=20261221-huge-v5";
 import { station } from "./pvp-map-station.js?v=20261221-huge-v5";
 import { ruins } from "./pvp-map-ruins.js?v=20261221-huge-v5";

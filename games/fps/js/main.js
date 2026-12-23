@@ -3,9 +3,9 @@
     import { RoundedBoxGeometry } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/geometries/RoundedBoxGeometry.js";
     import { mergeGeometries, toCreasedNormals } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/BufferGeometryUtils.js";
     import { clone as cloneSkinnedModel } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/SkeletonUtils.js";
-    import { refineWorld, reliefSwitch } from "./world-detail.js?v=20261221-huge-v5";
+    import { refineWorld, reliefSwitch } from "./world-detail.js?v=20261222-maze-v6";
     import { allocateBakedShadow, bakedShadowSize, buildSunMinMax, createActorShadow, dropSunMinMax, installSoftShadows, releaseShadow, sunPenumbra } from "./shadows.js?v=20261221-huge-v5";
-    import { createPvpMaps } from "./pvp-maps.js?v=20261221-huge-v5";
+    import { createPvpMaps } from "./pvp-maps.js?v=20261223-no-leaf-lod-v1";
     import { createPvpWorld } from "./pvp-world.js?v=20261221-yard-v2";
     import { createBossNavigation } from "./boss-navigation.js?v=2";
     import { BOSS_ATTACK_BY_ID, chooseBossAttack } from "./boss-attacks.js?v=2";
@@ -13,7 +13,8 @@
     import { createTrainingWallMaterial, createTrainingDust } from "./training-realism.js?v=20261112-train-v2";
     import { createArenaRealism } from "./arena-realism.js?v=20261112-arena-v1";
     import { fixCoplanar, coplanarSwitch } from "./coplanar-fix.js?v=20261221-coplanar-v7";
-    import { createMazeLightOcclusion } from "./maze-light-occlusion.js?v=20261221-mazelight-v2";
+    import { createMazeStage } from "./maze-stage.js?v=20261222-maze-v6";
+    import { createMazeJournal, SHARED_LORE } from "./maze-journal.js?v=20261222-maze-v6";
     import { createBossCreature, BOSS_RADIUS, CLAW_STRIKE_S, QUAKE_SLAM_S, LOB_RELEASE_S, DURATIONS as BOSS_DURATIONS } from "./boss-creature.js?v=11";
     import { buildOperatorShell, OPERATOR, operatorSleeveMaterial } from "./operator-model.js?v=field-rig";
     import { animateImportedOperator, createImportedOperator, loadOperatorAsset } from "./operator-asset.js?v=20261220-court-v3";
@@ -23,10 +24,10 @@
     import { extendGauntletCourses, GAUNTLET_CHAPTERS, GAUNTLET_CHAPTER_SIZE } from "./gauntlet-courses.js?v=authored-200-routes-v17-simplify";
     import { createGauntletRuntime } from "./gauntlet-runtime.js?v=20261221-yard-v2";
     import { createWorldAudio } from "./world-audio.js?v=6-balanced-footsteps";
-    import { createGauntletThemes } from "./gauntlet-themes.js?v=20261221-huge-v5";
+    import { createGauntletThemes } from "./gauntlet-themes.js?v=20261222-maze-v6";
     import { createGauntletMusic } from "./gauntlet-music.js?v=1";
     import { waterAt, waterJumpSpeed, wetObject, waterShot, wakeAt } from "./water-contact.js?v=20261220-court-v3";
-    import { createPostFx, applyDisplayTone, POST_TIERS } from "./post-fx.js?v=20261221-huge-v5";
+    import { createPostFx, applyDisplayTone, POST_TIERS } from "./post-fx.js?v=20261222-dof-v1";
     import { DEFAULT_FX, loadFxSettings, mountFxSettings } from "./post-fx-settings.js?v=20261220-grain-v1";
     // Built once: the "post effects off" settings used by renderWorld, and the weapon-to-water-splash table.
     const NEUTRAL_FX = { ...DEFAULT_FX, bloom: 0, ao: "off", aoStrength: 0, ssr: 0, shafts: 0, flare: 0, adapt: 0,
@@ -58,7 +59,7 @@
     // import + catch is kept so a missing/renamed i18n file still lets the menu boot with a minimal stub.
     let GAME_I18N, LANG_META, translateGame;
     try {
-      const _i18n = await import("./translation.js?v=20261221-huge-v5");
+      const _i18n = await import("./translation.js?v=20261222-maze-v6");
       GAME_I18N     = _i18n.GAME_I18N;
       LANG_META     = _i18n.LANGUAGE_OPTIONS;
       translateGame = _i18n.translate;
@@ -350,7 +351,6 @@
       return (
         player.health > 0 &&
         state.weaponIndex !== 4 &&
-        !state.reloading &&
         (state.ads || keys.shift)
       );
     }
@@ -1083,7 +1083,7 @@
 
     const FLASH_COLOR = 0xf4f7ff;
     const FLASH_POWER = 96;
-    const ARENA_FLASH_POWER = 56;
+    const ARENA_FLASH_POWER = 150;   // the maze has halls to look across; close surfaces are held to the limit below
     const ARENA_FLASH_SURFACE_LIMIT = 12;
     const FLASH_RANGE = 43;
     const FLASH_ANGLE = Math.PI / 10;
@@ -2034,7 +2034,7 @@
         enemy.dissolveTimer = DISSOLVE_DURATION + 0.12;
         const hitPt = new THREE.Vector3(
           enemy.group.position.x,
-          1.2,
+          enemy.group.position.y + 1.2,
           enemy.group.position.z
         );
         spawnHumanoidDissolve(enemy.group, hitPt);
@@ -3658,8 +3658,9 @@
     function drawWorld(dt) {
       updateActorShadow();
       // Water reflections: the echo of last frame's image (or a mirrored camera as fallback); POTATO keeps the sky.
-      if (!pvpWaterMirrors.length) postFx?.setEcho(false);
-      if (pvpWaterMirrors.length) {
+      const mirrors = !!pvpWaterMirrors.length && !pvpWaterMirrors[0].plain;   // the maze's pools reflect nothing
+      if (!mirrors) postFx?.setEcho(false);
+      if (mirrors) {
         const mirrorOn = getQualityId() !== "potato";
         const now = Date.now() / 1000;
         for (const mirror of pvpWaterMirrors) {
@@ -5086,7 +5087,7 @@
       scene.traverse((o) => {
         if (!o.isMesh || !o.material) return;
         for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
-          if (!m.color?.isColor || m.transparent || m.alphaTest > 0 || m.alphaMap) continue;
+          if (!m.color?.isColor || m.transparent || m.alphaTest > 0 || m.alphaMap || m.userData.keepTexture) continue;
           let saved = savedDetail.get(m);
           if (!saved) {
             saved = { slots: detailTextureSlots(m), color: m.color.clone(), disabled: false };
@@ -5276,403 +5277,12 @@
       return "concrete";
     }
 
-    /** ── Infinite procedural maze (chunk-streamed; walls texture on floor/roof per chunk) ── */
+    /** ── Zombie Arena: the maze (js/maze-*.js). Endless rooms at many heights, streamed in chunks of 52 m. ── */
     const MAZE_CHUNK_WORLD = 52;
-    const MAZE_CELLS = 15;
-    const MAZE_CELL_SIZE = MAZE_CHUNK_WORLD / MAZE_CELLS;
-    const MAZE_WALL_H = 4.5;
-    const MAZE_WALL_THICK = 0.42;
-    /** Ceiling tiles + point lights: shared Y so lamps aren’t offset below fixtures or floating mid-room. */
-    const MAZE_CEILING_LIGHT_Y = MAZE_WALL_H - 0.08;
-    let mazeChunks = new Map();
-    const mazeGridCache = new Map();
     let mazeWorldSeed = 2166136261;
-    let mazeChunkPollAcc = 0;
-    let mazeNavRebuildRow = 0;
-    // Maze fixtures feed a fixed set of renderer lights so streaming chunks doesn't
-    // generate a new shader for every combination of visible point and spot lights.
-    const mazeCullableLights = [];
-    const mazePointLights = [];
-    const mazeSpotLights = [];
-    let mazeLightCullDirty = true;
-    let mazeLightCullX = Infinity;
-    let mazeLightCullZ = Infinity;
-
-    function clearMazeGridCache() {
-      mazeGridCache.clear();
-    }
-
-    function getMazeChunkGrid(cx, cz) {
-      const key = `${cx},${cz}`;
-      let grid = mazeGridCache.get(key);
-      if (!grid) {
-        grid = generateMazeChunkGrid(cx, cz);
-        mazeGridCache.set(key, grid);
-      }
-      return grid;
-    }
-
-    function mazeHashSeed(cx, cz, salt = 0) {
-      let h = mazeWorldSeed ^ salt ^ (cx * 73856093) ^ (cz * 19349663) ^ (cx * cz * 83492791);
-      h >>>= 0;
-      return mulberry32(h);
-    }
-
-    function mazeEastPortalRow(cx, cz) {
-      const r = mazeHashSeed(cx, cz, 0x451234)();
-      return (r >>> 0) % MAZE_CELLS;
-    }
-
-    function mazeNorthPortalCol(cx, cz) {
-      const r = mazeHashSeed(cx, cz, 0x89237412)();
-      return (r >>> 0) % MAZE_CELLS;
-    }
-
-    /** Open three adjacent wall segments so chunk seams stay walkable (single-cell gaps often felt “sealed”). */
-    function openVertPortalStrip(vert, ix, baseRow) {
-      for (let d = -1; d <= 1; d++) {
-        const iy = (baseRow + d + MAZE_CELLS) % MAZE_CELLS;
-        vert[ix][iy] = false;
-      }
-    }
-    function openHorizPortalStrip(horiz, baseCol, iy) {
-      for (let d = -1; d <= 1; d++) {
-        const ix = (baseCol + d + MAZE_CELLS) % MAZE_CELLS;
-        horiz[ix][iy] = false;
-      }
-    }
-
-    function mazeCellDegreeOpen(gx, gy, vert, horiz, w, h) {
-      let d = 0;
-      if (!horiz[gx][gy]) d++;
-      if (!horiz[gx][gy + 1]) d++;
-      if (!vert[gx][gy]) d++;
-      if (!vert[gx + 1][gy]) d++;
-      return d;
-    }
-
-    function mazeReachableCount(vert, horiz, w, h) {
-      const seen = Array(h)
-        .fill(0)
-        .map(() => Array(w).fill(false));
-      const sx = Math.floor(w / 2);
-      const sy = Math.floor(h / 2);
-      const q = [[sx, sy]];
-      seen[sy][sx] = true;
-      let qi = 0;
-      let cnt = 0;
-      while (qi < q.length) {
-        const [gx, gy] = q[qi++];
-        cnt++;
-        if (gy > 0 && !horiz[gx][gy] && !seen[gy - 1][gx]) {
-          seen[gy - 1][gx] = true;
-          q.push([gx, gy - 1]);
-        }
-        if (gy < h - 1 && !horiz[gx][gy + 1] && !seen[gy + 1][gx]) {
-          seen[gy + 1][gx] = true;
-          q.push([gx, gy + 1]);
-        }
-        if (gx > 0 && !vert[gx][gy] && !seen[gy][gx - 1]) {
-          seen[gy][gx - 1] = true;
-          q.push([gx - 1, gy]);
-        }
-        if (gx < w - 1 && !vert[gx + 1][gy] && !seen[gy][gx + 1]) {
-          seen[gy][gx + 1] = true;
-          q.push([gx + 1, gy]);
-        }
-      }
-      return cnt;
-    }
-
-    /**
-     * Guarantees every cell is reachable from the chunk centre. Floods from the centre, then
-     * opens one wall on the frontier between the reached and unreached regions and repeats.
-     * Each pass joins at least one new cell, so it always terminates fully connected — the
-     * old version knocked out random walls and hoped, which could leave sealed pockets
-     * (zombies spawning where they can never reach you) and opened far more than needed.
-     */
-    function mazeKnockDownWallsUntilConnected(vert, horiz, w, h, rng) {
-      const seen = new Uint8Array(w * h);
-      const stack = [];
-      const flood = (sx, sy) => {
-        seen[sy * w + sx] = 1;
-        stack.push(sx, sy);
-        while (stack.length) {
-          const gy = stack.pop(), gx = stack.pop();
-          if (gy > 0 && !horiz[gx][gy] && !seen[(gy - 1) * w + gx]) { seen[(gy - 1) * w + gx] = 1; stack.push(gx, gy - 1); }
-          if (gy < h - 1 && !horiz[gx][gy + 1] && !seen[(gy + 1) * w + gx]) { seen[(gy + 1) * w + gx] = 1; stack.push(gx, gy + 1); }
-          if (gx > 0 && !vert[gx][gy] && !seen[gy * w + gx - 1]) { seen[gy * w + gx - 1] = 1; stack.push(gx - 1, gy); }
-          if (gx < w - 1 && !vert[gx + 1][gy] && !seen[gy * w + gx + 1]) { seen[gy * w + gx + 1] = 1; stack.push(gx + 1, gy); }
-        }
-      };
-      flood(Math.floor(w / 2), Math.floor(h / 2));
-      for (let guard = 0; guard < w * h; guard++) {
-        // Walls with a reached cell on one side and an unreached one on the other.
-        const frontier = [];
-        for (let gy = 0; gy < h; gy++) {
-          for (let gx = 0; gx < w; gx++) {
-            if (!seen[gy * w + gx]) continue;
-            if (gx < w - 1 && !seen[gy * w + gx + 1]) frontier.push(0, gx + 1, gy, gx + 1, gy);
-            if (gx > 0 && !seen[gy * w + gx - 1]) frontier.push(0, gx, gy, gx - 1, gy);
-            if (gy < h - 1 && !seen[(gy + 1) * w + gx]) frontier.push(1, gx, gy + 1, gx, gy + 1);
-            if (gy > 0 && !seen[(gy - 1) * w + gx]) frontier.push(1, gx, gy, gx, gy - 1);
-          }
-        }
-        if (!frontier.length) return;
-        const i = ((rng() * (frontier.length / 5)) | 0) * 5;
-        if (frontier[i] === 0) vert[frontier[i + 1]][frontier[i + 2]] = false;
-        else horiz[frontier[i + 1]][frontier[i + 2]] = false;
-        flood(frontier[i + 3], frontier[i + 4]);
-      }
-    }
-
-    function mazeReduceDeadEnds(vert, horiz, w, h, rng) {
-      for (let pass = 0; pass < 72; pass++) {
-        const leaves = [];
-        for (let gy = 0; gy < h; gy++) {
-          for (let gx = 0; gx < w; gx++) {
-            if (mazeCellDegreeOpen(gx, gy, vert, horiz, w, h) === 1) leaves.push({ gx, gy });
-          }
-        }
-        if (!leaves.length) break;
-        const c = leaves[(rng() * leaves.length) | 0];
-        const opts = [];
-        if (horiz[c.gx][c.gy]) opts.push(["h", c.gx, c.gy]);
-        if (horiz[c.gx][c.gy + 1]) opts.push(["h", c.gx, c.gy + 1]);
-        if (vert[c.gx][c.gy]) opts.push(["v", c.gx, c.gy]);
-        if (vert[c.gx + 1][c.gy]) opts.push(["v", c.gx + 1, c.gy]);
-        if (!opts.length) continue;
-        const p = opts[(rng() * opts.length) | 0];
-        if (p[0] === "h") horiz[p[1]][p[2]] = false;
-        else vert[p[1]][p[2]] = false;
-      }
-    }
-
-    /**
-     * Sparse “backrooms” layout: fewer walls, wide/narrow halls, gaps for shooting, forks & long runs.
-     * Not a perfect maze — connectivity + dead-end passes keep FPS flow sane.
-     */
-    function generateMazeChunkGrid(cx, cz) {
-      const rng = mazeHashSeed(cx, cz, 0x10203040);
-      const w = MAZE_CELLS;
-      const h = MAZE_CELLS;
-      const vert = Array(w + 1)
-        .fill(0)
-        .map(() => Array(h).fill(false));
-      const horiz = Array(w)
-        .fill(0)
-        .map(() => Array(h + 1).fill(false));
-
-      const motif = (mazeHashSeed(cx, cz, 0x55aa0f11)() * 4) | 0;
-
-      for (let ix = 1; ix < w; ix++) {
-        if (rng() < 0.38 + (motif & 1) * 0.12) continue;
-        for (let iy = 0; iy < h; iy++) {
-          if (rng() < 0.22) continue;
-          if ((motif === 1 || motif === 3) && (iy & 3) !== 0 && rng() < 0.62) continue;
-          vert[ix][iy] = true;
-        }
-      }
-
-      for (let iy = 1; iy < h; iy++) {
-        if (rng() < 0.38 + ((motif >> 1) & 1) * 0.12) continue;
-        for (let ix = 0; ix < w; ix++) {
-          if (rng() < 0.22) continue;
-          if ((motif === 2 || motif === 3) && (ix & 3) !== 0 && rng() < 0.62) continue;
-          horiz[ix][iy] = true;
-        }
-      }
-
-      const stubs = 4 + ((rng() * 8) | 0);
-      for (let s = 0; s < stubs; s++) {
-        if (rng() < 0.35) continue;
-        const horizSeg = rng() < 0.5;
-        if (horizSeg) {
-          const iy = 1 + ((rng() * (h - 2)) | 0);
-          const i0 = ((rng() * (w - 3)) | 0);
-          const run = 2 + ((rng() * 5) | 0);
-          for (let k = 0; k < run && i0 + k < w; k++) {
-            if (rng() < 0.15) continue;
-            horiz[i0 + k][iy] = true;
-          }
-        } else {
-          const ix = 1 + ((rng() * (w - 2)) | 0);
-          const j0 = ((rng() * (h - 3)) | 0);
-          const run = 2 + ((rng() * 5) | 0);
-          for (let k = 0; k < run && j0 + k < h; k++) {
-            if (rng() < 0.15) continue;
-            vert[ix][j0 + k] = true;
-          }
-        }
-      }
-
-      const ew = mazeEastPortalRow(cx - 1, cz);
-      const ee = mazeEastPortalRow(cx, cz);
-      openVertPortalStrip(vert, 0, ew);
-      openVertPortalStrip(vert, w, ee);
-      const ns = mazeNorthPortalCol(cx, cz - 1);
-      const nn = mazeNorthPortalCol(cx, cz);
-      openHorizPortalStrip(horiz, ns, 0);
-      openHorizPortalStrip(horiz, nn, h);
-
-      mazeKnockDownWallsUntilConnected(vert, horiz, w, h, rng);
-      mazeReduceDeadEnds(vert, horiz, w, h, rng);
-
-      const carveCells = [];
-      for (let gy = 2; gy < h - 2; gy += 4) {
-        for (let gx = 2; gx < w - 2; gx += 4) {
-          if (rng() > 0.48) continue;
-          const deg = mazeCellDegreeOpen(gx, gy, vert, horiz, w, h);
-          const u = rng();
-          const pRoof = 0.275;
-          let kind = u < pRoof ? "roof" : "wall";
-          if (kind === "wall" && rng() < 0.6) continue;
-          if (deg >= 3 && rng() < 0.304) kind = "area";
-          if (kind === "wall" && rng() < 0.096) kind = "area";
-
-          if (kind === "area") {
-            for (let dy = -1; dy <= 1; dy++) {
-              for (let dx = -1; dx <= 1; dx++) {
-                const xi = gx + dx;
-                const yi = gy + dy;
-                if (xi < 0 || xi >= w || yi < 0 || yi >= h) continue;
-                vert[xi][yi] = false;
-                vert[xi + 1][yi] = false;
-                horiz[xi][yi] = false;
-                horiz[xi][yi + 1] = false;
-              }
-            }
-            carveCells.push({ gx, gy, kind: "area" });
-          } else {
-            carveCells.push({ gx, gy, kind });
-          }
-        }
-      }
-
-      mazeKnockDownWallsUntilConnected(vert, horiz, w, h, rng);
-      mazeReduceDeadEnds(vert, horiz, w, h, rng);
-
-      return { vert, horiz, lightsPlan: carveCells };
-    }
-
-    /** XZ circle vs axis-aligned rectangle overlap (for procedural maze spawn without mesh). */
-    function circleXZIntersectsRect(cx, cz, r, minX, maxX, minZ, maxZ) {
-      const px = THREE.MathUtils.clamp(cx, minX, maxX);
-      const pz = THREE.MathUtils.clamp(cz, minZ, maxZ);
-      const dx = cx - px;
-      const dz = cz - pz;
-      return dx * dx + dz * dz <= r * r + 1e-8;
-    }
-
-    /** True if a circle in XZ hits any wall segment (matches pushWall AABBs). */
-    function arenaCircleHitsMazeGrid(worldX, worldZ, radius, chunkCx, chunkCz) {
-      const { vert, horiz } = getMazeChunkGrid(chunkCx, chunkCz);
-      const ox = chunkCx * MAZE_CHUNK_WORLD;
-      const oz = chunkCz * MAZE_CHUNK_WORLD;
-      const cw = MAZE_CELL_SIZE;
-      const w = MAZE_CELLS;
-      const h = MAZE_CELLS;
-      const t = MAZE_WALL_THICK;
-      const hz = cw + 0.02;
-      const hx = cw + 0.02;
-      const lx = worldX - ox;
-      const lz = worldZ - oz;
-      const ixMin = Math.max(0, Math.floor((lx - radius - hx) / cw));
-      const ixMax = Math.min(w, Math.ceil((lx + radius + hx) / cw));
-      const iyMin = Math.max(0, Math.floor((lz - radius - hz) / cw));
-      const iyMax = Math.min(h, Math.ceil((lz + radius + hz) / cw));
-      for (let ix = ixMin; ix <= ixMax; ix++) {
-        for (let iy = iyMin; iy < iyMax; iy++) {
-          if (!vert[ix][iy]) continue;
-          const wx = ox + ix * cw;
-          const wz = oz + (iy + 0.5) * cw;
-          const minX = wx - t * 0.5;
-          const maxX = wx + t * 0.5;
-          const minZ = wz - hz * 0.5;
-          const maxZ = wz + hz * 0.5;
-          if (circleXZIntersectsRect(worldX, worldZ, radius, minX, maxX, minZ, maxZ)) return true;
-        }
-      }
-      for (let ix = ixMin; ix < ixMax; ix++) {
-        for (let iy = iyMin; iy <= iyMax; iy++) {
-          if (!horiz[ix][iy]) continue;
-          const wx = ox + (ix + 0.5) * cw;
-          const wz = oz + iy * cw;
-          const minX = wx - hx * 0.5;
-          const maxX = wx + hx * 0.5;
-          const minZ = wz - t * 0.5;
-          const maxZ = wz + t * 0.5;
-          if (circleXZIntersectsRect(worldX, worldZ, radius, minX, maxX, minZ, maxZ)) return true;
-        }
-      }
-      return false;
-    }
-
-    /** Spawn / respawn: valid even when maze chunks are not built yet (no wall meshes). */
-    function arenaXZClearForSpawn(x, z, radius = 0.5) {
-      const pcx = Math.floor(x / MAZE_CHUNK_WORLD);
-      const pcz = Math.floor(z / MAZE_CHUNK_WORLD);
-      for (let dz = -1; dz <= 1; dz++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          if (arenaCircleHitsMazeGrid(x, z, radius, pcx + dx, pcz + dz)) return false;
-        }
-      }
-      return true;
-    }
-
-    function createMazeAreaLightFixture(px, ceilingY, pz) {
-      const fixture = new THREE.Group();
-      const housing = new THREE.MeshStandardMaterial({ color: 0x323a40, roughness: .72, metalness: .26 });
-      const diffuser = new THREE.MeshStandardMaterial({
-        color: 0x79848b, roughness: .92, emissive: 0xb4c6d2, emissiveIntensity: .54,
-      });
-      addMeshPart(fixture, new THREE.BoxGeometry(1.53, .11, .61), housing, 0, -.055, 0);
-      for (const z of [-.145, .145]) {
-        addMeshPart(fixture, new THREE.BoxGeometry(1.34, .022, .165), diffuser, 0, -.107, z);
-      }
-      fixture.position.set(px, ceilingY - .015, pz);
-      return fixture;
-    }
-
-    function createMazeWallSconce() {
-      const fixture = new THREE.Group();
-      fixture.name = "Maze wall sconce";
-      const shellParts = [];
-      function shellPart(geometry, x, y, z, color) {
-        geometry.translate(x, y, z);
-        const tint = new THREE.Color(color);
-        const colors = new Float32Array(geometry.attributes.position.count * 3);
-        for (let i = 0; i < colors.length; i += 3) tint.toArray(colors, i);
-        geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-        shellParts.push(geometry);
-      }
-      // The backplate sits flush with the wall. Side rails and the hood recess the lens.
-      shellPart(new THREE.BoxGeometry(.246, .51, .027), 0, 0, .014, 0x41474a);
-      shellPart(new THREE.BoxGeometry(.19, .432, .084), 0, 0, .066, 0x2b3031);
-      shellPart(new THREE.BoxGeometry(.216, .057, .14), 0, .195, .078, 0x414648);
-      shellPart(new THREE.BoxGeometry(.186, .040, .114), 0, -.19, .072, 0x353937);
-      for (const x of [-.079, .079]) {
-        shellPart(new THREE.BoxGeometry(.025, .32, .043), x, -.008, .119, 0x434949);
-      }
-      for (const y of [-.061, .044]) {
-        shellPart(new THREE.BoxGeometry(.14, .013, .026), 0, y, .126, 0x383d3c);
-      }
-      for (const y of [-.234, .234]) {
-        shellPart(new THREE.CylinderGeometry(.013, .013, .006, 8).rotateX(Math.PI / 2), 0, y, .031, 0x696d6c);
-      }
-      const shell = new THREE.Mesh(mergeGeometries(shellParts), new THREE.MeshStandardMaterial({
-        vertexColors: true, roughness: .78, metalness: .31,
-        // Light reflected onto the lip and cage by the recessed diffuser.
-        emissive: 0x5e574b, emissiveIntensity: .13,
-      }));
-      fixture.add(shell);
-      for (const geometry of shellParts) geometry.dispose();
-      addMeshPart(fixture, new THREE.BoxGeometry(.124, .294, .013), new THREE.MeshStandardMaterial({
-        color: 0x827c6f, roughness: .84, emissive: 0xd8bd91, emissiveIntensity: .21,
-      }), 0, -.01, .113);
-      return fixture;
-    }
-
+    let mazeStage = null, mazeJournal = null;
+    const _mazeEyes = [], _mazeMark = new THREE.Vector3();
+    const getMazeJournal = () => mazeJournal ||= createMazeJournal();
     // Arena-only realistic floor/ceiling concrete (normal + roughness mapped). Lazily built so it
     // picks up the final max anisotropy; materials are cached and flagged _cachedShared.
     let _arenaRealism = null;
@@ -5680,429 +5290,50 @@
       if (!_arenaRealism) _arenaRealism = createArenaRealism(THREE, { anisotropy: getMaxTextureAnisotropy });
       return _arenaRealism;
     }
-    function buildMazeChunk(cx, cz) {
-      const key = `${cx},${cz}`;
-      if (mazeChunks.has(key)) return;
-
-      const ox = cx * MAZE_CHUNK_WORLD;
-      const oz = cz * MAZE_CHUNK_WORLD;
-      const cw = MAZE_CELL_SIZE;
-      const { vert, horiz, lightsPlan } = getMazeChunkGrid(cx, cz);
-      const w = MAZE_CELLS;
-      const h = MAZE_CELLS;
-
-      const chunkMeshes = [];
+    function getMazeStage() {
       const slabRepeat = Math.round(MAZE_CHUNK_WORLD / FLOOR_CEILING_METERS_PER_REPEAT);
-
-      // Arena floor: normal + roughness mapped sealed concrete (grime, cracks, damp patches).
-      // Kept out of _texturedMeshes so the shared swap can't overwrite it; the generic
-      // applyTextureDetail() pass still degrades it when "Texture detail" is off.
-      const floorPl = new THREE.Mesh(
-        new THREE.PlaneGeometry(MAZE_CHUNK_WORLD, MAZE_CHUNK_WORLD),
-        getArenaRealism().floorMaterial(slabRepeat)
-      );
-      floorPl.rotation.x = -Math.PI / 2;
-      floorPl.position.set(ox + MAZE_CHUNK_WORLD / 2, 0, oz + MAZE_CHUNK_WORLD / 2);
-      floorPl.receiveShadow = true;
-      scene.add(floorPl);
-      chunkMeshes.push(floorPl);
-
-      // v93: ceiling plane now spans the full chunk (no 0.02 inset). Previously each chunk
-      // had a 0.04u gap to its neighbor, letting the sky show through arena (zombie map).
-      // Arena ceiling: cast-concrete panels with form-board seams, leak stains and rust bleed.
-      const ceilPl = new THREE.Mesh(
-        new THREE.PlaneGeometry(MAZE_CHUNK_WORLD, MAZE_CHUNK_WORLD),
-        getArenaRealism().ceilingMaterial(slabRepeat)
-      );
-      ceilPl.rotation.x = Math.PI / 2;
-      ceilPl.position.set(ox + MAZE_CHUNK_WORLD / 2, MAZE_WALL_H, oz + MAZE_CHUNK_WORLD / 2);
-      ceilPl.receiveShadow = true;
-      scene.add(ceilPl);
-      chunkMeshes.push(ceilPl);
-
-      // All maze walls share one box material (repeat 1,1) and are merged into a single
-      // BufferGeometry per chunk → 1 draw call (main + shadow) instead of ~76 walls ×
-      // 6 per-face material groups each. Collision boxes stay per wall in wallBoxes
-      // (and ch.wallBoxes for O(1) unload).
-      const wallGeos = [];
-      const chunkWallBoxes = [];
-      const pushWall = (mw, mh, md, px, py, pz) => {
-        const g = new THREE.BoxGeometry(mw, mh, md);
-        const scale = WALL_TEXTURE_METERS_PER_REPEAT;
-        const sideUv = (width, start) => ({ ...wallFaceUvs(width, mh), ox: start / scale });
-        bakeWallUvs(g, [
-          sideUv(md, -pz - md / 2), sideUv(md, pz - md / 2),
-          wallFaceUvs(mw, md), wallFaceUvs(mw, md),
-          sideUv(mw, px - mw / 2), sideUv(mw, -px - mw / 2),
-        ]);
-        g.translate(px, py, pz);
-        wallGeos.push(g);
-        chunkWallBoxes.push(
-          new THREE.Box3(
-            new THREE.Vector3(px - mw / 2, py - mh / 2, pz - md / 2),
-            new THREE.Vector3(px + mw / 2, py + mh / 2, pz + md / 2)
-          )
-        );
-      };
-
-      for (let ix = 0; ix <= w; ix++) {
-        for (let iy = 0; iy < h; iy++) {
-          if (!vert[ix][iy]) continue;
-          const wx = ox + ix * cw;
-          const wz = oz + (iy + 0.5) * cw;
-          pushWall(MAZE_WALL_THICK, MAZE_WALL_H, cw + 0.02, wx, MAZE_WALL_H / 2, wz);
-        }
-      }
-
-      for (let ix = 0; ix < w; ix++) {
-        for (let iy = 0; iy <= h; iy++) {
-          if (!horiz[ix][iy]) continue;
-          const wx = ox + (ix + 0.5) * cw;
-          const wz = oz + iy * cw;
-          pushWall(cw + 0.02, MAZE_WALL_H, MAZE_WALL_THICK, wx, MAZE_WALL_H / 2, wz);
-        }
-      }
-
-      if (wallGeos.length) {
-        const mergedGeo = mergeBufferGeometries(wallGeos);
-        const wallMesh = new THREE.Mesh(mergedGeo, getWallMaterialCached(1, 1, 0x8b9298, "mazeWall"));
-        wallMesh.castShadow = true;
-        wallMesh.receiveShadow = true;
-        wallMesh.userData.mazeChunkKey = key;
-        scene.add(wallMesh);
-        chunkMeshes.push(wallMesh);
-        wallMeshes.push(wallMesh);
-        _texturedMeshes.push({ mesh: wallMesh, rx: 1, ry: 1, tint: 0x8b9298, surface: "mazeWall" });
-        for (const box of chunkWallBoxes) wallBoxes.push(box);
-        mazeWallBoxBuckets.set(key, chunkWallBoxes);
-      }
-
-      const wxMid = (gx, gy) => ox + (gx + 0.5) * cw;
-      const wzMid = (gx, gy) => oz + (gy + 0.5) * cw;
-
-      for (const plan of lightsPlan) {
-        const { gx, gy, kind } = plan;
-        const px = wxMid(gx, gy);
-        const pz = wzMid(gx, gy);
-
-        if (kind === "roof") {
-          const L = createPhysicalPointLight(0xdbe9ff, 70, 15, 2);
-          // Recess the emitter above the ceiling so a jumping player cannot enter its hot core.
-          L.position.set(px, MAZE_WALL_H + 1.12, pz);
-          L.castShadow = false;
-          registerMazeCullLight(L, key);
-
-          const bulb = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.14, 0.18, 0.12, 8),
-            new THREE.MeshStandardMaterial({
-              color: 0x85949f,
-              emissive: 0xbccbd7,
-              emissiveIntensity: 0.58,
-              roughness: 0.35,
-              metalness: 0.2,
-            })
-          );
-          bulb.position.set(px, MAZE_CEILING_LIGHT_Y, pz);
-          bulb.castShadow = false;
-          scene.add(bulb);
-          chunkMeshes.push(bulb);
-        } else if (kind === "wall") {
-          // Mount the sconce on a wall that actually exists. It used to pick a face at
-          // random and sit 1.5u in from the cell edge, so most sconces hung in mid-air.
-          const edge = Math.floor(mazeHashSeed(cx, cz, gx * 9973 + gy * 7919)() * 4);
-          const hasWall = [horiz[gx][gy], vert[gx + 1][gy], horiz[gx][gy + 1], vert[gx][gy]];
-          let face = -1;
-          for (let k = 0; k < 4; k++) {
-            const f = (edge + k) % 4;
-            if (hasWall[f]) { face = f; break; }
+      return mazeStage ||= createMazeStage(THREE, {
+        scene, wallMeshes, hemi, waterBodies: pvpWaterMirrors, wallMeters: WALL_TEXTURE_METERS_PER_REPEAT, anisotropy: getMaxTextureAnisotropy,
+        pointLights: FAIR_PRESENTATION.pointLights, spotLights: FAIR_PRESENTATION.spotLights,
+        wallMaterial: () => getWallMaterialCached(1, 1, 0x8b9298, "mazeWall"),
+        floorMaterial: () => getArenaRealism().floorMaterial(slabRepeat),
+        ceilingMaterial: () => getArenaRealism().ceilingMaterial(slabRepeat),
+        // The wall photo arrives late and can be switched off: the texture pass swaps the walls' material.
+        onWall(mesh, added) {
+          if (added) _texturedMeshes.push({ mesh, rx: 1, ry: 1, tint: 0x8b9298, surface: "mazeWall" });
+          else { const i = _texturedMeshes.findIndex((e) => e.mesh === mesh); if (i >= 0) _texturedMeshes.splice(i, 1); }
+        },
+        linearFog: () => fogDisplayLook,
+        visited: (marks) => getMazeJournal().visited(marks),
+        // Rooms change behind the players' backs (maze-shift.js). In co-op the host's game decides, for everyone.
+        leads: () => !MULTIPLAYER || ZOMBIE_AUTHORITY,
+        others() {
+          _mazeEyes.length = 0;
+          if (MULTIPLAYER) for (const rp of remotePlayers.values()) if (rp.group.visible) _mazeEyes.push({ x: rp.group.position.x, y: rp.group.position.y + 1.6, z: rp.group.position.z });
+          return _mazeEyes;
+        },
+        roomChanged(inside) {
+          for (let i = bulletMarks.length - 1; i >= 0; i--) {
+            const mark = bulletMarks[i], p = mark.getWorldPosition(_mazeMark); if (!inside(p.x, p.z)) continue;
+            mark.parent?.remove(mark); mark.geometry.dispose(); mark.material.dispose(); bulletMarks.splice(i, 1);
           }
-          if (face < 0) continue;
-          const inset = MAZE_WALL_THICK / 2;
-          let lx = px;
-          let lz = pz;
-          let yaw = 0;
-          if (face === 0) {
-            lz = oz + gy * cw + inset;
-            yaw = 0;
-          } else if (face === 1) {
-            lx = ox + (gx + 1) * cw - inset;
-            yaw = -Math.PI / 2;
-          } else if (face === 2) {
-            lz = oz + (gy + 1) * cw - inset;
-            yaw = Math.PI;
-          } else {
-            lx = ox + gx * cw + inset;
-            yaw = Math.PI / 2;
-          }
-
-          const sconce = createMazeWallSconce();
-          sconce.position.set(lx, 2.05, lz);
-          sconce.rotation.y = yaw;
-          scene.add(sconce);
-          chunkMeshes.push(sconce);
-
-          const spot = createPhysicalSpotLight(0xead8bf, 9.5, 6, .67, .82, 1);
-          sconce.localToWorld(spot.position.set(0, -.228, .164));
-          sconce.localToWorld(spot.target.position.set(0, -1.90, .24));
-          registerMazeCullLight(spot, key);
-        } else if (kind === "area") {
-          // The recessed troffer uses one downward source. Its former point fill
-          // illuminated the visible ceiling and diffuser from a very short distance.
-          const wideDown = createPhysicalSpotLight(0xe3ecf7, 168, 19, 1.01, .67, 2);
-          wideDown.position.set(px, MAZE_WALL_H + 1.35, pz);
-          wideDown.target.position.set(px, 0.12, pz);
-          wideDown.castShadow = false;
-          registerMazeCullLight(wideDown, key);
-
-          const fixture = createMazeAreaLightFixture(px, MAZE_CEILING_LIGHT_Y, pz);
-          fixture.traverse((o) => { if (o.isMesh) o.castShadow = false; });
-          scene.add(fixture);
-          chunkMeshes.push(fixture);
-        }
-      }
-
-      for (const mesh of chunkMeshes) getMazeLightOcc().patchTree(mesh);
-      mazeChunks.set(key, { meshes: chunkMeshes, wallBoxes: chunkWallBoxes });
-      invalidateArenaNavGrid();
+        },
+        // A balloon bursts: scraps of it, and a crack that carries down the passage.
+        burst(x, y, z, color) { spawnBurstFx(x, y, z, { color, count: 7, speed: 3.4, size: .09, life: .4, up: .5, opacity: .9 }); },
+        pop(x, y, z) {
+          const near = 1 / (1 + Math.hypot(x - camera.position.x, y - camera.position.y, z - camera.position.z) * .16);
+          playNoiseSweep({ dur: .085, from: 5200, to: 900, gain: .5 * near, q: .5 });
+          playSubThump({ from: 420, to: 120, dur: .06, gain: .35 * near });
+        },
+        splash(x, y, z, power) {
+          if (power < .3) return;
+          spawnBurstFx(x, y + .04, z, { color: 0x9fb0b4, count: Math.min(7, 2 + Math.round(power * 4)), speed: 1.1 + power * 1.3, size: .16 + power * .1, life: .42, up: 1.5, opacity: .34 });
+        },
+      });
     }
+    /** The maze being played, or null on every other map. */
+    function mazeOn() { return CURRENT_MAP === "arena" && mazeStage?.on ? mazeStage : null; }
 
-    // Maze walls block the lamps' light (js/maze-light-occlusion.js): the lamps have no shadow maps, and their
-    // light used to reach the floor on the far side of a wall.
-    let mazeLightOcc = null, mazeLightPatchAt = 0;
-    function getMazeLightOcc() {
-      if (!mazeLightOcc) mazeLightOcc = createMazeLightOcclusion(THREE, { cellSize: MAZE_CELL_SIZE, cellsPerChunk: MAZE_CELLS, grid: getMazeChunkGrid });
-      return mazeLightOcc;
-    }
-    function updateMazeLightOcclusion() {
-      const occ = getMazeLightOcc();
-      occ.update(camera.position.x, camera.position.z, mazeWorldSeed);
-      // Wall materials are swapped when the wall texture loads or the detail setting changes: keep them patched.
-      const now = performance.now();
-      if (now - mazeLightPatchAt < 500) return;
-      mazeLightPatchAt = now;
-      for (const ch of mazeChunks.values()) for (const mesh of ch.meshes) occ.patchTree(mesh);
-    }
-
-    function registerMazeCullLight(light, chunkKey) {
-      light.userData.mazeCullKey = chunkKey;
-      mazeCullableLights.push(light);
-      mazeLightCullDirty = true;
-    }
-
-    function pruneMazeCullLightsForChunk(chunkKey) {
-      for (let i = mazeCullableLights.length - 1; i >= 0; i--) {
-        if (mazeCullableLights[i].userData.mazeCullKey === chunkKey) mazeCullableLights.splice(i, 1);
-      }
-      mazeLightCullDirty = true;
-    }
-
-    function cullMazeLightsNearCamera() {
-      updateMazeLightOcclusion();
-      const { x, y, z } = camera.position;
-      if (!mazeLightCullDirty && (x - mazeLightCullX) ** 2 + (z - mazeLightCullZ) ** 2 < 4) return;
-
-      const points = [], spots = [];
-      for (const light of mazeCullableLights) {
-        const p = light.position;
-        const distance = (p.x - x) ** 2 + (p.z - z) ** 2 + (p.y - y) ** 2 * 0.45;
-        (light.isSpotLight ? spots : points).push({ light, distance });
-      }
-
-      function updateLights(pool, sources, count, spot) {
-        sources.sort((a, b) => a.distance - b.distance);
-        while (pool.length < count) {
-          const light = spot ? new THREE.SpotLight(0xffffff, 0) : new THREE.PointLight(0xffffff, 0);
-          scene.add(light);
-          if (spot) scene.add(light.target);
-          pool.push(light);
-        }
-        for (const [index, light] of pool.entries()) {
-          const source = sources[index]?.light;
-          light.intensity = source?.intensity ?? 0;
-          if (!source) continue;
-          light.position.copy(source.position);
-          light.color.copy(source.color);
-          light.distance = source.distance;
-          light.decay = source.decay;
-          if (spot) {
-            light.target.position.copy(source.target.position);
-            light.angle = source.angle;
-            light.penumbra = source.penumbra;
-          }
-        }
-      }
-
-      updateLights(mazePointLights, points, FAIR_PRESENTATION.pointLights, false);
-      updateLights(mazeSpotLights, spots, FAIR_PRESENTATION.spotLights, true);
-      mazeLightCullDirty = false;
-      mazeLightCullX = x;
-      mazeLightCullZ = z;
-    }
-
-    function unloadMazeChunk(cx, cz) {
-      const key = `${cx},${cz}`;
-      const ch = mazeChunks.get(key);
-      if (!ch) return;
-      pruneMazeCullLightsForChunk(key);
-      mazeWallBoxBuckets.delete(key);
-      if (ch.wallBoxes) {
-        for (const box of ch.wallBoxes) {
-          const bi = wallBoxes.indexOf(box);
-          if (bi >= 0) wallBoxes.splice(bi, 1);
-        }
-      }
-      for (const mesh of ch.meshes) {
-        scene.remove(mesh);
-        const wi = wallMeshes.indexOf(mesh);
-        if (wi >= 0) wallMeshes.splice(wi, 1);
-        const ti = _texturedMeshes.findIndex((e) => e.mesh === mesh);
-        if (ti >= 0) _texturedMeshes.splice(ti, 1);
-        mesh.traverse((o) => {
-          if (o.geometry) o.geometry.dispose();
-          const mat = o.material;
-          if (mat) {
-            const mats = Array.isArray(mat) ? mat : [mat];
-            for (const m of mats) {
-              // Shared cached materials/textures live for the whole session — only
-              // dispose per-chunk unique materials (light fixtures, etc.).
-              if (!m.userData || !m.userData._cachedShared) {
-                if (m.map) m.map.dispose();
-                m.dispose();
-              }
-            }
-          }
-        });
-      }
-      mazeChunks.delete(key);
-      invalidateArenaNavGrid();
-    }
-
-    function clearAllMazeChunks() {
-      for (const light of [...mazePointLights, ...mazeSpotLights]) {
-        scene.remove(light);
-        if (light.target) scene.remove(light.target);
-        light.dispose();
-      }
-      mazePointLights.length = 0;
-      mazeSpotLights.length = 0;
-      mazeCullableLights.length = 0;
-      mazeLightCullDirty = true;
-      mazeLightCullX = Infinity;
-      mazeLightCullZ = Infinity;
-      clearMazeGridCache();
-      for (const k of [...mazeChunks.keys()]) {
-        const [sx, sz] = k.split(",").map(Number);
-        unloadMazeChunk(sx, sz);
-      }
-      mazeChunks.clear();
-    }
-
-    function updateInfiniteMaze(dt) {
-      if (CURRENT_MAP !== "arena") return;
-      mazeChunkPollAcc += dt;
-      if (mazeChunkPollAcc < 0.18) return;
-      mazeChunkPollAcc = 0;
-
-      const pcx = Math.floor(player.position.x / MAZE_CHUNK_WORLD);
-      const pcz = Math.floor(player.position.z / MAZE_CHUNK_WORLD);
-      const R = 2;
-
-      for (const key of [...mazeChunks.keys()]) {
-        const [cx, cz] = key.split(",").map(Number);
-        if (Math.abs(cx - pcx) > R + 1 || Math.abs(cz - pcz) > R + 1) {
-          unloadMazeChunk(cx, cz);
-        }
-      }
-
-      rebuildMazeNavGrid(pcx, pcz);
-    }
-
-    let mazeNavAnchorCx = null;
-    let mazeNavAnchorCz = null;
-
-    function markNavRectBlocked(minX, maxX, minZ, maxZ) {
-      const c0 = Math.max(0, Math.floor((minX - navMinX) / NAV_CELL));
-      const c1 = Math.min(navCols - 1, Math.floor((maxX - navMinX) / NAV_CELL));
-      const r0 = Math.max(0, Math.floor((minZ - navMinZ) / NAV_CELL));
-      const r1 = Math.min(navRows - 1, Math.floor((maxZ - navMinZ) / NAV_CELL));
-      for (let r = r0; r <= r1; r++) {
-        const rowOff = r * navCols;
-        for (let c = c0; c <= c1; c++) navGrid[rowOff + c] = 1;
-      }
-    }
-
-    function stampChunkWallsIntoNavGrid(chunkCx, chunkCz) {
-      const { vert, horiz } = getMazeChunkGrid(chunkCx, chunkCz);
-      const ox = chunkCx * MAZE_CHUNK_WORLD;
-      const oz = chunkCz * MAZE_CHUNK_WORLD;
-      const cw = MAZE_CELL_SIZE;
-      const w = MAZE_CELLS;
-      const h = MAZE_CELLS;
-      const t = MAZE_WALL_THICK;
-      const hz = cw + 0.02;
-      const hx = cw + 0.02;
-      const inf = NAV_RADIUS * 0.45 + t * 0.35;
-      for (let ix = 0; ix <= w; ix++) {
-        for (let iy = 0; iy < h; iy++) {
-          if (!vert[ix][iy]) continue;
-          const wx = ox + ix * cw;
-          const wz = oz + (iy + 0.5) * cw;
-          markNavRectBlocked(
-            wx - t * 0.5 - inf,
-            wx + t * 0.5 + inf,
-            wz - hz * 0.5 - inf,
-            wz + hz * 0.5 + inf
-          );
-        }
-      }
-      for (let ix = 0; ix < w; ix++) {
-        for (let iy = 0; iy <= h; iy++) {
-          if (!horiz[ix][iy]) continue;
-          const wx = ox + (ix + 0.5) * cw;
-          const wz = oz + iy * cw;
-          markNavRectBlocked(
-            wx - hx * 0.5 - inf,
-            wx + hx * 0.5 + inf,
-            wz - t * 0.5 - inf,
-            wz + t * 0.5 + inf
-          );
-        }
-      }
-    }
-
-    /** Nav matches loaded maze chunks only — avoids invisible walls in unbuilt chunks. */
-    function rebuildMazeNavGrid(pcx, pcz) {
-      if (CURRENT_MAP !== "arena") return;
-      if (mazeNavAnchorCx === pcx && mazeNavAnchorCz === pcz && navGrid) return;
-      mazeNavAnchorCx = pcx;
-      mazeNavAnchorCz = pcz;
-      const padChunks = 4;
-      navMinX = (pcx - padChunks) * MAZE_CHUNK_WORLD;
-      navMinZ = (pcz - padChunks) * MAZE_CHUNK_WORLD;
-      const span = padChunks * 2 * MAZE_CHUNK_WORLD + MAZE_CHUNK_WORLD;
-      navCols = Math.ceil(span / NAV_CELL);
-      navRows = Math.ceil(span / NAV_CELL);
-      navGrid = new Uint8Array(navCols * navRows);
-      const total = navCols * navRows;
-      flowDirX = new Float32Array(total);
-      flowDirZ = new Float32Array(total);
-      flowPlayerC = -1;
-      flowPlayerR = -1;
-      navGrid.fill(0);
-      for (const key of mazeChunks.keys()) {
-        const [cx, cz] = key.split(",").map(Number);
-        if (Math.abs(cx - pcx) > padChunks || Math.abs(cz - pcz) > padChunks) continue;
-        stampChunkWallsIntoNavGrid(cx, cz);
-      }
-      mazeNavRebuildRow = navRows;
-    }
-
-    function invalidateArenaNavGrid() {
-      mazeNavAnchorCx = null;
-      mazeNavAnchorCz = null;
-      flowPlayerC = -1;
-      flowPlayerR = -1;
-    }
 
     const pvpMapLights = [];
     // Keep the shader light count safe on low-end WebGL devices. Apply the same cap
@@ -6137,7 +5368,7 @@
       // Boss Fight uses arena lighting and does not enable the player flashlight.
       flashlight.castShadow = !isBossArenaMap(CURRENT_MAP);
       ensureTorchShadowMap();
-      clearAllMazeChunks();
+      mazeStage?.clear();
       clearPvpMapLights();
       clearGauntletProps();
       if (combatScenery) {
@@ -6203,52 +5434,14 @@
         mazeWorldSeed =
           (Math.imul(1103515245, (performance.now() ^ (Math.random() * 0x7fffffff)) | 0) + 12345) >>> 0;
       }
-      mazeChunkPollAcc = 0;
-      mazeNavAnchorCx = null;
-      mazeNavAnchorCz = null;
-      mazeNavRebuildRow = 0;
-      clearMazeGridCache();
       const reflectedLight = new THREE.AmbientLight(0xa9b6c8, .42);
       scene.add(reflectedLight);
       pvpMapLights.push(reflectedLight);
-      buildMazeChunk(0, 0);
+      const maze = getMazeStage();
+      maze.begin(mazeWorldSeed, MULTIPLAYER && ARENA_COOP ? SHARED_LORE : getMazeJournal().lore());
+      groundField = { heightAt: maze.world.heightAt };
     }
 
-    function processOneMazeChunkBuild() {
-      if (CURRENT_MAP !== "arena" || !started) return;
-      // Skip every other frame to halve the per-frame cost of scanning the
-      // chunk grid (5x5 = 25 cells per call, even when most are already built).
-      if ((performance.now() * 1000 | 0) & 1) return;
-      const pcx = Math.floor(player.position.x / MAZE_CHUNK_WORLD);
-      const pcz = Math.floor(player.position.z / MAZE_CHUNK_WORLD);
-      const R = 1; // tighter search radius (3x3 instead of 5x5) — fewer cells scanned per call
-      let built = 0;
-      const buildBudget = 1;
-      while (built < buildBudget) {
-        let pickCx = null;
-        let pickCz = null;
-        let bestPri = Infinity;
-        for (let dz = -R; dz <= R; dz++) {
-          for (let dx = -R; dx <= R; dx++) {
-            const cx = pcx + dx;
-            const cz = pcz + dz;
-            const key = `${cx},${cz}`;
-            if (mazeChunks.has(key)) continue;
-            const pri = dx * dx + dz * dz;
-            if (pri < bestPri) {
-              bestPri = pri;
-              pickCx = cx;
-              pickCz = cz;
-            }
-          }
-        }
-        if (pickCx === null) break;
-        buildMazeChunk(pickCx, pickCz);
-        built++;
-      }
-    }
-
-    /** ── Themed PVP maps (js/pvp-maps.js) ─────────────────────────────────────────────── */
     let pvpWorld = null, pvpMapRoot = null;
     /** Planar water reflections of the current PVP map (each has a render(renderer, scene, camera)). */
     const pvpWaterMirrors = [];
@@ -8783,7 +7976,8 @@
     };
 
     const ZOMBIE_POPULATION_MULTIPLIER = 2;
-    const ZOMBIE_COUNT = 18 * ZOMBIE_POPULATION_MULTIPLIER;
+    /** Bodies the Zombie Arena has to hand. How many of them are up at once is `arenaPace`'s business. */
+    const ZOMBIE_COUNT = 16;
     // Hell boss co-op syncs the complete enemy roster several times a second.
     // Keep the lifetime summon roster bounded even when a large hit crosses
     // multiple health thresholds at once.
@@ -8794,6 +7988,8 @@
     const ZOMBIE_SPAWN_PLAYER_CLEAR_SCALE = 0.4;
     const SPAWN_MIN_DIST_BASE = 18 * ZOMBIE_SPAWN_PLAYER_CLEAR_SCALE;
     const SPAWN_MIN_DIST_FLOOR = 4 * ZOMBIE_SPAWN_PLAYER_CLEAR_SCALE;
+    /** In the maze they come from further off, and never where you can see it happen. */
+    const ARENA_SPAWN_DIST = 24, ARENA_SPAWN_FLOOR = 15;
 
     function hashRoomSeed(str) {
       let h = 2166136261 >>> 0;
@@ -8890,21 +8086,22 @@
         return { x: 20, z: -20, usedDist: 0 };
       }
       if (isArenaLikeMap(CURRENT_MAP)) {
-        const players = getAllPlayerPositions();
+        const players = getAllPlayerPositions(), eye = player.position, floorDist = Math.min(minDist, ARENA_SPAWN_FLOOR);
         let dist = minDist;
         const px = player.position.x;
         const pz = player.position.z;
         for (let attempt = 0; attempt < 90; attempt++) {
           if (attempt > 0 && attempt % 22 === 0) {
-            dist = Math.max(SPAWN_MIN_DIST_FLOOR, dist * 0.62);
+            dist = Math.max(floorDist, dist * 0.82);
           }
           const ang = nextSpawnAngle(Math.random);
-          const rad = dist + Math.random() * (MAZE_CHUNK_WORLD * 0.9) * spawnBandScale(Math.random);
+          const rad = dist + Math.random() * (MAZE_CHUNK_WORLD * 0.55) * spawnBandScale(Math.random);
           const x = px + Math.cos(ang) * rad;
           const z = pz + Math.sin(ang) * rad;
-          if (!arenaXZClearForSpawn(x, z, 0.5)) continue;
-          // First two thirds of the attempts insist on spawning out of sight.
-          if (attempt < 60 && inPlayerViewCone(x, z)) continue;
+          const place = mazeStage.spot(x, z);
+          if (!place) continue;
+          // Nothing appears where there is a clear line from the eye to it. If there is nowhere else, behind the back will do.
+          if ((attempt < 60 || inPlayerViewCone(x, z, 1.1)) && !mazeStage.world.blocked(eye.x, eye.y, eye.z, place.x, place.y + 1.2, place.z, .1)) continue;
           let tooClose = false;
           for (const p of players) {
             const dx = x - p.x;
@@ -8915,16 +8112,11 @@
             }
           }
           if (tooClose) continue;
-          return { x, z, usedDist: dist };
+          return { ...place, usedDist: dist };
         }
-        // Nothing passed. Do not force a spot that may be inside a wall; usedDist 0 tells
-        // callers the placement failed, and the leash simply retries next frame.
-        for (let a = 0; a < 16; a++) {
-          const ang = (a / 16) * Math.PI * 2;
-          const x = px + Math.cos(ang) * 14, z = pz + Math.sin(ang) * 14;
-          if (arenaXZClearForSpawn(x, z, 0.5)) return { x, z, usedDist: SPAWN_MIN_DIST_FLOOR };
-        }
-        return { x: px + 14, z: pz, usedDist: 0 };
+        // Nothing passed. usedDist 0 tells callers the placement failed: they try again later.
+        const near = mazeStage.world.startPlace(Math.floor(px / MAZE_CHUNK_WORLD), Math.floor(pz / MAZE_CHUNK_WORLD));
+        return { ...near, usedDist: 0 };
       }
 
       const S = pvpMaps.MAPS[CURRENT_MAP] ? pvpMaps.MAPS[CURRENT_MAP].half - 2 : isPvpCrossfireMap(CURRENT_MAP) ? 43 : 40;
@@ -9140,9 +8332,9 @@
         damageBody: 8,
         damageLegs: 5,
         color: 0xffe08a,
-        // Single-stack 9 mm service pistol: 8 in the magazine, one more in the chamber.
+        // Single-stack 9 mm service pistol.
         magSize: 8,
-        ammo: 9,
+        ammo: 8,
         chamber: true,
         reloadTime: 1550,
         reloadEmpty: 1850,
@@ -9171,7 +8363,7 @@
         damageLegs: 20,
         color: 0x8fdcff,
         magSize: 30,
-        ammo: 31,
+        ammo: 30,
         chamber: true,
         reloadTime: 1600,
         reloadEmpty: 2150,
@@ -9202,7 +8394,7 @@
         // Pump gun with a 6-round tube: shells go in one at a time, and firing stops the reload
         // with whatever is already loaded.
         magSize: 6,
-        ammo: 7,
+        ammo: 6,
         chamber: true,
         reloadTime: 3200,
         shellReload: { open: 380, per: 470 },
@@ -9232,7 +8424,7 @@
         damageLegs: 13,
         color: 0xb8ff9a,
         magSize: 30,
-        ammo: 31,
+        ammo: 30,
         chamber: true,
         reloadTime: 1450,
         reloadEmpty: 1950,
@@ -9282,7 +8474,7 @@
         damageLegs: 90,
         color: 0xd4c4ff,
         magSize: 5,
-        ammo: 6,
+        ammo: 5,
         chamber: true,
         reloadTime: 1950,
         reloadEmpty: 2600,
@@ -9397,7 +8589,7 @@
         damageLegs: 13,
         color: 0xc7b6ff,
         magSize: 20,
-        ammo: 21,
+        ammo: 20,
         chamber: true,
         reloadTime: 1520,
         reloadEmpty: 2050,
@@ -9424,9 +8616,8 @@
      * magazine, bipod). Capacities, cyclic rates and calibres follow the real class of gun.
      *
      * Mechanics every gun can state:
-     *   chamber      a closed-bolt gun holds one more round than the magazine after a
-     *                reload that started with a round still chambered (an empty gun has to
-     *                be charged, which is why `reloadEmpty` is longer than `reloadTime`).
+     *   chamber      a closed-bolt gun: run dry it has to be charged as well, which is why
+     *                `reloadEmpty` is longer than `reloadTime`. It never holds more than `magSize`.
      *   modes        fire modes in the order the fire-mode key steps through them
      *                ("semi", "burst", "auto"); `burst` is the burst length.
      *   shellReload  tube-fed: { open, per } ms, one round at a time; firing interrupts.
@@ -9542,7 +8733,7 @@
       if (!g.action) def.action = parent.action;
       if (g.shellReload === undefined && g.reloadTime !== undefined) delete def.shellReload;
       if (g.reloadEmpty === undefined) delete def.reloadEmpty;
-      def.ammo = def.magSize + (def.chamber ? 1 : 0);
+      def.ammo = def.magSize;
       weapons.push(def);
     }
     for (const [i, w] of weapons.entries()) {
@@ -9564,10 +8755,8 @@
     function isCarriedGun(i) {
       return i !== 4 && i !== 7 && i !== 8 && !!weapons[i];
     }
-    /** Rounds after a reload: a chambered round survives a reload that did not run dry. */
-    function gunCapacity(w, roundChambered = true) {
-      return w.magSize + (w.chamber && roundChambered ? 1 : 0);
-    }
+    /** Rounds after a reload: a full magazine, never more than the count the HUD shows. */
+    function gunCapacity(w) { return w.magSize; }
     /** Full-damage range, minimum-damage range and the multiplier past it. */
     function gunFalloff(w, distance) {
       const f = w?.falloff;
@@ -10476,13 +9665,13 @@
     /** Unlock text removed (the unlock ladder is gone too). */
     function showWeaponUnlockMsg() {}
 
-    /** One line for a loadout card: calibre, capacity (+1 chambered), fire modes, reload. */
+    /** One line for a loadout card: calibre, magazine, fire modes, reload. */
     function gunCardStats(w) {
       const modes = (w.modes || []).map((m) => m === "auto" ? tr("hudModeAuto", "AUTO")
         : m === "burst" ? `${tr("hudModeBurst", "BURST")}-${w.burst || 3}` : tr("hudModeSemi", "SEMI")).join("/");
       const reload = w.shellReload ? `${(w.shellReload.per / 1000).toFixed(2)}s/${tr("loadoutShell", "shell")}`
         : `${(w.reloadTime / 1000).toFixed(1)}s ${tr("loadoutReload", "reload")}`;
-      const rounds = `${w.magSize}${w.chamber ? "+1" : ""} ${tr("loadoutRounds", "rounds")}`;
+      const rounds = `${w.magSize} ${tr("loadoutRounds", "rounds")}`;
       return [w.caliber, rounds, modes, reload].filter(Boolean).join(" · ");
     }
 
@@ -10738,8 +9927,6 @@
     updateHud();
 
     const _playerWallSphere = new THREE.Sphere();
-    /** chunkKey -> Box3[] for arena maze walls — lets collision test only the nearby chunk ring. */
-    const mazeWallBoxBuckets = new Map();
     /** Spatial index for the detailed, mostly static collision boxes in Crossfire maps. */
     let pvpWallBoxGrid = null;
 
@@ -10794,18 +9981,9 @@
         walkWallBoxGrid(pvpWallBoxGrid, x, z, cb);
         return;
       }
-      if (CURRENT_MAP !== "arena" || !mazeWallBoxBuckets.size) {
-        for (const box of wallBoxes) cb(box);
-        return;
-      }
-      const ccx = Math.floor(x / MAZE_CHUNK_WORLD);
-      const ccz = Math.floor(z / MAZE_CHUNK_WORLD);
-      for (let dx = -1; dx <= 1; dx++) {
-        for (let dz = -1; dz <= 1; dz++) {
-          const b = mazeWallBoxBuckets.get(`${ccx + dx},${ccz + dz}`);
-          if (b) for (const box of b) cb(box);
-        }
-      }
+      const maze = mazeOn();
+      if (maze) maze.world.eachBox(x, z, cb);
+      else for (const box of wallBoxes) cb(box);
     }
 
     /**
@@ -11069,6 +10247,7 @@
       const g0 = groundField.heightAt(from.x, from.z);
       const run = Math.hypot(to.x - from.x, to.z - from.z);
       if (run < 1e-5) return false;
+      if (mazeOn()) return g1 - feet > STEP_UP;   // its stairs go up a tread at a time
       return g1 - feet > STEP_UP || (g1 - g0) / run > TERRAIN_MAX_SLOPE;
     }
 
@@ -11081,6 +10260,13 @@
       return top;
     }
 
+    /** Facing the rungs on a maze wall, you climb them (the same rules as the PvP maps' ladders). */
+    const MAZE_LADDER = { ladder: true };
+    function mazeRungs() {
+      const p = player.position, r = mazeStage.world.ladderAt(p.x, p.y - 1.65, p.z);
+      if (!r || Math.sin(player.yaw) * r.nx + Math.cos(player.yaw) * r.nz < .35) return undefined;
+      return !player.onGround || keys.w || keys.space ? MAZE_LADDER : undefined;
+    }
     function playerWater() {
       const {x,y,z} = player.position;
       return waterAt(pvpWaterMirrors, x, y - 1.65, z);
@@ -11118,7 +10304,7 @@
         if (px < box.min.x - 0.1 || px > box.max.x + 0.1 || pz < box.min.z - 0.1 || pz > box.max.z + 0.1) return;
         if (box.min.y >= crouchedTop && box.min.y < standingTop && box.max.y > crouchedTop) low = true;
       });
-      return low;
+      return low || !!mazeOn() && mazeStage.world.ceilingAt(px, pz) < standingTop;
     }
 
     /** Scratch target for the dash move (one per frame, never allocated in the loop). */
@@ -11146,10 +10332,40 @@
           toY = Math.min(toY, box.min.y + crouchOffset - 0.04);
         }
       });
+      if (mazeOn()) toY = Math.max(Math.min(fromY, toY), Math.min(toY, mazeStage.world.ceilingAt(px, pz) + crouchOffset - 0.12));
       return toY;
     }
 
+    /**
+     * The same in the maze, whose round and slanting walls are made of small steps to a body. Where a step along one axis
+     * gets nowhere much, the move is turned a little either way until it goes by, so you slide round instead of catching.
+     */
+    const slideAt = new THREE.Vector3(), slideTo = new THREE.Vector3();
+    const SLIDE_TURNS = [.26, -.26, .52, -.52, .79, -.79, 1.05, -1.05, 1.25, -1.25];
+    function slideInMaze(nextX, nextZ) {
+      const from = slideAt.copy(player.position), distance = Math.hypot(nextX - from.x, nextZ - from.z);
+      const steps = Math.max(1, Math.ceil(distance / Math.max(.1, player.radius * .35)));
+      const dx = (nextX - from.x) / steps, dz = (nextZ - from.z) / steps, want = dx * dx + dz * dz;
+      if (want < 1e-12) return from.clone();
+      const clear = (x, z) => { slideTo.set(x, from.y, z); return !collidesWithWalls(slideTo) && !terrainBlocks(from, slideTo); };
+      for (let k = 0; k < steps; k++) {
+        if (clear(from.x + dx, from.z + dz)) { from.x += dx; from.z += dz; continue; }
+        let best = 0, bx = 0, bz = 0;
+        if (dx && clear(from.x + dx, from.z)) { best = dx * dx / want; bx = dx; }
+        if (dz && dz * dz / want > best && clear(from.x, from.z + dz)) { best = dz * dz / want; bx = 0; bz = dz; }
+        if (best < .6) for (const turn of SLIDE_TURNS) {
+          const c = Math.cos(turn), s = Math.sin(turn); if (c * c <= best) break;
+          const tx = (dx * c - dz * s) * c, tz = (dx * s + dz * c) * c;
+          if (clear(from.x + tx, from.z + tz)) { bx = tx; bz = tz; break; }
+        }
+        if (!bx && !bz) break;
+        from.x += bx; from.z += bz;
+      }
+      return from.clone();
+    }
+
     function resolveWallSliding(nextPos) {
+      if (mazeOn()) return slideInMaze(nextPos.x, nextPos.z);
       const start = player.position.clone();
       const limit = isBossArenaMap(CURRENT_MAP) ? BOSS_ARENA_HALF - 0.5 - player.radius : Infinity;
       const nextX = THREE.MathUtils.clamp(nextPos.x, -limit, limit);
@@ -12976,7 +12192,12 @@
     const audioMusic = audioCtx.createGain();
     audioSfx.connect(audioMaster);
     audioMusic.connect(audioMaster);
-    audioMaster.connect(audioCtx.destination);
+    // ?debug=1&mute=1: a test page makes no sound, whatever it is put through.
+    const TEST_SILENT = /[?&]debug=1/.test(location.search) && /[?&]mute=1/.test(location.search);
+    if (TEST_SILENT) {
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () { this.muted = true; return play.call(this); };
+    } else audioMaster.connect(audioCtx.destination);
 
     const acousticRay = new THREE.Ray();
     const acousticOrigin = new THREE.Vector3();
@@ -12988,6 +12209,7 @@
       acousticDirection.set(to.x - from.x, to.y - from.y, to.z - from.z);
       const distance = acousticDirection.length();
       if (distance < .001) return false;
+      if (mazeOn()) return mazeStage.world.blocked(from.x, from.y, from.z, to.x, to.y, to.z);
       acousticRay.set(acousticOrigin, acousticDirection.multiplyScalar(1 / distance));
       let blocked = false;
       forEachNearbyWallBox(from.x, from.z, box => {
@@ -13061,9 +12283,10 @@
             nearbyWalls++;
           }
         }
-        // The maze is roofed, even at an intersection. Open arenas only reflect
+        // The maze is roofed everywhere, and its rooms ring by their size. Open arenas only reflect
         // strongly when the listener is surrounded by nearby walls.
-        enclosure = isArenaLikeMap(CURRENT_MAP) ? 0.55 + nearbyWalls * 0.05
+        const room = mazeOn()?.world.roomAt(x, z);
+        enclosure = room ? Math.min(1.15, 0.42 + nearbyWalls * 0.035 + Math.min(0.32, room.cells.length * 0.008) + Math.min(0.16, Math.max(0, mazeStage.world.ceilingAt(x, z) - y - 2) * 0.03))
           : Math.max(0, (nearbyWalls - 3) / 7);
       }
       worldAudio.setListener(player.position, player.yaw, enclosure);
@@ -16849,16 +16072,20 @@
       // beam falls on a nearby wall, floor or ceiling, including off-center hits.
       const reach = Math.sqrt(maxPower / ARENA_FLASH_SURFACE_LIMIT);
       let nearest = reach;
+      const maze = mazeOn();
+      if (maze) {
+        for (let i = 0; i < arenaFlashRays.length; i++) {
+          const d = arenaFlashRays[i].direction.copy(arenaFlashProbeDirections[i]).applyQuaternion(rotation);
+          const hit = maze.world.raycast(origin.x, origin.y, origin.z, d.x, d.y, d.z, 0, nearest);
+          if (hit) nearest = Math.min(nearest, hit.t);
+          if (!i) nearest = Math.min(nearest, maze.world.softAt(origin.x, origin.y, origin.z, d.x, d.y, d.z, Math.min(nearest, 6)));
+        }
+        return ARENA_FLASH_SURFACE_LIMIT * nearest * nearest;
+      }
       for (let i = 0; i < arenaFlashRays.length; i++) {
         const ray = arenaFlashRays[i];
         ray.origin.copy(origin);
         ray.direction.copy(arenaFlashProbeDirections[i]).applyQuaternion(rotation);
-        const dy = ray.direction.y;
-        if (Math.abs(dy) > .001) {
-          const plane = dy < 0 ? 0 : MAZE_WALL_H;
-          const distance = (plane - origin.y) / dy;
-          if (distance >= 0) nearest = Math.min(nearest, distance);
-        }
       }
       forEachNearbyWallBox(origin.x, origin.z, box => {
         if (box.enemyOnly || box.min.x > origin.x + nearest || box.max.x < origin.x - nearest
@@ -16871,12 +16098,46 @@
       return ARENA_FLASH_SURFACE_LIMIT * nearest * nearest;
     }
 
+    // Out of the eyes the torch hangs just in front of them. In third person the camera is not where the body is: the
+    // torch goes ahead of the body's chest and points where it looks, or it would light the player's own back.
+    const torchAim = new THREE.Quaternion(), torchEuler = new THREE.Euler(0, 0, 0, "YXZ"), torchDir = new THREE.Vector3(), torchFrom = new THREE.Vector3();
+    function placeCarriedTorch() {
+      torchAim.setFromEuler(torchEuler.set(player.pitch, player.yaw, 0, "YXZ"));
+      torchDir.set(0, 0, -1).applyQuaternion(torchAim);
+      torchFrom.set(player.position.x, player.position.y - .2 - CROUCH_EYE_DROP * crouchAmt, player.position.z);
+      let ahead = 1.05;
+      flashlightRay.set(torchFrom, torchDir);
+      forEachNearbyWallBox(torchFrom.x, torchFrom.z, box => {
+        if (!box.enemyOnly && !box.containsPoint(torchFrom) && flashlightRay.intersectBox(box, flashlightHit)) ahead = Math.min(ahead, flashlightHit.distanceTo(torchFrom) - .12);
+      });
+      torchFrom.addScaledVector(torchDir, Math.max(.3, ahead));
+      camera.updateMatrixWorld();
+      flashlight.position.copy(camera.worldToLocal(flashlightHit.copy(torchFrom)));
+      playerLightTarget.position.copy(camera.worldToLocal(flashlightHit.copy(torchFrom).addScaledVector(torchDir, 20)));
+    }
+
     function updateFlashlightExposure(dt, now) {
       if (!flashlightOn) {
         flashlight.intensity = dampScalar(flashlight.intensity, 0, dt, 22);
         return;
       }
       const arena = CURRENT_MAP === "arena";
+      if (viewMode !== 0) {
+        placeCarriedTorch();
+        if (now >= flashlightSampleAt) {
+          flashlightSampleAt = now + 35;
+          if (arena) flashlightTargetPower = getArenaFlashPower(torchFrom, torchAim, ARENA_FLASH_POWER);
+          else {
+            let nearest = 7;
+            flashlightRay.set(torchFrom, torchDir);
+            forEachNearbyWallBox(torchFrom.x, torchFrom.z, box => { if (!box.enemyOnly && flashlightRay.intersectBox(box, flashlightHit)) nearest = Math.min(nearest, flashlightHit.distanceTo(torchFrom)); });
+            flashlightTargetPower = FLASH_POWER * (.14 + .86 * THREE.MathUtils.smoothstep(nearest, .62, 4.5));
+          }
+        }
+        const power = dampScalar(flashlight.intensity, flashlightTargetPower, dt, 22);
+        flashlight.intensity = arena ? Math.min(power, flashlightTargetPower) : power;
+        return;
+      }
       if (now >= flashlightSampleAt) {
         flashlightSampleAt = now + (arena ? 35 : 65);
         if (arena) {
@@ -19671,12 +18932,9 @@
       if (state.weaponIndex === 4 || state.weaponIndex === 7 || state.weaponIndex === 8) return;
       const w = weapon();
       if (state.reloading) return;
-      // A chambered round stays where it is through a magazine change, so a closed-bolt gun
-      // that still has one tops up to magazine + 1; a gun run dry gets the magazine only.
-      const target = gunCapacity(w, w.ammo > 0);
+      const target = gunCapacity(w);
       if (w.ammo >= target) return;
       state.reloading = true;
-      state.ads = false;
       state.burstLeft = 0;
       state.reloadStartAmmo = w.ammo;
       state.reloadTarget = target;
@@ -20049,7 +19307,7 @@
       player.velocityY = 0;
       player.onGround = true;
       camera.position.copy(player.position);
-      if (isArenaLikeMap(CURRENT_MAP)) cullMazeLightsNearCamera();
+      if (isArenaLikeMap(CURRENT_MAP)) mazeStage.light(camera);
       compileSceneShaders();
     }
 
@@ -20103,53 +19361,15 @@
       return { x: origin.x, z: origin.z };
     }
 
-    /** Prefer high-degree maze cells (actual grid), then near chunk center, until collision-free. */
-    function pickOpenMazeSpawnInChunk(cx, cz) {
-      const { vert, horiz } = getMazeChunkGrid(cx, cz);
-      const ox = cx * MAZE_CHUNK_WORLD;
-      const oz = cz * MAZE_CHUNK_WORLD;
-      const cw = MAZE_CELL_SIZE;
-      const n = MAZE_CELLS;
-      const mx = ox + MAZE_CHUNK_WORLD * 0.5;
-      const mz = oz + MAZE_CHUNK_WORLD * 0.5;
-
-      function cellDegree(gx, gy) {
-        let d = 0;
-        if (!horiz[gx][gy]) d++;
-        if (!horiz[gx][gy + 1]) d++;
-        if (!vert[gx][gy]) d++;
-        if (!vert[gx + 1][gy]) d++;
-        return d;
-      }
-
-      const list = [];
-      for (let gy = 0; gy < n; gy++) {
-        for (let gx = 0; gx < n; gx++) {
-          const px = ox + (gx + 0.5) * cw;
-          const pz = oz + (gy + 0.5) * cw;
-          list.push({
-            px,
-            pz,
-            d2: (px - mx) ** 2 + (pz - mz) ** 2,
-            deg: cellDegree(gx, gy),
-          });
-        }
-      }
-      list.sort((a, b) => {
-        if (b.deg !== a.deg) return b.deg - a.deg;
-        return a.d2 - b.d2;
-      });
-      const r = player.radius;
-      for (const c of list) {
-        if (!arenaXZClearForSpawn(c.px, c.pz, r)) continue;
-        return { x: c.px, z: c.pz };
-      }
-      return { x: mx, z: mz };
-    }
-
     function applyArenaMazePlayerSpawn() {
-      const s = pickOpenMazeSpawnInChunk(0, 0);
-      player.position.set(s.x, 1.65, s.z);
+      const s = mazeStage.world.startPlace(0, 0);
+      player.position.set(s.x, s.y + 1.65, s.z);
+    }
+    /** Put an enemy at a place found by findSpawnPosition: on that floor, whatever its height. */
+    function placeEnemy(enemy, place) {
+      const y = place.y || 0;
+      enemy.group.position.set(place.x, y, place.z);
+      if (mazeOn()) { enemy.baseY = y; enemy.fallSpeed = 0; enemy._mazeDirect = false; enemy._stuckFor = 0; }
     }
 
     /**
@@ -20159,7 +19379,7 @@
      * the tanks landed in the same relative sectors every time. Fixed counts + a shuffle
      * keeps the balance exact while randomising where each type ends up.
      */
-    const ZOMBIE_MIX = { normal: 0.50, fast: 0.25, gunner: 0.18, tank: 0.07 };
+    const ZOMBIE_MIX = { normal: 0.56, fast: 0.25, gunner: 0.125, tank: 0.065 };
     function buildZombieComposition(count) {
       const rnd = _spawnRng || Math.random;
       const out = [];
@@ -20204,7 +19424,47 @@
     }
 
     function zombieRespawnDelay() {
-      return 3.0 + Math.random() * 3.5;
+      return isArenaLikeMap(CURRENT_MAP) ? 7 + Math.random() * 9 : 3.0 + Math.random() * 3.5;
+    }
+
+    /**
+     * How hard the Zombie Arena presses. It opens with one or two, and `heat` (0 at the start, 1 after about a quarter
+     * of an hour of play or a hundred kills, slower beyond) lets more be up at once and brings the harder kinds in.
+     * Pressure comes in spells: a build-up, then a quiet one in which nobody new arrives. Being badly hurt buys quiet too.
+     * Runs where the zombies are decided (alone, or on the host); the others just see who is up.
+     */
+    const arenaPace = { heat: 0, played: 0, spellLeft: 0, quiet: true, nextAt: 0, kills: 0 };
+    function resetArenaPace() { Object.assign(arenaPace, { heat: 0, played: 0, spellLeft: 14, quiet: true, nextAt: 0 }); }
+    function arenaAllowance() {
+      const { heat, quiet } = arenaPace, squad = MULTIPLAYER ? [...remotePlayers.values()].filter((rp) => rp.group.visible && !rp.isDown).length : 0;
+      const top = 2 + 6 * Math.min(1, heat) + 2.5 * Math.max(0, Math.min(1, (heat - 1) / 3)) + squad * 2;
+      return Math.min(ZOMBIE_COUNT, Math.round(quiet ? Math.min(2, top * .3) + squad * .5 : top));
+    }
+    /** How many of a kind may be up at once by now. */
+    function arenaKindLimit(type) {
+      const h = arenaPace.heat;
+      return type === "fast" ? (h < .12 ? 0 : 1 + Math.floor(h * 2)) : type === "gunner" ? (h < .3 ? 0 : h < 1 ? 1 : 2) : type === "tank" ? (h < .55 ? 0 : 1) : 99;
+    }
+    function updateArenaPace(dt) {
+      const p = arenaPace;
+      p.played += dt;
+      p.heat = Math.max(p.heat, p.played / 900 * .65 + state.score / 100 * .55);
+      // A squad member or you, close to going down: nobody new until it is over.
+      const hurt = player.health > 0 && player.health < player.maxHealth * .35;
+      p.spellLeft -= dt * (hurt && !p.quiet ? 3 : 1);
+      if (p.spellLeft > 0) return;
+      p.quiet = !p.quiet;
+      p.spellLeft = p.quiet ? 22 + Math.random() * 26 - Math.min(10, p.heat * 5) : 45 + Math.random() * 40;
+    }
+    /** May this one get up now? One at a time, with a breath between them. */
+    function arenaMayRise(enemy) {
+      const p = arenaPace, now = performance.now();
+      if (now < p.nextAt) return false;
+      let up = 0, same = 0;
+      for (const e of state.enemies) if (e.alive) { up++; if (e.type === enemy.type) same++; }
+      if (up >= arenaAllowance() || same >= arenaKindLimit(enemy.type)) return false;
+      p.nextAt = now + 1200 + Math.random() * 2600;
+      return true;
     }
     /** Gunner (ranged): seconds of clear line-of-sight to target before firing is allowed. Resets when LOS breaks. */
     const RANGED_LOS_ACQUIRE_DELAY = 0.92;
@@ -20316,11 +19576,17 @@
       }
 
       const composition = buildZombieComposition(ZOMBIE_COUNT);
+      resetArenaPace();
       for (let i = 0; i < ZOMBIE_COUNT; i++) {
-        const { x, z } = findSpawnPosition(SPAWN_MIN_DIST_BASE);
+        const place = findSpawnPosition(ARENA_SPAWN_DIST);
         const type = composition[i];
-        const zombie = makeZombie(x, z, type);
+        const zombie = makeZombie(place.x, place.z, type);
+        placeEnemy(zombie, place);
         zombie.netIndex = i;
+        // They are all here from the start (so nothing is made mid-game), but lie low until it is their turn.
+        zombie.alive = false;
+        zombie.group.visible = false;
+        zombie.respawnTimer = 3 + Math.random() * 6;
         drawEnemyHp(zombie);
         state.enemies.push(zombie);
       }
@@ -22030,6 +21296,7 @@
         const { ray, path: portalPath } = routeShotRayThroughPortal(directRay, 160);
 
         if (state.weaponIndex === 8) {
+          if (mazeOn()) mazeStage.balloons.shoot(ray.ray.origin, ray.ray.direction, 160);
           performDevGunPierce(ray, muzzleStart, w, portalPath);
           continue;
         }
@@ -22102,6 +21369,8 @@
         const projDist = bestProjIdx >= 0 ? bestProjT : Infinity;
         const showcaseHit = isTrainingMap(CURRENT_MAP) ? hitAnimationShowcase(ray) : null;
         const closestDist = Math.min(enemyDist, rpDist, wallDist, projDist, showcaseHit?.distance ?? Infinity);
+        // Balloons in the way burst and do not stop the round.
+        if (mazeOn()) mazeStage.balloons.shoot(ray.ray.origin, ray.ray.direction, Math.min(closestDist, ray.far));
         // Past its effective range a round has slowed and a shot pattern has opened: less damage.
         const dmul = gunFalloff(w, closestDist);
         const wd = dmul === 1 ? w : { ...w, damageHead: w.damageHead * dmul, damageBody: w.damageBody * dmul, damageLegs: w.damageLegs * dmul };
@@ -22347,9 +21616,9 @@
       const now = performance.now();
       const t = now * .001;
 
+      // The sights stay up through a reload: the hands work below them.
       const usingAds =
         (state.ads || keys.shift) &&
-        !state.reloading &&
         player.health > 0 &&
         state.weaponIndex !== 4 &&
         state.weaponIndex !== 7;
@@ -22399,13 +21668,14 @@
         const total = state.reloadTotal || weapon().reloadTime;
         const remaining = state.reloadEnd - performance.now();
         reloadProgress = THREE.MathUtils.clamp(1 - remaining / total, 0, 1);
-        const wm = getWeaponReloadMotion(gunBase(state.weaponIndex), reloadProgress);
-        reloadRotX = wm.reloadRotX;
-        reloadRotY = wm.reloadRotY;
-        reloadRotZ = wm.reloadRotZ;
-        reloadX = wm.reloadX;
-        reloadY = wm.reloadY;
-        reloadPushZ = wm.reloadPushZ;
+        // Behind the sights the gun is held steadier, so it stays in the line of sight.
+        const wm = getWeaponReloadMotion(gunBase(state.weaponIndex), reloadProgress), loose = 1 - .62 * adsBlend;
+        reloadRotX = wm.reloadRotX * loose;
+        reloadRotY = wm.reloadRotY * loose;
+        reloadRotZ = wm.reloadRotZ * loose;
+        reloadX = wm.reloadX * loose;
+        reloadY = wm.reloadY * loose;
+        reloadPushZ = wm.reloadPushZ * loose;
       } else if (
         state.weaponIndex === 4 &&
         isMedKitInputHeld() &&
@@ -22537,7 +21807,7 @@
       }
       if (state.reloading && performance.now() >= state.reloadEnd) {
         state.reloading = false;
-        w.ammo = state.reloadTarget ?? gunCapacity(w, false);
+        w.ammo = state.reloadTarget ?? gunCapacity(w);
         updateHud();
       }
       // An empty magazine reloads straight away, not on the next trigger pull. Switching weapons
@@ -22604,7 +21874,7 @@
       const water = playerWater();
       const wetDepth = water ? Math.max(0, water.level() - player.position.y + 1.65) : 0;
       const immersion = Math.min(1, wetDepth / 1.1);
-      const terrain = gauntletRuntime ? gauntletRuntime.modifiers(player) : pvpWorld ? pvpWorld.modifiers() : undefined;
+      const terrain = gauntletRuntime ? gauntletRuntime.modifiers(player) : pvpWorld ? pvpWorld.modifiers() : mazeOn() ? mazeRungs() : undefined;
 
       const forward = new THREE.Vector3(0, 0, -1)
         .applyAxisAngle(new THREE.Vector3(0, 1, 0), player.yaw);
@@ -22928,7 +22198,7 @@
     let viewAvatar = null;
     /** True when a point lies inside a solid box, with a small skin, for the third-person camera's wall test. */
     function pointInWallBox(x, y, z, skin = 0.12) {
-      let hit = false;
+      let hit = !!mazeOn() && (y > mazeStage.world.ceilingAt(x, z) - skin || y < mazeStage.world.heightAt(x, z) + skin);
       forEachNearbyWallBox(x, z, (box) => {
         if (hit || box.enemyOnly) return;
         if (x < box.min.x - skin || x > box.max.x + skin || z < box.min.z - skin || z > box.max.z + skin) return;
@@ -23625,12 +22895,7 @@
       bossWaypoint = isBossArenaMap(CURRENT_MAP)
         ? createBossNavigation((x, z) => enemyCollidesWall(x, z, BOSS_NAV_RADIUS)) : null;
       if (isArenaLikeMap(CURRENT_MAP)) {
-        mazeNavAnchorCx = null;
-        mazeNavAnchorCz = null;
-        rebuildMazeNavGrid(
-          Math.floor(player.position.x / MAZE_CHUNK_WORLD),
-          Math.floor(player.position.z / MAZE_CHUNK_WORLD)
-        );
+        navGrid = null;   // the maze finds its own way (maze-world.js)
         return;
       }
       const S = isBossArenaMap(CURRENT_MAP) ? 50 : isPvpCrossfireMap(CURRENT_MAP) ? 45 : 42;
@@ -23659,7 +22924,17 @@
       return [c, r];
     }
 
+    const mazeGoals = [];
     function rebuildFlowField() {
+      const maze = mazeOn();
+      if (maze) {
+        mazeGoals.length = 0;
+        mazeGoals.push({ x: player.position.x, y: player.position.y - 1.65, z: player.position.z });
+        // In arena co-op the host pulls zombies toward whichever teammate is nearest.
+        if (MULTIPLAYER && ARENA_COOP && ZOMBIE_AUTHORITY) for (const rp of remotePlayers.values()) if (rp.group.visible && !rp.isDown) mazeGoals.push({ x: rp.x, y: (rp.y ?? 1.65) - 1.65, z: rp.z });
+        maze.world.updateFlow(mazeGoals);
+        return;
+      }
       if (!navGrid) return;
       const clampC = (x) => Math.min(navCols - 1, Math.max(0, ((x - navMinX) / NAV_CELL) | 0));
       const clampR = (z) => Math.min(navRows - 1, Math.max(0, ((z - navMinZ) / NAV_CELL) | 0));
@@ -23805,6 +23080,13 @@
     let visFrameCounter = 0;
 
     function canSeePoint(ex, ey, ez, px, py, pz, maxDist = 28) {
+      if (mazeOn()) {
+        _visOrigin.set(ex, ey, ez); _visDir.set(px - ex, py - ey, pz - ez);
+        const d = _visDir.length();
+        if (d < 0.1) return true;
+        _visDir.multiplyScalar(1 / d);   // the gunner's tracer starts from these
+        return d <= maxDist && !mazeStage.world.blocked(ex, ey, ez, px, py, pz, 0.02);
+      }
       _visOrigin.set(ex, ey, ez);
       _visDir.set(px - ex, py - ey, pz - ez);
       const d = _visDir.length();
@@ -23964,6 +23246,7 @@
       for (const z of data.zombies) {
         const ei = z.i | 0;
         if (ei < 0 || ei >= 512 || !Number.isFinite(z.x) || !Number.isFinite(z.z)) continue;
+        if (ei >= MAZE_CHANGE_ROWS) { hearMazeChange(z); continue; }
         seen.add(ei);
         const type = Object.hasOwn(ZOMBIE_MIX, z.type) ? z.type : z.minion;
         const boss = z.bm === "tank" || z.bm === "gunner";
@@ -24153,6 +23436,15 @@
       }
     }
 
+    // The relay passes on rows of zombies and nothing else, so the maze's changed rooms (maze-shift.js) travel as rows from
+    // number 448 up, a few with each message, round and round. A game that does not know of them skips a row with no type.
+    const MAZE_CHANGE_ROWS = 448;
+    const mazeChangeRows = () => (mazeOn() ? mazeStage.shifts.tell(6).map((c, k) => ({ i: MAZE_CHANGE_ROWS + k, x: c.cx, z: c.cz, y: 0, a: 0, hp: c.id * 2 + c.k, max: c.n + 1, rt: c.order })) : []);
+    function hearMazeChange(row) {
+      if (!mazeOn() || ![row.x, row.z, row.hp, row.max, row.rt].every(Number.isInteger)) return;
+      mazeStage.shifts.hear(row.x, row.z, row.rt, { id: row.hp >> 1, n: row.max - 1, k: row.hp & 1 });
+    }
+
     function publishWorldState(dt) {
       if (!MULTIPLAYER || !(ARENA_COOP || TRAINING_COOP) || !ZOMBIE_AUTHORITY || !gameWorldReady) return;
       _zombieSyncAcc += dt;
@@ -24186,7 +23478,7 @@
             bayaw: e._bossAttackYaw,
           });
           return [row];
-        }),
+        }).concat(mazeChangeRows()),
         balls: bossProjectiles.map(p => ({
           id: p.netId, x: p.mesh.position.x, y: p.mesh.position.y, z: p.mesh.position.z,
           vx: p.velocity.x, vy: p.velocity.y, vz: p.velocity.z, life: p.life, hp: p.hp,
@@ -24542,6 +23834,28 @@
       }
       for (const z of extras) scene.remove(z.group);
       clearBossProjectileEffects();
+    }
+
+    /**
+     * The arena opens with nobody up, so nothing of a zombie would be drawn behind the loading screen and its shaders would
+     * compile when the first one comes round a corner. One of each kind stands in front of the camera for one frame instead.
+     */
+    async function prewarmArena() {
+      if (!isArenaLikeMap(CURRENT_MAP)) return;
+      const fwd = camera.getWorldDirection(new THREE.Vector3()), shown = [], kinds = new Set();
+      for (const e of state.enemies) {
+        if (e.alive || e._placeholder || kinds.has(e.type)) continue;
+        kinds.add(e.type); shown.push([e, e.group.position.clone()]);
+        e.group.position.copy(camera.position).addScaledVector(fwd, 4); e.group.position.y -= 1.6; e.group.position.x += shown.length * .7 - 1.4;
+        e.group.visible = true;
+      }
+      if (!shown.length) return;
+      try {
+        if (typeof renderer.compileAsync === "function") await Promise.race([renderer.compileAsync(scene, camera), new Promise((resolve) => setTimeout(resolve, 8000))]);
+        updateActorShadow(shown.map(([e]) => e.group));
+        withBakeGuard(() => renderer.render(scene, camera));
+      } catch (error) { console.warn("[arena prewarm]", error); }
+      for (const [e, at] of shown) { e.group.position.copy(at); e.group.visible = false; }
     }
 
     function updateBossBlasts(dt) {
@@ -25549,6 +24863,23 @@
       enemy.moving = moved;
     }
 
+    /** Put a zombie that was left behind down again near the player. False if there was nowhere for it. */
+    function bringBackEnemy(enemy) {
+      const sp = findSpawnPosition(isArenaLikeMap(CURRENT_MAP) ? ARENA_SPAWN_DIST : SPAWN_MIN_DIST_BASE);
+      if (!(sp.usedDist > 0)) return false;
+      placeEnemy(enemy, sp);
+      enemy.group.visible = false;
+      // Some come back already hunting, so pressure follows you down the maze.
+      enemy.aware = Math.random() < 0.35;
+      enemy.hiddenTimer = 0;
+      enemy.targetId = null;
+      enemy.rangedLosAcquireTimer = 0;
+      enemy._lastLosClear = undefined;
+      enemy.facingYaw = Math.random() * Math.PI * 2;
+      enemy.visYaw = enemy.facingYaw;
+      return true;
+    }
+
     function updateEnemies(dt) {
       if (!gameWorldReady || (isBossArenaMap(CURRENT_MAP) && bossVictoryActive)) return;
       // Zombies must not move or attack until the player is officially in the
@@ -25593,6 +24924,7 @@
       // Halves the per-frame cost on the zombie arena where there are 30+ enemies.
       const AI_SKIP_DIST_SQ = 60 * 60; // ~60 units
       let relocatedThisFrame = false;
+      if (isArenaLikeMap(CURRENT_MAP)) updateArenaPace(dt);
       const px = player.position.x, pz = player.position.z;
       // Run heavy AI logic (path/attack decisions) only every other frame for non-boss
       // enemies. Position updates still run every frame so movement looks smooth. The
@@ -25678,20 +25010,7 @@
             // emptied out after a minute of walking. Bring stragglers back around the
             // player instead, one per frame so a sprint never pops the whole horde at once.
             if (isArenaLikeMap(CURRENT_MAP) && !relocatedThisFrame && d2 > ZOMBIE_LEASH_DIST_SQ) {
-              const sp = findSpawnPosition(SPAWN_MIN_DIST_BASE);
-              if (sp.usedDist > 0) {
-                relocatedThisFrame = true;
-                enemy.group.position.set(sp.x, 0, sp.z);
-                enemy.group.visible = false;
-                // Half come back already hunting, so pressure follows you down the maze.
-                enemy.aware = Math.random() < 0.5;
-                enemy.hiddenTimer = 0;
-                enemy.targetId = null;
-                enemy.rangedLosAcquireTimer = 0;
-                enemy._lastLosClear = undefined;
-                enemy.facingYaw = Math.random() * Math.PI * 2;
-                enemy.visYaw = enemy.facingYaw;
-              }
+              relocatedThisFrame = bringBackEnemy(enemy);
             }
             continue;
           }
@@ -25728,8 +25047,12 @@
           }
           if (gauntlet) continue;
           if (enemy._noRespawnSummon) continue;
-          enemy.respawnTimer -= dt;
+          enemy.respawnTimer = Math.max(0, enemy.respawnTimer - dt);
           if (enemy.respawnTimer <= 0) {
+            const inMaze = isArenaLikeMap(CURRENT_MAP);
+            if (inMaze && !arenaMayRise(enemy)) continue;
+            const sp = findSpawnPosition(inMaze ? ARENA_SPAWN_DIST : SPAWN_MIN_DIST_BASE);
+            if (inMaze && !(sp.usedDist > 0)) { enemy.respawnTimer = .5; continue; }
             enemy.alive = true;
             enemy._bossDeathHandled = false;
             enemy.dissolveTimer = 0;
@@ -25737,10 +25060,10 @@
             enemy._hpBarRatio = -1;
             enemy.playerHit = false;
             enemy.group.visible = true;
-            const sp = findSpawnPosition(SPAWN_MIN_DIST_BASE);
-            enemy.group.position.set(sp.x, 0, sp.z);
+            placeEnemy(enemy, sp);
             beginZombieEmergence(enemy);
-            enemy.aware = false;
+            // In a build-up some of them already know where you are.
+            enemy.aware = inMaze && !arenaPace.quiet && Math.random() < .4;
             enemy.hiddenTimer = 0;
             enemy.targetId = null;
             enemy.retargetTimer = 0;
@@ -25918,6 +25241,12 @@
         }
 
         const target = getEnemyTarget(enemy);
+        const maze = mazeOn();
+        if (maze) {
+          maze.settle(enemy, dt);
+          // At the bottom of a shaft with nobody left down there to hunt.
+          if (!relocatedThisFrame && maze.lost(enemy, (target.y ?? 1.65) - 1.65, dt) && bringBackEnemy(enemy)) { relocatedThisFrame = true; continue; }
+        }
         const enemyFloorY = enemy.baseY || 0;
         const enemyEyeY = enemyFloorY + 1.6;
         if (!enemy.isBoss && !enemy.ranged && updateZombieMelee(enemy, target, enemyEyeY, dt)) {
@@ -25987,7 +25316,9 @@
           // animation finishes and returns to "idle".
           const walkingAnimAvailable = !enemy.bossAnimState || enemy.bossAnimState === "idle";
 
-          if (!shouldStopForRanged && dist > 1.8 && walkingAnimAvailable) {
+          // Right above or below its target in the maze it is not there yet: it goes round.
+          const offFloor = !!maze && Math.abs((target.y ?? 1.65) - 1.65 - enemyFloorY) > 1.3;
+          if (!shouldStopForRanged && (dist > 1.8 || offFloor) && walkingAnimAvailable) {
             let moveSpeed = enemy.speed;
             if (!enemy.isBoss && performance.now() < (enemy._staggerUntil || 0)) moveSpeed *= 0.3;
             if (enemy._bossSprinting) {
@@ -26018,7 +25349,7 @@
             }
 
             let dirX = 0, dirZ = 0;
-            const flow = gauntlet ? null : getFlowDirection(enemy.group.position.x, enemy.group.position.z);
+            const flow = gauntlet ? null : maze ? maze.world.steer(enemy.group.position.x, enemyFloorY, enemy.group.position.z) : getFlowDirection(enemy.group.position.x, enemy.group.position.z);
 
             // LOS 检测（boss 每帧，普通僵尸每 4 帧）。canSeePoint ray-casts against every
             // wall mesh — at 32 zombies in the arena, %2 was 16 ray-casts/frame and
@@ -26034,7 +25365,10 @@
                 enemyEyeY
               );
               enemy._lastLosClear = losClear;
+              // Seeing the player across a drop or past a sofa is not the same as being able to walk there.
+              if (maze) enemy._mazeDirect = losClear && maze.direct(enemy.group.position.x, enemyFloorY, enemy.group.position.z, target.x, (target.y ?? 1.65) - 1.65, target.z);
             }
+            if (maze && flow) losClear = enemy._mazeDirect;
 
             if (enemy.isBoss) {
               const ox = enemy.group.position.x, oz = enemy.group.position.z;
@@ -26122,6 +25456,7 @@
                 for (let oi = 0; oi < state.enemies.length; oi++) {
                   const o = state.enemies[oi];
                   if (o === enemy || !o.alive || o.isBoss || o.trainingDummy) continue;
+                  if (maze && Math.abs((o.baseY || 0) - enemyFloorY) > 1.2) continue;   // on another floor
                   const ox = ex0 - o.group.position.x;
                   const oz = ez0 - o.group.position.z;
                   const od2 = ox * ox + oz * oz;
@@ -26148,9 +25483,14 @@
             const subLen = totalStep / subSteps;
             const stepStartX = enemy.group.position.x;
             const stepStartZ = enemy.group.position.z;
+            if (maze && !enemy.isBoss && performance.now() < (enemy._sidestepUntil || 0)) {
+              const c = 0.35, k = enemy._sidestep * 0.94, x = dirX;
+              dirX = dirX * c - dirZ * k; dirZ = dirZ * c + x * k;
+            }
             for (let si = 0; si < subSteps; si++) {
               const sx = dirX * subLen;
               const sz = dirZ * subLen;
+              if (maze) { maze.walk(enemy.group.position, enemy.baseY, sx, sz, BOSS_CR); continue; }
               let nx = enemy.group.position.x + sx;
               let nz = enemy.group.position.z + sz;
 
@@ -26176,6 +25516,13 @@
             }
             enemy.moveYaw = Math.atan2(dx, dz);
             enemy.moving = Math.hypot(enemy.group.position.x - stepStartX, enemy.group.position.z - stepStartZ) > 0.001;
+            if (maze) {
+              // It looks where it is going until it has you in sight, and works its way round what it is stuck on.
+              if (!enemy._mazeDirect && enemy._lastLosClear !== true && (dirX || dirZ)) enemy.facingYaw = enemy.moveYaw = Math.atan2(dirX, dirZ);
+              const went = Math.hypot(enemy.group.position.x - stepStartX, enemy.group.position.z - stepStartZ);
+              enemy._stuckFor = went < totalStep * 0.3 ? (enemy._stuckFor || 0) + dt : Math.max(0, (enemy._stuckFor || 0) - dt * 2);
+              if (enemy._stuckFor > 0.7) { enemy._stuckFor = 0; enemy._sidestep = Math.random() < 0.5 ? 1 : -1; enemy._sidestepUntil = performance.now() + 450 + Math.random() * 500; }
+            }
           } else {
             enemy.moving = false;
           }
@@ -26294,7 +25641,7 @@
             // Probe a little ahead so they turn before grinding their face on the wall.
             const wpx = enemy.group.position.x + Math.sin(enemy._wanderYaw) * 0.6;
             const wpz = enemy.group.position.z + Math.cos(enemy._wanderYaw) * 0.6;
-            if (enemyCanOccupy(enemy, wpx, wpz, 0.34, enemyFloorY)) {
+            if (maze ? maze.roomy(wpx, wpz, enemyFloorY, 0.3) : enemyCanOccupy(enemy, wpx, wpz, 0.34, enemyFloorY)) {
               enemy.group.position.x = wnx;
               enemy.group.position.z = wnz;
               enemy.facingYaw = enemy._wanderYaw;
@@ -27157,9 +26504,9 @@
       }
 
       if (isArenaLikeMap(CURRENT_MAP) && started && gameWorldReady) {
-        updateInfiniteMaze(dt);
-        processOneMazeChunkBuild();
-        cullMazeLightsNearCamera();
+        mazeStage.stream(player.position.x, player.position.z);
+        mazeStage.light(camera);
+        mazeStage.play(dt, player.position.x, player.position.y - 1.65, player.position.z, 1.65 - CROUCH_EYE_DROP * crouchAmt, state.enemies, camera);
       }
 
       publishWorldState(dt);
@@ -27205,7 +26552,7 @@
           simulationMs: Math.round(renderStart - frameStart),
           renderSubmitMs: Math.round(performance.now() - renderStart),
           drawCalls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
-          shaders: renderer.info.programs?.length, enemies: state.enemies.length, chunks: mazeChunks.size,
+          shaders: renderer.info.programs?.length, enemies: state.enemies.length, chunks: mazeStage?.chunks.size ?? 0,
           airborne: !player.onGround, verticalSpeed: Math.round((player.velocityY || 0) * 10) / 10,
           portalViews: portalViewsRenderedLastFrame, portalViewMs: Math.round(portalViewRenderMsLastFrame),
           playerUpdateMs: Math.round(playerUpdateMsLastFrame * 10) / 10,
@@ -27220,18 +26567,9 @@
 
     const clock = new THREE.Clock();
 
-    /** Build a 5×5 ring of maze chunks around the player chunk so LOS / nav / spawns are consistent before gameplay. */
+    /** Every maze chunk in sight of the start, before gameplay. The rest are streamed in a little each frame. */
     function ensureArenaBootstrapChunks() {
-      const pcx = Math.floor(player.position.x / MAZE_CHUNK_WORLD);
-      const pcz = Math.floor(player.position.z / MAZE_CHUNK_WORLD);
-      // Build only the 3x3 ring synchronously; processOneMazeChunkBuild streams the
-      // outer 5x5 in the first ~1s — shaves the dominant spawn/restart hitch.
-      const R = 1;
-      for (let dz = -R; dz <= R; dz++) {
-        for (let dx = -R; dx <= R; dx++) {
-          buildMazeChunk(pcx + dx, pcz + dz);
-        }
-      }
+      mazeStage.ready(player.position.x, player.position.z);
     }
 
     function loadBootImage(url) {
@@ -27439,7 +26777,7 @@
       player.yaw = 0;
       player.pitch = 0;
       camera.position.copy(player.position);
-      if (isArenaLikeMap(CURRENT_MAP)) cullMazeLightsNearCamera();
+      if (isArenaLikeMap(CURRENT_MAP)) mazeStage.light(camera);
 
       state.score = 0;
       player.health = player.maxHealth;
@@ -27471,7 +26809,7 @@
       deathAnimStartedAt = null;
 
       for (const w of weapons) {
-        w.ammo = gunCapacity(w);   // spawn loaded: a full magazine and, where the gun has one, a round chambered
+        w.ammo = gunCapacity(w);   // spawn loaded
       }
       resetMedKitChargeState();
 
@@ -27500,6 +26838,7 @@
 
       prepareActorShadows();
       try { await prewarmBossFight(); } catch (err) { console.warn("[boss prewarm]", err); }
+      try { await prewarmArena(); } catch (err) { console.warn("[arena prewarm]", err); }
       compileSceneShaders();
 
       weaponRoot.visible = true;
@@ -28868,7 +28207,8 @@
         reload: () => startReload(),
         fireMode: () => cycleFireMode(),
         coplanar(on = true) { coplanarSwitch.on = !!on; return on; },
-        mazeLight(on = true) { getMazeLightOcc().setEnabled(on); return on; },
+        mazeLight(on = true) { getMazeStage().occlusion.setEnabled(on); return on; },
+        get maze() { return mazeStage; },
         relief(on) { reliefSwitch.value = on ? 1 : 0; },
         /** The baked suns, the actor pass and what was found to move (js/shadows.js). */
         get shadows() {
@@ -29012,6 +28352,8 @@
         fx() { return { balls: bossProjectiles.length, blasts: bossBlasts.length, scorch: bossScorches.length, lights: bossFxLights.map((l) => +l.intensity.toFixed(1)) }; },
         /** Is the boss (standing at x, z facing yaw) overlapping a wall? (footprint testing) */
         bossBlocked(x, z, yaw) { const b = state.enemies.find((e) => e.isCreatureBoss && !e.trainingDummy); return b ? bossBlockedAt(b, x, z, yaw) : null; },
+        /** One step of the player's own movement with these keys held (tools/maze-tour.js walks the maze with it). */
+        drive(held = {}, dt = .016) { for (const k in keys) keys[k] = !!held[k]; player.health = Math.max(player.health, 100); updatePlayer(dt); },
         /** Runs the enemy simulation for `seconds` of game time at a fixed step, without waiting for frames (boss testing). */
         sim(seconds = 1, step = 0.033, onStep = null) {
           for (let t = 0; t < seconds; t += step) {

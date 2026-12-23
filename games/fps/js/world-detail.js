@@ -172,7 +172,7 @@ if ( uReliefOn > 0.5 && reliefPx < 0.025 ) {
 }
 `;
 
-function patchSurface(m) {
+export function patchSurface(m) {
   if (m.userData.relief || m.userData.noRelief) return;
   if (!(m.isMeshStandardMaterial) || m.transparent || m.alphaTest > 0 || !m.visible || m.userData.liquid) return;
   if (m.emissiveIntensity > 0.01 && (m.emissive.r + m.emissive.g + m.emissive.b) > 0.05) return;
