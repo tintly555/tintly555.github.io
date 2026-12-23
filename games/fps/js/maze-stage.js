@@ -3,22 +3,26 @@
  * are nearest into a fixed set of lights, answers bullets, and moves the zombies over floors, stairs and ledges.
  * What the maze is: maze-world.js. How it is drawn: maze-build.js.
  */
-import { createMazeWorld } from "./maze-world.js?v=20261222-maze-v6";
-import { createMazeBuilder, mazeFlicker, mazeGeometry } from "./maze-build.js?v=20261222-maze-v6";
-import { createMazeLightOcclusion, mazeLightData } from "./maze-light-occlusion.js?v=20261222-maze-v6";
+import { createMazeWorld } from "./maze-world.js?v=20261223-areas-v1";
+import { createMazeBuilder, mazeFlicker, mazeGeometry } from "./maze-build.js?v=20261223-areas-v1";
+import { createMazeLightOcclusion, mazeLightData } from "./maze-light-occlusion.js?v=20261223-areas-v1";
 
-import { createMazeBalloons } from "./maze-balloons.js?v=20261222-maze-v6";
-import { WILDS } from "./maze-wilds.js?v=20261222-maze-v6";
-import { createMazeShifts } from "./maze-shift.js?v=20261222-maze-v6";
+import { createMazeBalloons } from "./maze-balloons.js?v=20261223-areas-v1";
+import { WILDS } from "./maze-wilds.js?v=20261223-areas-v1";
+import { createMazeShifts } from "./maze-shift.js?v=20261223-areas-v1";
 
 const BUILD_REACH = 58;     // metres: chunks nearer than this are built (the fog is solid at 62)
 const DROP_REACH = 84;      // and dropped again past this
 const FRAME_BUDGET_MS = 2.2;
 const CLIMB = .5, DROP = 5.6;
+// The torch is the maze's one live shadow. Held at the eye (6.5 cm off), what stands further off than this throws a
+// shadow hidden behind it (under two pixels of it could show), so chunks past it are left out of the torch's pass.
+const TORCH_CASTS = 28;
 
 /**
  * @param {object} host  what the stage needs from the game:
- *   scene, wallMeshes, waterBodies (arrays the game reads), wallMaterial(), floorMaterial(), ceilingMaterial(),
+ *   scene, wallMeshes, waterBodies (arrays the game reads), hemi, moon, fill() (the arena's ambient light: all three go
+ *   down in dark rooms), adaptCap(v) (the most the eye may brighten the picture by: post-fx.js), wallMaterial(), floorMaterial(), ceilingMaterial(),
  *   anisotropy(), wallMeters, onWall(mesh, added) (texture swaps), pointLights, spotLights (how many),
  *   visited(marks) (a room entered for the first time), others() (eyes of the other players), leads() (does this player's
  *   game decide what changes?), roomChanged(inside) (inside(x, z): is it in a room that is another one now?)
@@ -26,8 +30,8 @@ const CLIMB = .5, DROP = 5.6;
 export function createMazeStage(THREE, host) {
   const { scene } = host;
   const world = createMazeWorld(THREE);
-  const builder = createMazeBuilder(THREE, world, { wallMeters: host.wallMeters, anisotropy: host.anisotropy });
   const occlusion = createMazeLightOcclusion(THREE, world);
+  const builder = createMazeBuilder(THREE, world, { wallMeters: host.wallMeters, anisotropy: host.anisotropy, power: occlusion.uniforms.uMazePower });
   const { CHUNK } = world;
   const balloons = createMazeBalloons(THREE, { scene, world, patch: (m) => occlusion.patchTree(m), burst: host.burst, sound: host.pop });
   const chunks = new Map(), jobs = new Map();
@@ -73,7 +77,7 @@ export function createMazeStage(THREE, host) {
   const materialOf = (name) => (name === "wall" ? host.wallMaterial() : name === "floor" ? host.floorMaterial() : name === "ceil" ? host.ceilingMaterial() : builder.materials()[name === "things" ? "prop" : name === "lamps" ? "glow" : name]);
   function meshOf(name, geometry) {
     const [title, cast, take] = HOW[name], mesh = new THREE.Mesh(geometry, materialOf(name));
-    mesh.name = "maze " + title; mesh.castShadow = !!cast; mesh.receiveShadow = !!take;
+    mesh.name = "maze " + title; mesh.castShadow = mesh.userData.casts = !!cast; mesh.receiveShadow = !!take;
     mesh.matrixAutoUpdate = false; mesh.userData.maze = true;
     occlusion.patchTree(mesh);
     return mesh;
@@ -95,7 +99,7 @@ export function createMazeStage(THREE, host) {
       mesh.frustumCulled = true;
     }
     balloons.add(c);
-    lampsDirty = true;
+    lampsDirty = true; sightAge++;
     world.flowChanged();
   }
   // ── Rooms that become other rooms ────────────────────────────────────────────────────
@@ -121,7 +125,7 @@ export function createMazeStage(THREE, host) {
       ch.pools = pools;
       balloons.swap(c, ids);
       host.roomChanged?.((x, z) => { const a = Math.floor((x - c.ox) / world.CELL), b = Math.floor((z - c.oz) / world.CELL); return a >= 0 && b >= 0 && a < world.N && b < world.N && ids.includes(c.room[b * world.N + a]); });
-      lampsDirty = true; world.flowChanged();
+      lampsDirty = true; sightAge++; world.flowChanged();
     },
   });
   /** What has changed in the nine chunks round one, as the worker wants it; `own`: for the one in the middle, if not as it is. */
@@ -149,7 +153,7 @@ export function createMazeStage(THREE, host) {
   function startWorker() {
     if (worker !== null || typeof Worker === "undefined") return;
     try {
-      worker = new Worker(new URL("./maze-worker.js?v=20261222-maze-v6", import.meta.url), { type: "module" });
+      worker = new Worker(new URL("./maze-worker.js?v=20261223-areas-v1", import.meta.url), { type: "module" });
       worker.onerror = (e) => { console.warn("[maze] no builder thread, building in the game's own:", e.message); worker.terminate(); worker = false; asked.clear(); shifts.cancel(); };
       worker.onmessage = ({ data }) => {
         if (!on || data.run !== run) return;
@@ -181,7 +185,7 @@ export function createMazeStage(THREE, host) {
     for (const p of ch.pools) { const i = host.waterBodies.indexOf(p); if (i >= 0) host.waterBodies.splice(i, 1); }
     balloons.drop(ch.cx, ch.cz);
     chunks.delete(key);
-    lampsDirty = true;
+    lampsDirty = true; sightAge++;
   }
   /** Chunks to have round (x, z), nearest first. */
   function wanted(x, z, far = BUILD_REACH) {
@@ -225,11 +229,19 @@ export function createMazeStage(THREE, host) {
   // whose light can be seen come first. A light changes lamps only by fading out and in again, so nothing switches.
   const points = [], spots = [], FADE = 1 / .3;
   let lampsDirty = true, lampX = Infinity, lampY = 0, lampZ = 0, lampAt = 0;
+  let sightAge = 0;   // moves on whenever walls come, go or change
+  /** The floor round a lamp that its light gets to. Lamp and walls stay put, so it is asked once, not every time. */
+  function spill(l, top, low) {
+    if (l.spill?.age === sightAge) return l.spill.spots;
+    const spots = [[2, 0], [-2, 0], [0, 2], [0, -2]].map(([a, b]) => [l.x + a, l.z + b]).filter(([x, z]) => !world.blocked(l.x, top, l.z, x, low, z, .1));
+    l.spill = { age: sightAge, spots };
+    return spots;
+  }
   /** Can the lamp itself, or the floor it lights, be seen from the eye? */
   function inSight(l, x, y, z) {
     const top = Math.min(l.y, l.under), low = l.floor + .1;
     if (!world.blocked(x, y, z, l.x, top, l.z, .1) || !world.blocked(x, y, z, l.x, low, l.z, .1)) return true;
-    for (const [a, b] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) if (!world.blocked(l.x, top, l.z, l.x + a, low, l.z + b, .1) && !world.blocked(x, y, z, l.x + a, low, l.z + b, .1)) return true;
+    for (const [sx, sz] of spill(l, top, low)) if (!world.blocked(x, y, z, sx, low, sz, .1)) return true;
     return false;
   }
   function choose(pool, kind, count, x, y, z) {
@@ -266,18 +278,77 @@ export function createMazeStage(THREE, host) {
       }
     } else u.level = Math.min(1, u.level + dt * FADE);
     const l = u.lamp;
-    light.intensity = l ? l.power * u.level * u.level * (l.flick ? mazeFlicker(t, l.flick) : 1) : 0;
+    light.intensity = l ? l.power * u.level * u.level * (l.flick ? mazeFlicker(t, l.flick) : 1) * (l.code > 1 ? occlusion.lampPower(l.code) : 1) : 0;
+  }
+  // ── Unstable circuits ────────────────────────────────────────────────────────────────
+  // Every span is drawn from an exponential spread round its usual length, so a flash or a quiet spell can be of any
+  // length at all. The first kind is mostly on, with a stutter now and then; the second is dark about half the time
+  // and stutters a little more than that.
+  // Everyone in one maze must see the same flicker, so the timing is not drawn from Math.random: it is a function of
+  // the maze's seed, the circuit's number and the wall clock. Time is cut into minutes, and each circuit starts every
+  // minute from the same quiet state, with its spans drawn from a generator seeded by that minute. The wall clock is
+  // what the game already shares between players (the moving parts of the PvP maps use it too).
+  const MINUTE = 60000;
+  const circuits = Array.from({ length: 254 }, (_, k) => ({ code: k + 2, kind: k + 2 < 129 ? 1 : 2, minute: NaN, seed: NaN, rnd: null, stutter: false, on: true, until: 0, next: Infinity }));
+  function mix(...xs) { let h = 0x811c9dc5; for (const x of xs) { h = Math.imul(h ^ (x | 0), 0x01000193); h ^= h >>> 15; } return h >>> 0 || 1; }
+  function generator(s) { return () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296; }; }
+  const mean = (q, stutter) => (q.kind === 1 ? (stutter ? 1.3 : 9) : (stutter ? 5.5 : 4.5));
+  const span = (q, m) => -Math.log(1 - q.rnd()) * m * 1000 + 1;
+  /** A circuit at the start of a minute: quiet or stuttering as its kind is, drawn from that minute's generator. */
+  function startMinute(q, at) {
+    q.rnd = generator(mix(world.seed, q.code, at / MINUTE));
+    q.stutter = q.rnd() < (q.kind === 1 ? .12 : .55);
+    q.on = q.stutter ? q.rnd() < .5 : q.kind === 1;
+    q.next = at;
+    q.until = at + span(q, mean(q, q.stutter));
+  }
+  /** Work the circuit on through every change up to `now`, in the order they fall. */
+  function advance(q, now) {
+    for (let k = 0; k < 100000; k++) {
+      const toggle = q.stutter ? q.next : Infinity;
+      if (Math.min(toggle, q.until) > now) break;
+      if (q.until <= toggle) {   // the mode changes
+        q.stutter = !q.stutter;
+        const t = q.until;
+        q.until = t + span(q, mean(q, q.stutter));
+        if (q.stutter) q.next = t; else q.on = q.kind === 1;   // quiet: the first stays lit, the second stays out
+      } else {
+        q.on = !q.on;
+        q.next = toggle + span(q, q.on ? (q.kind === 1 ? .14 : .11) : .08);
+      }
+    }
+  }
+  function switching(now) {
+    const minute = Math.floor(now / MINUTE);
+    for (const q of circuits) {
+      if (q.minute !== minute || q.seed !== world.seed) { q.minute = minute; q.seed = world.seed; startMinute(q, minute * MINUTE); }
+      advance(q, now);
+      occlusion.setPower(q.code, q.on ? 1 : 0);
+    }
   }
   // What the maze's own shader does not draw (the gun, the hands, zombies) takes the bounced light through the game's
   // sky light, by how bright it is where you stand. The maze's surfaces have it already and leave that part out.
-  const here = new THREE.Color(); let near = 0, hemiRest = null;
+  // In a dark or unstable room that sky light, the ambient fill and the moon go down with the room for all of those
+  // too; the maze's surfaces go by their own room, so their share is put back.
+  const here = new THREE.Color(); let near = 0, hemiRest = null, fillRest = 0, moonRest = 0, was = 0, is = 0, turn = 1, dim = 1;
   function ambient(camera, dt) {
     const hemi = host.hemi; if (!hemi) return;
-    hemiRest ??= hemi.intensity;
-    occlusion.glowAt(camera.position.x, camera.position.z, here);
+    if (hemiRest === null) { hemiRest = hemi.intensity; fillRest = host.fill?.()?.intensity || 0; moonRest = host.moon?.intensity || 0; }
+    const x = camera.position.x, z = camera.position.z;
+    occlusion.glowAt(x, z, here);
     near += ((here.r + here.g + here.b) / 3 - near) * (1 - Math.exp(-dt * 5));
-    hemi.intensity = hemiRest + near * 1.6;
-    occlusion.uniforms.uMazeHemi.value.setScalar(hemiRest / hemi.intensity);
+    const code = occlusion.codeAt(x, z);
+    if (code !== is) { was = is; is = code; turn = 0; }   // through a doorway: over a fifth of a second
+    turn = Math.min(1, turn + dt * 5);
+    const f = occlusion.fillPower(was) * (1 - turn) + occlusion.fillPower(is) * turn, rest = hemiRest + near * 1.6;
+    // The eye may not lift a dark room above neutral: its exposure stops at 1 there (1.7 in full light, as before).
+    host.adaptCap?.(1 + .7 * Math.min(1, f));
+    hemi.intensity = rest * f;
+    const fill = host.fill?.(); if (fill) fill.intensity = fillRest * f;
+    if (host.moon) host.moon.intensity = moonRest * f;
+    occlusion.uniforms.uMazeHemi.value.setScalar(hemiRest / rest / f);
+    occlusion.uniforms.uMazeSun.value = 1 / f;
+    dim += ((is === 1 ? .06 : 1) - dim) * (1 - Math.exp(-dt * 2.5));
   }
   // ── Haze ─────────────────────────────────────────────────────────────────────────────
   // Out in a painted meadow the distance is pale, not black; with your head under water it is the water. Only the colour
@@ -294,19 +365,20 @@ export function createMazeStage(THREE, host) {
     let rest = true;
     if (under) { goal.setHex(under.tint).multiplyScalar(.5); rest = false; }
     else if (h !== null && h !== undefined) { goal.setHex(h).multiplyScalar(.42); rest = false; }
-    if (rest) { plainGoal.copy(fogRest); goal.copy(backRest); }
+    if (rest) { plainGoal.copy(fogRest).multiplyScalar(dim); goal.copy(backRest).multiplyScalar(dim); }
     // Without post-processing fog is mixed in after the picture is encoded, so its colour has to be encoded already.
-    else if (host.linearFog()) plainGoal.copy(goal); else plainGoal.copy(goal).convertLinearToSRGB();
+    else { if (!under) goal.multiplyScalar(dim); if (host.linearFog()) plainGoal.copy(goal); else plainGoal.copy(goal).convertLinearToSRGB(); }
     fogNow.lerp(plainGoal, k); backNow.lerp(goal, k); thickNow += ((under ? thickRest * 3.4 : thickRest) - thickNow) * k;
     f.color.copy(fogNow); f.density = thickNow; scene.background.copy(backNow);
   }
 
   let lastT = 0;
-  function light(camera) {
+  /** `torchAtEye`: first person, where the torch sits by the eye. */
+  function light(camera, torchAtEye = false) {
     const { x, y, z } = camera.position, now = performance.now(), t = (now / 1000) % 3600, dt = Math.min(.05, Math.max(0, (now - lastT) / 1000));
     lastT = now;
     builder.tick(t);
-    occlusion.relax(); ambient(camera, dt); haze(x, y, z, dt);
+    switching(Date.now()); occlusion.relax(); ambient(camera, dt); haze(x, y, z, dt);
     const moved = (x - lampX) ** 2 + (y - lampY) ** 2 + (z - lampZ) ** 2;
     if (lampsDirty || moved > .04 && now > lampAt) {
       choose(points, "point", host.pointLights, x, y, z); choose(spots, "spot", host.spotLights, x, y, z);
@@ -319,7 +391,10 @@ export function createMazeStage(THREE, host) {
     // Wall materials are swapped when the wall texture loads or the detail setting changes: keep them patched.
     if (now < patchAt) return;
     patchAt = now + 500;
-    for (const ch of chunks.values()) for (const m of ch.meshes) occlusion.patchTree(m);
+    for (const ch of chunks.values()) {
+      const casting = !torchAtEye || reach(ch.cx, ch.cz, x, z) < TORCH_CASTS;
+      for (const m of ch.meshes) { occlusion.patchTree(m); m.castShadow = casting && m.userData.casts; }
+    }
   }
 
   // ── Zombies ──────────────────────────────────────────────────────────────────────────
@@ -433,6 +508,8 @@ export function createMazeStage(THREE, host) {
 
   return {
     world, builder, occlusion, chunks, balloons, shifts, light, stream, wanted, gap, walk, settle, direct, roomy, spot, lost, play,
+    /** The printed sheet's filtering follows the graphics level. */
+    setAnisotropy(a) { const sheet = builder.prints?.texture; if (sheet) { sheet.anisotropy = a; sheet.needsUpdate = true; } },
     get lights() { return { points, spots }; },
     /** Start a maze. `lore`: what the player has seen before (maze-journal.js). Call `ready(x, z)` once the player stands somewhere. */
     begin(seed, lore = { level: 0, seen: {} }) {
@@ -467,9 +544,13 @@ export function createMazeStage(THREE, host) {
       for (const l of [...points, ...spots]) { scene.remove(l); if (l.target) scene.remove(l.target); l.dispose(); }
       points.length = spots.length = 0; lampX = Infinity; lampsDirty = true;
       if (warm) { scene.remove(warm); for (const m of warm.children) m.geometry.dispose(); warm = null; }
-      balloons.clear(); fogSet = false;
+      balloons.clear();
+      // The haze as the game had it (it may be black from a dark room), unless the game has already set its own.
+      if (fogSet && scene.fog?.isFogExp2 && scene.background?.isColor && scene.fog.color.equals(fogNow)) { scene.fog.color.copy(fogRest); scene.fog.density = thickRest; scene.background.copy(backRest); }
+      fogSet = false;
       occlusion.off(); occlusion.clear();
-      if (hemiRest !== null) { host.hemi.intensity = hemiRest; hemiRest = null; near = 0; }
+      host.adaptCap?.(1.7);
+      if (hemiRest !== null) { host.hemi.intensity = hemiRest; if (host.moon) host.moon.intensity = moonRest; hemiRest = null; near = 0; was = is = 0; turn = dim = 1; }
     },
     get on() { return on; },
     /** How long the other thread took over its last chunks (ms), or false when there is none. */

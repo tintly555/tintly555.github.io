@@ -9,7 +9,7 @@
  */
 import { ridgeline } from "./landscape.js?v=20261221-huge-v5";
 import { mergeGeometries } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/BufferGeometryUtils.js";
-import { batchBox } from "./world-detail.js?v=20261222-maze-v6";
+import { batchBox } from "./world-detail.js?v=20261223-maze-perf-v1";
 import { createSurfaces, rngFor, fbm } from "./gauntlet-surfaces.js?v=20261221-yard-v2";
 
 const TAU = Math.PI * 2;

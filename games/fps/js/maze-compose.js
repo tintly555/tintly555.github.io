@@ -6,7 +6,7 @@
  * Every table maps a name to [level, weight, function]. `level` is when it may first turn up. Add an entry and it is in
  * the game. Pure functions of the chunk's random numbers, like everything else the maze is made from.
  */
-import { PLANTS, addDrum, addScreen, makeCorners, makeLand, makeRoof, makeWalls, plant } from "./maze-forms.js?v=20261222-maze-v6";
+import { PLANTS, addDrum, addScreen, makeCorners, makeLand, makeRoof, makeWalls, plant } from "./maze-forms.js?v=20261223-areas-v1";
 
 const N = 15, CELL = 52 / N, U = .3;
 const col = (i) => i % N, row = (i) => (i / N) | 0;
@@ -56,7 +56,7 @@ const FLOORS = {
 
 /** Floor heights and the height of the ceiling. */
 export function planMade(g, room, r) {
-  const R = g.realm, F = measure(room, r), own = R && !room.stray, big = room.cells.length;
+  const R = room.alien || g.realm, F = measure(room, r), own = R && (!room.stray || room.alien), big = room.cells.length;
   const from = (table, list) => { const l = own && list?.length ? list : Object.keys(table).filter((k) => table[k][0] <= (R ? R.level + 10 : 4)); return r.weigh(l.map((k) => [k, table[k][1]])); };
   const mix = room.mix = { floor: room.level0 || !room.rect ? "flat" : from(FLOORS, R?.floors), top: from(TOPS, R?.tops), inner: from(INNERS, R?.inners), pattern: from(PATTERNS, R?.patterns), ideas: [from(IDEAS, R?.ideas), from(IDEAS, R?.ideas)] };
   if (F.W < 3 && ["pitch", "mesa", "quarters", "crossed", "balcony", "moat"].includes(mix.floor)) mix.floor = "flat";
@@ -102,7 +102,7 @@ const TOPS = {
 };
 /** Curves: a shaped roof, corners and walls, from what the realm builds with. */
 export function bendMade(g, room, r) {
-  const R = g.realm, own = R && !room.stray, top = room.mix?.top, bent = own ? R.bent : .5;
+  const R = room.alien || g.realm, own = R && (!room.stray || room.alien), top = room.mix?.top, bent = own ? R.bent : .5;
   if (top === "vault" || r.chance(bent * .5)) shaped(own ? r.pick(R.roofs) : r.pick(["barrel", "dome", "groin", "tent", "sag", "wave"]))(g, room, r);
   if (room.rect && r.chance(bent * .7)) makeCorners(g, room, own ? R.corners : "round", r, r.pick([.45, 1]));
   else if (room.rect && r.chance(bent * .5)) makeWalls(g, room, own ? r.pick(R.walls) : "wave", r.range(.25, .95), r);

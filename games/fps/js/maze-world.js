@@ -15,12 +15,12 @@
  * Heights are in units of U = 0.3 m. One unit is a step the player walks up without jumping (STEP_UP is 0.32), so
  * floors one unit apart need no stairs; anything more gets a flight (up to 6 units a cell).
  */
-import { decorateRoom, planRoom, ROOM_TYPES, propParts } from "./maze-rooms.js?v=20261222-maze-v6";
-import { bendRoom, formBoxes, formFaces, landAt, roofAt } from "./maze-forms.js?v=20261222-maze-v6";
-import { LOOKS, SKIN } from "./maze-skins.js?v=20261222-maze-v6";
-import { dealFamilies, expanseFamily, familyFor, fresh, makeRealm, partOf, some, strayLook } from "./maze-realms.js?v=20261222-maze-v6";
-import { VOCABULARY } from "./maze-compose.js?v=20261222-maze-v6";
-import { decay, dressWild, planWild, WILDS } from "./maze-wilds.js?v=20261222-maze-v6";
+import { decorateRoom, planRoom, ROOM_TYPES, propParts } from "./maze-rooms.js?v=20261223-areas-v1";
+import { bendRoom, formBoxes, formFaces, landAt, roofAt } from "./maze-forms.js?v=20261223-areas-v1";
+import { LOOKS, SKIN } from "./maze-skins.js?v=20261223-areas-v1";
+import { areaFamily, fresh, makeRealm, partOf, some, strayLook } from "./maze-realms.js?v=20261223-areas-v1";
+import { VOCABULARY } from "./maze-compose.js?v=20261223-areas-v1";
+import { decay, dressWild, planWild, WILDS } from "./maze-wilds.js?v=20261223-areas-v1";
 
 export const CHUNK = 52;
 export const N = 15;
@@ -95,52 +95,71 @@ export function createMazeWorld(THREE) {
   const keyOf = (cx, cz) => (cx + 32768) * 65536 + (cz + 32768);
 
   // ── Places bigger than a chunk ───────────────────────────────────────────────────────
-  let lore = { level: 0, seen: {} }, deck = [];
+  let lore = { level: 0, seen: {} };
   const realms = new Map();
   /** How strange things may be `far` chunks from the start. */
   const depthAt = (far) => lore.level + far * .35;
-  const PATCH = 2.1, WIDE = 12, expanses = new Map();
-  /** Block (p, q) of 12 x 12 chunks may have an expanse: this is the one, or null. */
-  function expanseOf(p, q) {
-    const key = p + "," + q; let E = expanses.get(key);
-    if (E === undefined) {
-      const r = makeRng(hash(seed, p, q, 0x3a57e)); E = null;
-      if (r.chance(.6)) {
-        const long = r.range(4.4, 6.8), short = r.range(3.1, 4.4), turn = r() * Math.PI; let x = (p + r()) * WIDE, z = (q + r()) * WIDE;
-        const d = Math.hypot(x, z) || 1, clear = Math.max(1, (long + 3) / d); x *= clear; z *= clear;
-        E = { x, z, long, short, c: Math.cos(turn), s: Math.sin(turn), key: p * 7919 + q, p, q, rank: r(), alone: undefined, realm: null };
-      }
-      expanses.set(key, E);
-    }
-    return E;
+  // ── Areas ──
+  // The maze is cut up twice, each time on its own: into theme areas (what a place is made of) and light areas (how it
+  // is lit). Both are large blocks: most are one area, some are halved, fewer quartered, so the smaller a piece is the
+  // rarer it is. The start lies well inside an uncut block.
+  const PATCH = 2.1, THEME = 24, LIGHTS = 8, themes = new Map(), lights = new Map(), starts = new Map();
+  /** Smooth noise, -1..1, at (x, z) in units of its own grain. */
+  function noise(x, z, salt) {
+    const i = Math.floor(x), j = Math.floor(z), u = x - i, v = z - j, q = (a, b) => hash(seed, a, b, salt) / 2147483648 - 1, e = u * u * (3 - 2 * u), f = v * v * (3 - 2 * v);
+    return (q(i, j) * (1 - e) + q(i + 1, j) * e) * (1 - f) + (q(i, j + 1) * (1 - e) + q(i + 1, j + 1) * e) * f;
   }
-  /** Two that would run into each other cut each other short: the one of the lower rank is left out. */
-  function alone(E) {
-    if (E.alone !== undefined) return E.alone;
-    for (let b = -3; b <= 3; b++) for (let a = -3; a <= 3; a++) { const o = expanseOf(E.p + a, E.q + b); if (o && o !== E && o.rank > E.rank && Math.hypot(o.x - E.x, o.z - E.z) < o.long + E.long + 1) return E.alone = false; }
-    return E.alone = true;
+  /** Where the grid of blocks lies: shifted so that the start is in a block's middle part. */
+  function startOf(block, salt) {
+    let q = starts.get(salt);
+    if (!q) { const r = makeRng(hash(seed, block, 3, salt)); starts.set(salt, q = { x: block * r.range(.3, .7), z: block * r.range(.3, .7) }); }
+    return q;
+  }
+  /** The area of the `block`-sized cutting that the point (x, z), in chunks, is in: { key, x, z: its middle, home }. */
+  function areaOf(x, z, block, salt) {
+    const o = startOf(block, salt), gx = (x + o.x) / block, gz = (z + o.z) / block, p = Math.floor(gx), q = Math.floor(gz), home = !p && !q;
+    let u = gx - p, v = gz - q, w = 1, h = 1, i = 0, j = 0;
+    const r = makeRng(hash(seed, p, q, salt)), cut = home ? 0 : r();
+    if (cut > .88) {   // quarters, and now and then a quarter in four again
+      w = h = .5; i = u < .5 ? 0 : 1; j = v < .5 ? 0 : 1;
+      if (makeRng(hash(seed, p * 4 + i, q * 4 + j, salt ^ 0x5151))() < .2) { w = h = .25; i = Math.min(3, Math.floor(u * 4)); j = Math.min(3, Math.floor(v * 4)); }
+    }
+    else if (cut > .64) { if (r.chance(.5)) { w = .5; i = u < .5 ? 0 : 1; } else { h = .5; j = v < .5 ? 0 : 1; } }   // halves
+    return { key: p + "," + q + "," + w + "," + h + "," + i + "," + j, x: (p + (i + .5) * w) * block - o.x, z: (q + (j + .5) * h) * block - o.z, home };
   }
   /**
-   * The expanse a point (in chunks) lies in, or null: a single realm 450 to 700 m long and 320 to 450 m wide. About a
-   * seventh of the maze, never the start itself, but mostly one within reach of it.
+   * The theme area a point (in chunks) is in: { family, realm, x, z }. Plain concrete, the maze as it always was, is by
+   * far the most likely; any other one family is rare beside it. The start is always concrete.
    */
-  function expanseAt(x, z) {
-    const gx = Math.floor(x / WIDE), gz = Math.floor(z / WIDE);
-    for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) {
-      const E = expanseOf(gx + a, gz + b); if (!E) continue;
-      const dx = x - E.x, dz = z - E.z; if (((dx * E.c + dz * E.s) / E.long) ** 2 + ((dz * E.c - dx * E.s) / E.short) ** 2 < 1 && alone(E)) return E;
+  function themeAt(x, z) {
+    const A = areaOf(x, z, THEME, 0x3a57e); let T = themes.get(A.key);
+    if (!T) {
+      const depth = depthAt(Math.hypot(A.x, A.z)), r = makeRng(hash(seed, Math.round(A.x * 4), Math.round(A.z * 4), 0x3a57f));
+      themes.set(A.key, T = { x: A.x, z: A.z, depth, family: A.home || r.chance(.55) ? "concrete" : areaFamily(r, depth, lore.seen), realm: null });
     }
-    return null;
+    return T;
   }
-  /** What an expanse is all over. */
-  function realmOf(E) {
-    if (E.realm) return E.realm;
-    const depth = depthAt(Math.hypot(E.x, E.z)), r = makeRng(hash(seed, E.key, 1, 0x3a57f)), h = hash(seed, E.key, 2, 0x3a580);
-    E.realm = makeRealm(r, h, expanseFamily(r, depth, lore.seen), depth, lore.seen, VOCABULARY);
-    E.realm.at = [E.x * CHUNK, E.z * CHUNK]; E.realm.wide = 1;
-    return E.realm;
+  /**
+   * How a point (metres) is lit: 0 bright, 1 unstable (mostly lit, now and then it flickers), 2 unstable (half dark,
+   * half flickering), 3 dark. The start is always bright. The borders wander, a few tens of metres either way.
+   */
+  function lightAt(mx, mz) {
+    const x = mx / CHUNK, z = mz / CHUNK, A = areaOf(x + noise(x / 2.5, z / 2.5, 0x11a7) * 1.1, z + noise(x / 2.5, z / 2.5, 0x22b8) * 1.1, LIGHTS, 0x71947);
+    let mode = lights.get(A.key);
+    if (mode === undefined) lights.set(A.key, mode = A.home ? 0 : makeRng(hash(seed, Math.round(A.x * 4), Math.round(A.z * 4), 0x71948)).weigh([[0, 52], [1, 18], [2, 14], [3, 16]]));
+    return mode;
   }
-  /** The realm chunk (cx, cz) is in: a patch about two chunks across where everything belongs together (maze-realms.js), or its part of an expanse. */
+  /** What a theme area of one family is all over. */
+  function realmOf(T) {
+    if (T.realm) return T.realm;
+    const at = [Math.round(T.x * 4), Math.round(T.z * 4)], r = makeRng(hash(seed, at[0], at[1], 0x3a580));
+    T.realm = makeRealm(r, hash(seed, at[0], at[1], 0x3a581), T.family, T.depth, lore.seen, VOCABULARY);
+    return T.realm;
+  }
+  /**
+   * The realm chunk (cx, cz) is in: a patch about two chunks across with floor plans of its own. Its surfaces, furniture,
+   * lamps and doors are its theme area's; concrete patches also have each their own habits, as they always had.
+   */
   function realmAt(cx, cz) {
     let best = null, d = 1e9;
     const gx = Math.floor(cx / PATCH), gz = Math.floor(cz / PATCH);
@@ -150,10 +169,8 @@ export function createMazeWorld(THREE) {
     }
     const [p, q, x, z, h] = best, key = p + "," + q; let R = realms.get(key);
     if (!R) {
-      const depth = depthAt(Math.hypot(x, z)), E = expanseAt(x, z);
-      if (E) { R = partOf(realmOf(E), makeRng(hash(seed, p, q, 0x5ea1)), depth, lore.seen, VOCABULARY); realms.set(key, R); return R; }
-      const family = familyFor(deck, p, q, (k) => (hash(seed, p, q, 0x2ea17 + k * 977) >>> 8 & 65535) / 65536, depth);
-      R = makeRealm(makeRng(hash(seed, p, q, 0x5ea1)), h, family, depth, lore.seen, VOCABULARY);
+      const depth = depthAt(Math.hypot(x, z)), T = themeAt(x, z), r = makeRng(hash(seed, p, q, 0x5ea1));
+      R = T.family === "concrete" ? makeRealm(r, h, "concrete", depth, lore.seen, VOCABULARY) : partOf(realmOf(T), r, depth, lore.seen, VOCABULARY);
       R.at = [x * CHUNK, z * CHUNK]; realms.set(key, R);
     }
     return R;
@@ -171,10 +188,10 @@ export function createMazeWorld(THREE) {
       const r = makeRng(hash(seed, bx, bz, 0x4e610)), far = Math.hypot(bx + .5, bz + .5) * BLOCK;
       list = [];
       const clear = (x, z, w, h) => !(x <= 0 && z <= 0 && x + w > 0 && z + h > 0) && list.every((q) => x >= q.x + q.w || q.x >= x + w || z >= q.z + q.h || q.z >= z + h);
-      const add = (kind, w, h, lo, hi, echo) => { for (let t = 0; t < 14; t++) { const x = bx * BLOCK + r.int(lo, hi - w), z = bz * BLOCK + r.int(lo, hi - h); if (clear(x, z, w, h) && (echo || !expanseAt(x + w / 2, z + h / 2))) { list.push({ kind, x, z, w, h, echo, seed: hash(seed, x, z, 0x77aa1 + w * 31 + h) }); return; } } };
+      const add = (kind, w, h, lo, hi, echo) => { for (let t = 0; t < 14; t++) { const x = bx * BLOCK + r.int(lo, hi - w), z = bz * BLOCK + r.int(lo, hi - h); if (clear(x, z, w, h) && (echo || themeAt(x + w / 2, z + h / 2).family === "concrete")) { list.push({ kind, x, z, w, h, echo, seed: hash(seed, x, z, 0x77aa1 + w * 31 + h) }); return; } } };
       const depth = depthAt(far), kinds = Object.keys(WILDS).filter((k) => (WILDS[k].min || 0) <= depth);
-      if (r.chance(.75)) for (const kind of some(r, kinds.map((k) => [k, fresh(lore.seen["w:" + k])]), 1)) { const [w, h] = r.pick(WILDS[kind].size); add(kind, w, h, 0, BLOCK, 0); }
-      if (r.chance(.3)) { const long = r.pick([2, 3, 3]); if (r.chance(.5)) add("echo", long, 1, 1, BLOCK - 1, 1); else add("echo", 1, long, 1, BLOCK - 1, 1); }
+      if (r.chance(.45)) for (const kind of some(r, kinds.map((k) => [k, fresh(lore.seen["w:" + k])]), 1)) { const [w, h] = r.pick(WILDS[kind].size); add(kind, w, h, 0, BLOCK, 0); }
+      if (r.chance(.15)) { const long = r.pick([2, 3, 3]); if (r.chance(.5)) add("echo", long, 1, 1, BLOCK - 1, 1); else add("echo", 1, long, 1, BLOCK - 1, 1); }
       regions.set(key, list);
       if (regions.size > 200) regions.delete(regions.keys().next().value);
     }
@@ -290,7 +307,7 @@ export function createMazeWorld(THREE) {
       if (!plain && !fitsPortals(g, room)) {
         for (const i of room.cells) { g.level[i] = rel[i] = g.rise[i] = g.steps[i] = g.claim[i] = g.deckNav[i] = g.pit[i] = g.den[i] = 0; g.dir[i] = g.zone[i] = g.deckZone[i] = -1; g.deck[i] = -999; }
         while (zones.length && zones[zones.length - 1].room === room) zones.pop();
-        g.rooms[room.id] = { id: room.id, x: room.x, y: room.y, w: room.w, h: room.h, cells: room.cells, rect: room.rect, look: room.look, light: room.light, stray: room.stray, type: room.rect && Math.min(room.w, room.h) > 1 ? "made" : "hall", level0: true };
+        g.rooms[room.id] = { id: room.id, x: room.x, y: room.y, w: room.w, h: room.h, cells: room.cells, rect: room.rect, look: room.look, light: room.light, stray: room.stray, alien: room.alien, type: room.rect && Math.min(room.w, room.h) > 1 ? "made" : "hall", level0: true };
         planRoom(g, g.rooms[room.id], r);
         if (!fitsPortals(g, g.rooms[room.id])) for (const i of room.cells) rel[i] = 0;
         g.addZone(g.rooms[room.id], room.cells);
@@ -317,7 +334,7 @@ export function createMazeWorld(THREE) {
     if (!plain && !openUp(g, r, attempt)) return fail("ways", g);
     settleCeilings(g, sides);
     const tools = api(g, r);
-    if (!plain) for (const room of g.rooms) { if (room.den) openDen(g, room, r); else { const { bend } = ROOM_TYPES[room.type]; if (bend) bend(g, room, r); else bendRoom(g, room, r, g.far, room.stray ? null : R); checkForms(g, room); } }
+    if (!plain) for (const room of g.rooms) { if (room.den) openDen(g, room, r); else { const { bend } = ROOM_TYPES[room.type]; if (bend) bend(g, room, r); else bendRoom(g, room, r, g.far, room.alien || (room.stray ? null : R)); checkForms(g, room); } }
     if (!plain) floodRooms(g, r);
     for (const room of g.rooms) decorateRoom(g, room, r, tools);
     settleCeilings(g, sides);
@@ -330,8 +347,8 @@ export function createMazeWorld(THREE) {
 
   /** The surfaces of a room: its realm's, or for the odd one out any others there are. */
   function dressAs(g, room, r) {
-    const R = g.realm, spec = ROOM_TYPES[room.type];
-    room.look = g.plain ? null : room.stray ? spec.look && r.chance(.85) ? LOOKS[r.pick(spec.look)] : strayLook(r, R.level) : R.looks[1] && room.cells.length >= 18 ? R.looks[1] : R.looks[0];
+    const R = room.alien || g.realm, spec = ROOM_TYPES[room.type];
+    room.look = g.plain ? null : room.stray && spec.look && r.chance(.85) ? LOOKS[r.pick(spec.look)] : room.stray && !room.alien ? strayLook(r, R.level) : R.looks[1] && room.cells.length >= 18 ? R.looks[1] : R.looks[0];
     room.light = room.look?.light;
   }
   /** Low realms and high ones. Rooms that are about their height, and made-up ones, see to it themselves. */
@@ -340,18 +357,34 @@ export function createMazeWorld(THREE) {
     room.tall = Math.max(2.4, Math.min(Math.max(20, room.tall), room.tall * k));
   }
   /**
-   * The odd one out: in most chunks a single room belongs somewhere else altogether, with its own kind, surfaces and
-   * furniture. Everything round it keeps to the realm, which is what makes it odd.
+   * The odd one out. Now and then, in about one chunk in fourteen, a room or two neighbouring rooms belong to another
+   * theme altogether: its surfaces, furniture, lamps and kind of room. Everything round them keeps to the area.
    */
   function pickStray(g, r) {
-    if (!r.chance(g.realm.wide ? .3 : g.realm.family === "concrete" ? .72 : .5)) return;
+    if (!r.chance(.07)) return;
     const list = g.rooms.filter((room) => room.rect && room.cells.length >= 4 && room.cells.length <= 64); if (!list.length) return;
-    const room = r.pick(list), kinds = typesFor(g, room, 1); room.stray = 1;
-    if (kinds.length) room.type = r.weigh(kinds);
+    const first = r.pick(list), other = otherRealm(g, r), rooms = [first];
+    if (r.chance(.35)) {
+      const next = list.filter((q) => q !== first && q.cells.some((i) => [0, 1, 2, 3].some((s) => { const j = g.next(i, s); return j >= 0 && g.room[j] === first.id; })));
+      if (next.length) rooms.push(r.pick(next));
+    }
+    for (const room of rooms) {
+      room.stray = 1; room.alien = other;
+      const own = typesFor(g, room, 0, other), kinds = own.length ? own : typesFor(g, room, 1);
+      if (kinds.length) room.type = r.weigh(kinds);
+    }
+  }
+  /** A theme other than the one here, made for a room or two. */
+  function otherRealm(g, r) {
+    const level = g.realm.level;
+    const family = g.realm.family !== "concrete" && r.chance(.3) ? "concrete" : areaFamily(r, level + 10, lore.seen, g.realm.family);
+    const R = makeRealm(r, hash(seed, g.cx, g.cz, 0x0dd), family, level, lore.seen, VOCABULARY);
+    R.at = g.realm.at;   // where its sizes are measured from, if it has the rule about that
+    return R;
   }
   /** The kinds of room this one's size would do for, with weights: out of its realm's, or (`any`) of all there are. */
-  function typesFor(g, room, any) {
-    const W = Math.min(room.w, room.h), L = Math.max(room.w, room.h), R = g.realm, out = [], rim = room.x > 0 && room.y > 0 && room.x + room.w < N && room.y + room.h < N;
+  function typesFor(g, room, any, R = g.realm) {
+    const W = Math.min(room.w, room.h), L = Math.max(room.w, room.h), out = [], rim = room.x > 0 && room.y > 0 && room.x + room.w < N && room.y + room.h < N;
     const fits = (q) => (W >= q.w[0] && W <= q.w[1] && L >= q.h[0] && L <= q.h[1]) || (L >= q.w[0] && L <= q.w[1] && W >= q.h[0] && W <= q.h[1]);
     for (const [name, spec] of Object.entries(ROOM_TYPES)) {
       if (!spec.w || name === "den" || name === "crawlway" || spec.inner && !rim || !fits(spec)) continue;
@@ -364,7 +397,7 @@ export function createMazeWorld(THREE) {
   function mark(g, room) {
     const { mix } = room; room.marks = ["t:" + room.type];
     if (mix) room.marks.push(...[mix.floor, mix.inner, mix.top, mix.pattern, ...mix.ideas].map((k) => "i:" + k));
-    if (!room.stray && g.realm) room.marks.push("f:" + g.realm.family, ...g.realm.rules.map((k) => "u:" + k));
+    const R = room.alien || (!room.stray && g.realm); if (R) room.marks.push("f:" + R.family, ...R.rules.map((k) => "u:" + k));
   }
 
   /**
@@ -474,8 +507,10 @@ export function createMazeWorld(THREE) {
         else if (e.fill) { e.door = e.fill.door; delete e.fill; }   // it had been walled up: open again
       }
     }
-    const room = g.rooms[id] = { id, x: old.x, y: old.y, w: old.w, h: old.h, cells, rect: old.rect, stray: r.chance(.3) ? 1 : 0, level0: t > 7, turns: (old.turns || 0) + 1 }, ways = waysOf(g, room);
-    const kinds = t > 9 ? [] : typesFor(g, room, room.stray); room.type = old.rect && Math.min(old.w, old.h) > 1 ? kinds.length ? r.weigh(kinds) : "made" : "hall";
+    const room = g.rooms[id] = { id, x: old.x, y: old.y, w: old.w, h: old.h, cells, rect: old.rect, stray: r.chance(.03) ? 1 : 0, level0: t > 7, turns: (old.turns || 0) + 1 }, ways = waysOf(g, room);
+    if (room.stray) room.alien = otherRealm(g, r);
+    const own = t > 9 ? [] : typesFor(g, room, 0, room.alien || g.realm), kinds = own.length || !room.stray || t > 9 ? own : typesFor(g, room, 1);
+    room.type = old.rect && Math.min(old.w, old.h) > 1 ? kinds.length ? r.weigh(kinds) : "made" : "hall";
     dressAs(g, room, r);
     const first = g.zones.length; planRoom(g, room, r); raise(g, room);
     const loose = cells.filter((i) => g.zone[i] < 0 && !g.pit[i]); if (loose.length) g.addZone(room, loose);
@@ -495,7 +530,7 @@ export function createMazeWorld(THREE) {
     }
     if (!joinParts(g, r, zones)) return false;
     settleCeilings(g, sides);
-    const { bend } = ROOM_TYPES[room.type]; if (bend) bend(g, room, r); else bendRoom(g, room, r, g.far, room.stray ? null : g.realm);
+    const { bend } = ROOM_TYPES[room.type]; if (bend) bend(g, room, r); else bendRoom(g, room, r, g.far, room.alien || (room.stray ? null : g.realm));
     checkForms(g, room); decorateRoom(g, room, r, api(g, r)); settleCeilings(g, sides); placeBorderDoors(g); barLanes(g);
     if (!allReachable(g)) return false;
     finishLamps(g); mark(g, room);
@@ -1152,8 +1187,24 @@ export function createMazeWorld(THREE) {
     return drop > 0 && drop < 5.6 && a[0] === a[1] && !e.rail ? 2 : 0;
   }
 
+  /**
+   * Which switch each room is on: 0 lit as ever, 1 dark, 2..128 and 129..255 the unstable circuits of the two kinds
+   * (maze-stage.js works them). A room goes by where its middle is; a wild place has one circuit all over.
+   */
+  function circuits(g) {
+    for (const room of g.rooms) {
+      const mode = lightAt(g.ox + (room.x + room.w / 2) * CELL, g.oz + (room.y + room.h / 2) * CELL);
+      const h = room.wild ? hash(seed, Math.floor(g.cx / BLOCK), Math.floor(g.cz / BLOCK), 0xc1c0) : hash(seed, g.cx * 512 + room.id, g.cz, 0xc1c1);
+      room.code = mode === 0 ? 0 : mode === 3 ? 1 : (mode === 1 ? 2 : 129) + h % 127;
+    }
+  }
+  /** In the dark these still show: a set with no signal, a candle. */
+  const STILL_LIT = new Set(["candle", "tv", "tvs", "screen"]);
   /** Lamps hang from the ceiling of the finished room. */
   function finishLamps(g) {
+    circuits(g);
+    for (const l of g.lamps) l.code = g.rooms[g.room[l.i]]?.code || 0;
+    g.lamps = g.lamps.filter((l) => l.code !== 1 || l.kind !== "glow" || STILL_LIT.has(l.of));
     for (const l of g.lamps) {
       if (l.at) { [l.x, l.y, l.z] = l.at; continue; }
       l.x = g.ox + (l.i % N + (l.u ?? 0.5)) * CELL;
@@ -1371,7 +1422,7 @@ export function createMazeWorld(THREE) {
   function pack(c) {
     const out = { sent: true };
     for (const k of ["cx", "cz", "ox", "oz", "room", "level", "rise", "dir", "steps", "ceil", "deck", "deckNav", "columns", "west", "north", "lamps", "props", "water", "busy", "bar", "pit", "den", "boxes", "from", "list", "tris", "triFrom", "triList", "moves", "attempt", "wild", "echo", "changed"]) out[k] = c[k];
-    out.rooms = c.rooms.map(({ id, type, x, y, w, h, cells, tall, base, wild, land, roof, forms, look, light, tint, den, walled, turns, marks }) => ({ id, type, x, y, w, h, cells, tall, base, wild, land, roof, forms, look, light, tint, den, walled, turns, marks }));
+    out.rooms = c.rooms.map(({ id, type, x, y, w, h, cells, tall, base, wild, land, roof, forms, look, light, tint, den, walled, turns, marks, code }) => ({ id, type, x, y, w, h, cells, tall, base, wild, land, roof, forms, look, light, tint, den, walled, turns, marks, code }));
     return out;
   }
   /** Take in a chunk that another thread made. */
@@ -1750,7 +1801,7 @@ export function createMazeWorld(THREE) {
       }
     }
     out[o + 10] = h.deck[j] > -900 ? h.deck[j] * U : FAR;
-    out[o + 11] = 0;
+    out[o + 11] = h.rooms[h.room[j]]?.code || 0;
   }
 
   return {
@@ -1759,7 +1810,7 @@ export function createMazeWorld(THREE) {
     set eager(v) { eager = v; },
     get seed() { return seed; },
     /** Start another maze. `known`: { level, seen } from maze-journal.js; both threads must be given the same. */
-    setSeed(s, known) { seed = s >>> 0; lore = known || { level: 0, seen: {} }; deck = dealFamilies(makeRng(hash(seed, 7, 7, 0xdec4)), lore.seen); shifts.clear(); realms.clear(); expanses.clear(); chunks.clear(); borders.clear(); regions.clear(); lastKey = NaN; lastChunk = null; flowReady = false; flowKey = ""; },
+    setSeed(s, known) { seed = s >>> 0; lore = known || { level: 0, seen: {} }; shifts.clear(); realms.clear(); themes.clear(); lights.clear(); starts.clear(); chunks.clear(); borders.clear(); regions.clear(); lastKey = NaN; lastChunk = null; flowReady = false; flowKey = ""; },
     chunk, has: (cx, cz) => chunks.has(keyOf(cx, cz)), solids, moves, pack, adopt, replace, setShifts, holes, changeable,
     shiftsOf: (cx, cz) => shifts.get(keyOf(cx, cz)) || [],
     /** Forget chunks nobody is near (they come back the same). */
@@ -1773,6 +1824,6 @@ export function createMazeWorld(THREE) {
     /** The room at a point: { type, tall, cells }. */
     roomAt(x, z) { const { c, i } = locate(x, z); return c.rooms[c.room[i]]; },
     flowChanged() { flowReady = false; },
-    walkable, fails, regionAt, realmAt, expanseAt, waysOf,
+    walkable, fails, regionAt, realmAt, themeAt, lightAt, waysOf,
   };
 }

@@ -204,13 +204,13 @@ export const METER = `
 
 export const ADAPT = `
   uniform sampler2D tMeter,tPrevious;
-  uniform float uDelta,uReset,uHighlightGuard;
+  uniform float uDelta,uReset,uHighlightGuard,uCap;
   void main(){
     vec2 meter=textureLod(tMeter,vec2(.5),5.).rg;
     float logAverage=meter.r*12.-8.;
     // Meter the whole frame around middle gray: brighter average luminance must
     // produce a smaller exposure multiplier; darker luminance must produce a larger one.
-    float target=clamp(exp2(-2.473931-logAverage),.12,1.7);
+    float target=clamp(exp2(-2.473931-logAverage),.12,uCap);
     // A small luminous strip against a dark ceiling hardly changes the log mean.
     // Also meter the proportion of bright pixels before the bloom pass.
     float coverage = smoothstep(.004,.09,meter.g) * uHighlightGuard;

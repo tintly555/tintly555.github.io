@@ -5,11 +5,11 @@
  * The shell is cut so that no two faces lie in one plane: a wall, a step or a soffit is a 0.42 m thick piece on the
  * line between two cells, and each of its faces is drawn only where nothing else covers it.
  */
-import { createMazePrints } from "./maze-prints.js?v=20261222-maze-v6";
-import { propParts } from "./maze-props.js?v=20261222-maze-v6";
-import { formFaces, landAt, roofAt } from "./maze-forms.js?v=20261222-maze-v6";
-import { createSkinMaterial, skinBytes } from "./maze-skins.js?v=20261222-maze-v6";
-import { patchSurface, detailBox } from "./world-detail.js?v=20261222-maze-v6";
+import { createMazePrints } from "./maze-prints.js?v=20261223-areas-v1";
+import { propParts } from "./maze-props.js?v=20261223-areas-v1";
+import { formFaces, landAt, roofAt } from "./maze-forms.js?v=20261223-areas-v1";
+import { createSkinMaterial, skinBytes } from "./maze-skins.js?v=20261223-areas-v1";
+import { patchSurface, detailBox } from "./world-detail.js?v=20261223-maze-perf-v1";
 
 /** Brightness of a failing lamp at time t (seconds): mostly on, now and then a run of stutters. The shader has the same. */
 export function mazeFlicker(t, phase) {
@@ -95,11 +95,13 @@ export function mazeGeometry(THREE, p) {
 }
 
 /** `rects`: where the pictures lie on the printed sheet, for a thread that has no canvas to draw them on. */
-export function createMazeBuilder(THREE, world, { wallMeters = 10, anisotropy = () => 4, rects = null } = {}) {
+export function createMazeBuilder(THREE, world, { wallMeters = 10, anisotropy = () => 4, rects = null, power = null } = {}) {
   const { CELL, N, CHUNK } = world, HW = .21, U = .3, DECK = .28, E = .001;
   let prints = rects && { rect: (name) => rects[name] || rects.white }, mats = null;
   const time = { value: 0 }, RIPPLES = 10, ripples = { value: Array.from({ length: RIPPLES }, () => new THREE.Vector4(0, 0, -99, 0)) };
   let ripple = 0;
+  // In a dark room a lit part is only its own colour in the dark; TV static and candles stay.
+  const OFF = .045, SHOWS = new Set(["tv", "tvs", "screen", "ember"]);
   const LIVE = /* glsl */ `
 float mazeFlicker( float t, float p ) {
 	float a = sin( t * 1.7 + p * 3.1 ) + sin( t * 2.9 + p * 1.3 ) + sin( t * 0.53 + p );
@@ -115,11 +117,12 @@ float mazeHash( vec2 p ) { vec3 q = fract( vec3( p.xyx ) * 0.1031 ); q += dot( q
     patchSurface(prop);
     const glow = new THREE.MeshBasicMaterial({ map: prints.texture, vertexColors: true });
     glow.onBeforeCompile = (s) => {
-      s.uniforms.uMazeTime = time;
+      s.uniforms.uMazeTime = time; s.uniforms.uMazePower = power;
       s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute float live;\nvarying float vLive;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvLive = live;");
-      s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uMazeTime;\nvarying float vLive;" + LIVE)
+      s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uMazeTime;\nuniform highp sampler2D uMazePower;\nvarying float vLive;" + LIVE)
         .replace("#include <map_fragment>", `#include <map_fragment>
-	if ( vLive > 1.5 ) diffuseColor.rgb *= mazeFlicker( uMazeTime, vLive - 1.0 );
+	if ( vLive < -0.5 ) diffuseColor.rgb *= 0.045 + 0.955 * texelFetch( uMazePower, ivec2( int( 0.5 - vLive ), 0 ), 0 ).r;   // on an unstable circuit
+	else if ( vLive > 1.5 ) diffuseColor.rgb *= mazeFlicker( uMazeTime, vLive - 1.0 );
 	else if ( vLive > 0.5 ) {
 		vec2 cell = floor( vMapUv * vec2( 1536.0, 1024.0 ) * 1.6 );
 		float frame = floor( uMazeTime * 24.0 );
@@ -128,7 +131,7 @@ float mazeHash( vec2 p ) { vec3 q = fract( vec3( p.xyx ) * 0.1031 ); q += dot( q
 		diffuseColor.rgb *= ( 0.12 + 0.88 * snow * snow ) * ( 0.6 + 0.4 * bar );
 	}`);
     };
-    glow.customProgramCacheKey = () => "maze-glow-1";
+    glow.customProgramCacheKey = () => "maze-glow-2";
     const water = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .07, metalness: 0, transparent: true, opacity: .8, depthWrite: false, side: THREE.DoubleSide });
     water.onBeforeCompile = (s) => {
       s.uniforms.uMazeTime = time; s.uniforms.uRipples = ripples;
@@ -269,7 +272,12 @@ vec3 mazeMove( vec3 v ) {
     }
 
     // The shapes that stand in the rooms.
-    for (const room of c.rooms) if (room.forms) formFaces(room.forms, (pts, nor, uv, q) => { const part = q.c || room.look?.wall; if (part) ink(part, 0).face(pts, nor, uv); else wall.face(pts, nor, uv.map((v, k) => v / wallMeters + (k & 1 ? .275 + q.y0 / wallMeters || .275 : 0))); });
+    // Curved and slanted walls often lie flush along the flat walls behind them, and along each other: each stands a
+    // few millimetres proud, by a different amount, so two faces are never in one plane (they would flash).
+    for (const room of c.rooms) if (room.forms) formFaces(room.forms, (flush, nor, uv, q) => {
+      const proud = .004 + (room.forms.indexOf(q) % 4) * .0015, pts = flush.map((p, k) => [p[0] + nor[k][0] * proud, p[1] + nor[k][1] * proud, p[2] + nor[k][2] * proud]);
+      const part = q.c || room.look?.wall; if (part) ink(part, 0).face(pts, nor, uv); else wall.face(pts, nor, uv.map((v, k) => v / wallMeters + (k & 1 ? .275 + q.y0 / wallMeters || .275 : 0)));
+    });
 
     // Walls, risers and soffits on the west and north lines of every cell. The far lines belong to the next chunks.
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -295,8 +303,9 @@ vec3 mazeMove( vec3 v ) {
         const cuts = [...new Set(pieces.flatMap((q) => [q.u0, q.u1]).filter((u) => u > HW + E && u < CELL - HW - E).map((u) => +u.toFixed(5)))];
         for (const u of cuts) {
           const L = pieces.filter((q) => Math.abs(q.u1 - u) < 1e-4).map((q) => [q.y0, q.y1]), R = pieces.filter((q) => Math.abs(q.u0 - u) < 1e-4).map((q) => [q.y0, q.y1]);
-          for (const [s, t] of minus(L, R)) upright(1 - face, base + u, 1, p - HW, p + HW, s, t, s, t, edgeLook, edgeBase);
-          for (const [s, t] of minus(R, L)) upright(1 - face, base + u, -1, p - HW, p + HW, s, t, s, t, edgeLook, edgeBase);
+          // Two millimetres into the opening: a stair's riser can end in the same plane.
+          for (const [s, t] of minus(L, R)) upright(1 - face, base + u + .002, 1, p - HW, p + HW, s, t, s, t, edgeLook, edgeBase);
+          for (const [s, t] of minus(R, L)) upright(1 - face, base + u - .002, -1, p - HW, p + HW, s, t, s, t, edgeLook, edgeBase);
         }
         // A doorway that has been walled up since (maze-world.js, `wallUp`): a panel of other stuff, just proud of the wall.
         const { fill } = o.e;
@@ -326,7 +335,8 @@ vec3 mazeMove( vec3 v ) {
       const highest = Math.max(...four.map((q) => q.f)), lowest = Math.min(...four.map((q) => q.c));
       for (const [s, t] of all) for (const q of four) {
         const x0 = q.a ? gx - HW : gx, z0 = q.b ? gz - HW : gz;
-        if (t < q.c - E && q.f < t - E && Math.abs(q.d - t) > E) slab(Math.abs(t - highest) < E ? floor : wall, true, x0, z0, x0 + HW, z0 + HW, t, q.l);
+        // The post's top goes over a stair tread at the same height.
+        if (t < q.c - E && q.f < t - E && Math.abs(q.d - t) > E) slab(Math.abs(t - highest) < E ? floor : wall, true, x0, z0, x0 + HW, z0 + HW, t + .003, q.l);
         if (s > q.f + E && s < q.c - E) slab(Math.abs(s - lowest) < E ? ceil : wall, false, x0, z0, x0 + HW, z0 + HW, s, q.l);
       }
     }
@@ -448,6 +458,20 @@ vec3 mazeMove( vec3 v ) {
     stamp(prop(p), join(out.prop), p, 0); stamp(glow, join(out.glow), p, live);
   }
 
+  /** Which light circuit a piece is on. */
+  function circuitAt(c, p) {
+    const i = p.cell ?? Math.min(N - 1, Math.max(0, Math.floor((p.z - c.oz) / CELL))) * N + Math.min(N - 1, Math.max(0, Math.floor((p.x - c.ox) / CELL)));
+    return c.rooms[c.room[i]]?.code || 0;
+  }
+  /** The lit parts added to the glow mesh since vertex `from` go by their circuit (maze-world.js `circuits`). */
+  function switched(glow, from, code) {
+    if (!code) return;
+    const { col, live } = glow;
+    for (let k = from; k < glow.n; k++) {
+      if (code > 1) { if (!(live[k] > .5 && live[k] < 1.5)) live[k] = -code; }
+      else { live[k] = 0; col[k * 3] *= OFF; col[k * 3 + 1] *= OFF; col[k * 3 + 2] *= OFF; }
+    }
+  }
   /** A chunk's furniture, a little at a time: yields between pieces. The pieces come in four meshes, a quarter of the
    *  chunk each, so that what is behind you is not drawn. */
   function* furnitureSteps(c) {
@@ -455,9 +479,9 @@ vec3 mazeMove( vec3 v ) {
     const quarters = [0, 1, 2, 3].map(() => new Geo(1500, "prop")), glow = new Geo(256, "glow"), water = new WaterGeo(64), alive = new AliveGeo(256), lights = [], tints = c.rooms.map((q) => (q.tint ?? q.look?.tint) && new THREE.Color(q.tint ?? q.look.tint));
     const prop = (p) => quarters[(p.x - c.ox > CHUNK / 2 ? 1 : 0) + (p.z - c.oz > CHUNK / 2 ? 2 : 0)];
     let k = 0;
-    for (const p of c.props) { if (p.kind === "balloon" && !p.flip) continue;   /* maze-balloons.js */ const t = template(p), tint = p.tint ? scratchTint.setHex(p.tint) : p.cell === undefined ? null : tints[c.room[p.cell]]; stamp(prop(p), t.prop, p, 0, tint); stamp(glow, t.glow, p, 0); stamp(alive, t.alive, p, 0, tint); if (++k % 12 === 0) yield; }
+    for (const p of c.props) { if (p.kind === "balloon" && !p.flip) continue;   /* maze-balloons.js */ const t = template(p), tint = p.tint ? scratchTint.setHex(p.tint) : p.cell === undefined ? null : tints[c.room[p.cell]]; stamp(prop(p), t.prop, p, 0, tint); const lit = glow.n; stamp(glow, t.glow, p, 0); if (!SHOWS.has(p.kind)) switched(glow, lit, circuitAt(c, p)); stamp(alive, t.alive, p, 0, tint); if (++k % 12 === 0) yield; }
     yield* trims(c, prop, glow);
-    for (const l of c.lamps) { lamp(c, l, prop, glow, lights); if (++k % 6 === 0) yield; }
+    for (const l of c.lamps) { const lit = glow.n; lamp(c, l, prop, glow, lights); switched(glow, lit, l.code); if (++k % 6 === 0) yield; }
     for (const w of c.water) { const q = new THREE.Color(w.tint ?? 0x07100f); water.ink = [q.r, q.g, q.b, w.tint === undefined ? 0 : w.glow ?? .5]; for (const i of w.cells) {
       const x0 = c.ox + (i % N) * CELL, z0 = c.oz + ((i / N) | 0) * CELL, y = w.y;
       water.quad([x0, y, z0 + CELL], [x0 + CELL, y, z0 + CELL], [x0 + CELL, y, z0], [x0, y, z0], 0, 1, 0, [0, 0, 1, 0, 1, 1, 0, 1]);
@@ -484,7 +508,7 @@ vec3 mazeMove( vec3 v ) {
   const COLD = 0xdbe9ff, WARM = 0xffdcae;
   /** The fitting and the light it gives. Colours and strengths are the ones the maze has always had. */
   function lamp(c, l, prop, glow, lights) {
-    const { x, z } = l, tall = l.ceil - l.floor, live = l.flick ? 1 + l.flick : 0, add = (o) => lights.push({ flick: l.flick || 0, floor: l.floor, under: l.ceil - .3, ...o });
+    const { x, z } = l, tall = l.ceil - l.floor, live = l.flick ? 1 + l.flick : 0, add = (o) => { if (l.code !== 1 || l.kind === "glow") lights.push({ flick: l.flick || 0, code: l.code || 0, floor: l.floor, under: l.ceil - .3, ...o }); };
     if (l.kind === "roof") {
       const colour = l.hue || (l.warm ? WARM : COLD), tint = l.hue || (l.warm ? 0xe0b880 : 0xbccbd7);
       if (tall > 5.3) {   // hung on a flex, with a shade

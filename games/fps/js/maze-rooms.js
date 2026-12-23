@@ -9,10 +9,10 @@
  * Rules that keep it playable: nothing solid stands on the lines bodies walk (`Dress.fits` checks each piece against
  * them), nothing hangs lower than a head, and maze-world.js throws away any chunk where a floor cannot be walked to.
  */
-import { PROP_KINDS, propParts } from "./maze-props.js?v=20261222-maze-v6";
-import { PLANTS, addScreen, makeCorners, makeLand, makeRoof, makeWalls, plant } from "./maze-forms.js?v=20261222-maze-v6";
-import { MADE, USE, USES } from "./maze-realms.js?v=20261222-maze-v6";
-import { bendMade, dressMade, planMade } from "./maze-compose.js?v=20261222-maze-v6";
+import { PROP_KINDS, propParts } from "./maze-props.js?v=20261223-areas-v1";
+import { PLANTS, addScreen, makeCorners, makeLand, makeRoof, makeWalls, plant } from "./maze-forms.js?v=20261223-areas-v1";
+import { MADE, USE, USES } from "./maze-realms.js?v=20261223-areas-v1";
+import { bendMade, dressMade, planMade } from "./maze-compose.js?v=20261223-areas-v1";
 export { propParts };
 
 const N = 15, CELL = 52 / N, HW = 0.21, U = 0.3;
@@ -631,7 +631,7 @@ const NEAR_LAMP = 6.5;
 /** Puts lamps and furniture into one room. */
 export class Dress {
   constructor(g, room, r, a) { this.g = g; this.room = room; this.r = r; this.a = a; this.boxes = g.placed ||= []; if (room.shapeBoxes && !room.wild) this.boxes.push(...room.shapeBoxes); this.flip = 0; this.only = null; this.out = null; this.lanes = new Map(); g.lampUse ||= { roof: 0, glow: 0, area: 0, wall: 0, street: 0 };
-    this.R = g.realm && !room.stray && !room.wild ? g.realm : null; this.depth = g.depth || 0; this.swap = new Map(); this.shrink = 0; this.over = 0; this.mute = 0; this.keep = KEEP.has(room.type); }
+    this.R = room.alien || (g.realm && !room.stray && !room.wild ? g.realm : null); this.depth = g.depth || 0; this.swap = new Map(); this.shrink = 0; this.over = 0; this.mute = 0; this.keep = KEEP.has(room.type); }
 
   // ── The realm's own things ──
   /** What stands here where a room kind asks for `kind`. */
@@ -835,7 +835,7 @@ export class Dress {
     }
   }
   /** A small light near the floor with nothing to show where it comes from but a candle-end. */
-  ember(i, tint) { const [x, z] = this.centreOf(i), y = this.a.floorAt(i); this.lamp("glow", i, { at: [x + .4, y + .62, z + .3], tint }); this.raw("ember", x + .4, y, z + .3, 0, { cell: i }); }
+  ember(i, tint) { if (this.g.props.some((q) => q.kind === "ember" && q.cell === i)) return; const [x, z] = this.centreOf(i), y = this.a.floorAt(i); this.lamp("glow", i, { at: [x + .4, y + .62, z + .3], tint, of: "candle" }); this.raw("ember", x + .4, y, z + .3, 0, { cell: i }); }
   raw(kind, x, y, z, yaw, o = {}) { this.a.prop(kind, x, y, z, yaw, o); }
   /** Against the wall on side s of cell i, `u` metres along it. */
   wallSpot(kind, i, s, u, o = {}, gap = 0) {
@@ -863,7 +863,7 @@ export class Dress {
         const placed = o.headOn ? this.wallSpot(kind, i, s, CELL * t + r.range(-.2, .2), { ...base }) || this.wallSpot(kind, i, s, CELL / 2, { ...base, turn: Math.PI / 2 }, .0) : this.wallSpot(kind, i, s, CELL * t, base);
         if (!placed) continue;
         made++; if (R?.stacked) this.echo(placed);
-        if (o.glow && r.chance(o.glow === 1 ? .6 : o.glow)) this.lamp("glow", i, { at: [placed.x + Math.sin(placed.yaw) * 1.1, placed.y + 1.25, placed.z + Math.cos(placed.yaw) * 1.1], tint: this.R?.hue || (kind === "vending" ? 0xcfe0ee : 0x9db8d8) });
+        if (o.glow && r.chance(o.glow === 1 ? .6 : o.glow)) this.lamp("glow", i, { at: [placed.x + Math.sin(placed.yaw) * 1.1, placed.y + 1.25, placed.z + Math.cos(placed.yaw) * 1.1], tint: this.R?.hue || (kind === "vending" ? 0xcfe0ee : 0x9db8d8), of: kind });
       }
     }
     return made;
@@ -909,7 +909,8 @@ export class Dress {
   corner(kind, i) { for (const [u, v] of this.r.shuffle([[.24, .24], [.76, .24], [.24, .76], [.76, .76]])) if (this.put(kind, i, this.a.x(i, u), this.a.z(i, v), Math.atan2(.5 - u, .5 - v))) return true; return false; }
   centre(kind, i) { if (kind === "pendantUp") kind = "flamp"; const [x, z] = this.centreOf(i); return this.put(kind, i, x, z, this.r.int(0, 3) * Math.PI / 2) || this.corner(kind, i) || this.atVertex(kind); }
   end(kind) { const f = frame(this.room), i = f.cell(this.r.chance(.5) && this.room.type !== "chapel" ? 0 : f.L - 1, f.W >> 1); return this.tryIn([i], kind); }
-  flat(kind, i, yaw, o = {}) { if (!this.plain(i) || this.room.land) return; const [x, z] = this.centreOf(i), p = { v: this.r.int(0, 11), ...o, kind, x, y: this.a.floorAt(i), z, yaw, cell: i }; if (kind !== "rug" || this.level(i)) this.g.props.push(p); }
+  /** Painted or laid on the floor: one thing to a square. */
+  flat(kind, i, yaw, o = {}) { if (!this.plain(i) || this.room.land || this.g.props.some((q) => q.cell === i && (q.kind === "rug" || q.kind === "hopscotch" || q.kind === "stripes"))) return; const [x, z] = this.centreOf(i), p = { v: this.r.int(0, 11), ...o, kind, x, y: this.a.floorAt(i), z, yaw, cell: i }; if (kind !== "rug" || this.level(i)) this.g.props.push(p); }
   level(i) { return this.room.cells.every((c) => this.g.level[c] === this.g.level[i]); }
   /** Something on a string from the ceiling, `up` metres above the floor. */
   hang(kind, i, up) { kind = this.own(kind); const [x, z] = this.centreOf(i), y = this.a.floorAt(i) + up, len = Math.round((this.a.roof(i, x, z) - y) * 10) / 10; if (this.g.shut[i] || this.g.pit[i]) return; if (len > (kind === "moon" ? 1.2 : .6) && this.g.deck[i] < -900) this.raw(kind, x, y, z, this.r() * 6, { len: kind === "moon" ? len - .85 : len - .2, cell: i, v: this.build(kind, this.r.int(0, 11)) }); }

@@ -11,7 +11,7 @@
  * `level` (how long somebody has played, and how far out they are: maze-journal.js), and what has been seen often comes
  * up less, so there is something left after months. Pure functions of their arguments: no Math.random, no clock.
  */
-import { LOOKS, SKIN as S } from "./maze-skins.js?v=20261222-maze-v6";
+import { LOOKS, SKIN as S } from "./maze-skins.js?v=20261223-areas-v1";
 
 /** A colour from hue (0..360), saturation and lightness (0..1). */
 export function hsl(h, s, l) {
@@ -143,14 +143,14 @@ function plans(R, r, F, level, seen, vocabulary) {
   for (const [name, list] of Object.entries(vocabulary)) R[name] = some(r, list.filter((q) => q[1] <= level).map((q) => [q[0], (q[2] || 1) * fresh(seen["i:" + q[0]])]), { floors: 3, inners: 4, tops: 3, ideas: 9 }[name] || 3);
 }
 /**
- * One patch of an expanse: the same place as all the rest of it (surfaces, furniture, lamps, doors, rules), with floor
- * plans of its own, so that hundreds of metres of one thing can still be got lost in.
+ * One patch of a theme area: the same place as all the rest of it (surfaces, furniture, lamps, doors, rules), with floor
+ * plans of its own, so that a kilometre of one thing can still be got lost in.
  */
 export function partOf(E, r, level, seen, vocabulary) { const R = { ...E }; plans(R, r, FAMILIES[E.family] || UNNAMED, level, seen, vocabulary); return R; }
-/** The family of an expanse: never plain concrete, there is enough of that. */
-export function expanseFamily(r, level, seen) {
-  const open = Object.keys(FAMILIES).filter((k) => !FAMILIES[k].base && FAMILIES[k].min <= level + 2).map((k) => [k, fresh(seen["f:" + k])]);
-  if (level >= 8) open.push(["unnamed", 1.5]);
+/** A family other than plain concrete (and than `not`): for an area of its own, or for the odd room out. */
+export function areaFamily(r, level, seen, not) {
+  const open = Object.keys(FAMILIES).filter((k) => k !== "concrete" && k !== not && FAMILIES[k].min <= level + 2).map((k) => [k, fresh(seen["f:" + k])]);
+  if (level >= 8 && not !== "unnamed") open.push(["unnamed", 1.5]);
   return r.weigh(open);
 }
 
@@ -182,22 +182,6 @@ export function makeRealm(r, seed, family, level, seen, vocabulary) {
   if (R.flood && R.land) R.flood = 0;
   return R;
 }
-
-/**
- * Which family stands where. Near half of all realms are the maze's own concrete; the others are dealt from a deck
- * shuffled for this seed, along a lattice, so the same one does not come back until you have been through the rest.
- */
-export function familyFor(deck, gx, gz, dice, level) {
-  const base = ["concrete", "concrete", "dado", "damp"];
-  if (!gx && !gz) return "concrete";
-  const near = Math.abs(gx) + Math.abs(gz) === 1;
-  if (dice(1) < (near ? .3 : .4)) { const k = base[Math.floor(dice(2) * base.length)]; return FAMILIES[k].min <= level ? k : "concrete"; }
-  if (level >= 8 && dice(3) < Math.min(.3, (level - 6) * .012)) return "unnamed";
-  const open = deck.filter((k) => FAMILIES[k].min <= level), n = open.length; if (!n) return "concrete";
-  return open[(((gx * 5 + gz * 3) % n) + n) % n];
-}
-/** The deck for a seed: everything but the concrete ones, what has been seen least on top. */
-export function dealFamilies(r, seen) { return some(r, Object.keys(FAMILIES).filter((k) => !FAMILIES[k].base).map((k) => [k, fresh(seen["f:" + k])]), 99); }
 
 /** Any look there is, for the one room that does not belong. */
 export function strayLook(r, level) {

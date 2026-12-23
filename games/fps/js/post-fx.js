@@ -8,7 +8,7 @@
 //   slices, steps   of occlusion; air: steps through the sun's shadow map; rays: steps of a water reflection
 import { FullScreenQuad } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/postprocessing/Pass.js";
 import { FXAAShader } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/shaders/FXAAShader.js";
-import { VERTEX, LIGHTING, LIGHTING_BLUR, REFLECTION, METER, ADAPT, COMPOSITE, GRADE, TONE, BLOOM_DOWN, BLOOM_UP, RESIZE } from "./post-fx-shaders.js?v=20261222-dof-v1";
+import { VERTEX, LIGHTING, LIGHTING_BLUR, REFLECTION, METER, ADAPT, COMPOSITE, GRADE, TONE, BLOOM_DOWN, BLOOM_UP, RESIZE } from "./post-fx-shaders.js?v=20261223-areas-v1";
 import { DEFAULT_FX } from "./post-fx-settings.js?v=20261220-grain-v1";
 
 export const POST_TIERS = {
@@ -92,7 +92,7 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
   const lightU = { ...matrices, ...wrap({ uAO: 0, uShafts: 0, uSunDir: new THREE.Vector3(0, 1, 0), uSunMap: null, uSunMatrix: new THREE.Matrix4() }) };
   const reflectionU = { ...matrices, ...water, ...wrap({ tScene: null, uWaterTime: 0, uRaySteps: 18 }) };
   const meterU = wrap({ tScene: null });
-  const adaptU = wrap({ tMeter: meterTarget.texture, tPrevious: exposures[0].texture, uDelta: 0, uReset: 1, uHighlightGuard: 0 });
+  const adaptU = wrap({ tMeter: meterTarget.texture, tPrevious: exposures[0].texture, uDelta: 0, uReset: 1, uHighlightGuard: 0, uCap: 1.7 });
   const material = (fragmentShader, uniforms) => new THREE.ShaderMaterial({
     vertexShader: VERTEX, fragmentShader, uniforms, depthWrite: false, depthTest: false, toneMapped: false,
   });
@@ -306,6 +306,8 @@ export function createPostFx(THREE, renderer, scene, camera, { width, height, pi
     get samples() { return scene3d.samples; },
     /** The baked sun to march for beams of light: { light, air } (air: how dusty, 1 = outdoors), or null. */
     setSun(source) { sunSource = source; },
+    /** The most the eye may brighten the picture (its exposure stops there): 1.7 normally, 1 in a dark room. */
+    setAdaptCap(v) { adaptU.uCap.value = v; },
     /** Keep (or stop keeping) the water echo copy of each frame. */
     setEcho(on) { echo.wanted = !!on; if (!on) echo.ready = false; },
     setAntialiasLevel(level) {

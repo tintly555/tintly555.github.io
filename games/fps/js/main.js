@@ -3,9 +3,9 @@
     import { RoundedBoxGeometry } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/geometries/RoundedBoxGeometry.js";
     import { mergeGeometries, toCreasedNormals } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/BufferGeometryUtils.js";
     import { clone as cloneSkinnedModel } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/SkeletonUtils.js";
-    import { refineWorld, reliefSwitch } from "./world-detail.js?v=20261222-maze-v6";
+    import { refineWorld, reliefSwitch } from "./world-detail.js?v=20261223-maze-perf-v1";
     import { allocateBakedShadow, bakedShadowSize, buildSunMinMax, createActorShadow, dropSunMinMax, installSoftShadows, releaseShadow, sunPenumbra } from "./shadows.js?v=20261221-huge-v5";
-    import { createPvpMaps } from "./pvp-maps.js?v=20261223-no-leaf-lod-v1";
+    import { createPvpMaps } from "./pvp-maps.js?v=20261223-maze-perf-v1";
     import { createPvpWorld } from "./pvp-world.js?v=20261221-yard-v2";
     import { createBossNavigation } from "./boss-navigation.js?v=2";
     import { BOSS_ATTACK_BY_ID, chooseBossAttack } from "./boss-attacks.js?v=2";
@@ -13,8 +13,8 @@
     import { createTrainingWallMaterial, createTrainingDust } from "./training-realism.js?v=20261112-train-v2";
     import { createArenaRealism } from "./arena-realism.js?v=20261112-arena-v1";
     import { fixCoplanar, coplanarSwitch } from "./coplanar-fix.js?v=20261221-coplanar-v7";
-    import { createMazeStage } from "./maze-stage.js?v=20261222-maze-v6";
-    import { createMazeJournal, SHARED_LORE } from "./maze-journal.js?v=20261222-maze-v6";
+    import { createMazeStage } from "./maze-stage.js?v=20261223-areas-v1";
+    import { createMazeJournal, SHARED_LORE } from "./maze-journal.js?v=20261223-areas-v1";
     import { createBossCreature, BOSS_RADIUS, CLAW_STRIKE_S, QUAKE_SLAM_S, LOB_RELEASE_S, DURATIONS as BOSS_DURATIONS } from "./boss-creature.js?v=11";
     import { buildOperatorShell, OPERATOR, operatorSleeveMaterial } from "./operator-model.js?v=field-rig";
     import { animateImportedOperator, createImportedOperator, loadOperatorAsset } from "./operator-asset.js?v=20261220-court-v3";
@@ -24,10 +24,10 @@
     import { extendGauntletCourses, GAUNTLET_CHAPTERS, GAUNTLET_CHAPTER_SIZE } from "./gauntlet-courses.js?v=authored-200-routes-v17-simplify";
     import { createGauntletRuntime } from "./gauntlet-runtime.js?v=20261221-yard-v2";
     import { createWorldAudio } from "./world-audio.js?v=6-balanced-footsteps";
-    import { createGauntletThemes } from "./gauntlet-themes.js?v=20261222-maze-v6";
+    import { createGauntletThemes } from "./gauntlet-themes.js?v=20261223-maze-perf-v1";
     import { createGauntletMusic } from "./gauntlet-music.js?v=1";
     import { waterAt, waterJumpSpeed, wetObject, waterShot, wakeAt } from "./water-contact.js?v=20261220-court-v3";
-    import { createPostFx, applyDisplayTone, POST_TIERS } from "./post-fx.js?v=20261222-dof-v1";
+    import { createPostFx, applyDisplayTone, POST_TIERS } from "./post-fx.js?v=20261223-areas-v1";
     import { DEFAULT_FX, loadFxSettings, mountFxSettings } from "./post-fx-settings.js?v=20261220-grain-v1";
     // Built once: the "post effects off" settings used by renderWorld, and the weapon-to-water-splash table.
     const NEUTRAL_FX = { ...DEFAULT_FX, bloom: 0, ao: "off", aoStrength: 0, ssr: 0, shafts: 0, flare: 0, adapt: 0,
@@ -39,7 +39,7 @@
       if (!w) return .6;
       return WATER_SPLASH_BY_WEAPON[w.name] ?? WATER_SPLASH_BY_WEAPON[weapons[w.base]?.name] ?? .6;
     }
-    import { createImpactFx } from "./impact-fx.js?v=4";
+    import { createImpactFx } from "./impact-fx.js?v=12";
     import { poseZombieVariant } from "./zombie-variants.js?v=5";
     import { BOSS_IMPACT, ZOMBIE_MELEE, zombieStrikeClipPhase, zombieGait } from "./zombie-motion.js";
     import { ZOMBIE_LOOK_COUNT, loadZombieCharacterMeshes } from "./zombie-character-meshes.js?v=1";
@@ -59,7 +59,7 @@
     // import + catch is kept so a missing/renamed i18n file still lets the menu boot with a minimal stub.
     let GAME_I18N, LANG_META, translateGame;
     try {
-      const _i18n = await import("./translation.js?v=20261222-maze-v6");
+      const _i18n = await import("./translation.js?v=20261223-maze-perf-v1");
       GAME_I18N     = _i18n.GAME_I18N;
       LANG_META     = _i18n.LANGUAGE_OPTIONS;
       translateGame = _i18n.translate;
@@ -220,15 +220,17 @@
      * ladder (potato fastest → huge slowest) and the realism ladder (huge best
      * → potato worst) are both preserved. Filtering and shadow fidelity
      * scale independently; visibility and player/camera behavior never do.
+     * `shadowSz` is the torch's shadow map. The torch is by the eye, so its beam covers about 400 screen pixels
+     * (800 on HUGE): a larger map than these costs time for detail that cannot be seen.
      * HUGE is for strong graphics cards: the scene is drawn at up to twice the pixels of EXTREME each way and
      * averaged down. New tiers go at the end: the saved setting is the index.
      */
     const QUALITY_PRESETS = {
-      potato:  { label: "POTATO",  aniso: 2,  shadowSz: 256,  shadowDist: 28, shadowSoft: false, bias: -0.0009,  normalBias: 0.018 },
-      regular: { label: "REGULAR", aniso: 6,  shadowSz: 512,  shadowDist: 40, shadowSoft: false, bias: -0.0008,  normalBias: 0.015 },
-      high:    { label: "HIGH",    aniso: 12, shadowSz: 1024, shadowDist: 55, shadowSoft: true,  bias: -0.00065, normalBias: 0.012 },
-      extreme: { label: "EXTREME", aniso: 16, shadowSz: 2048, shadowDist: 72, shadowSoft: true,  bias: -0.00055, normalBias: 0.008 },
-      huge:    { label: "HUGE",    aniso: 16, shadowSz: 4096, shadowDist: 96, shadowSoft: true,  bias: -0.0005,  normalBias: 0.006 },
+      potato:  { label: "POTATO",  aniso: 2,  shadowSz: 512,  shadowDist: 28 },
+      regular: { label: "REGULAR", aniso: 6,  shadowSz: 512,  shadowDist: 40 },
+      high:    { label: "HIGH",    aniso: 12, shadowSz: 1024, shadowDist: 55 },
+      extreme: { label: "EXTREME", aniso: 16, shadowSz: 1024, shadowDist: 72 },
+      huge:    { label: "HUGE",    aniso: 16, shadowSz: 2048, shadowDist: 96 },
     };
     // Fairness-critical presentation is intentionally identical on every tier.
     // Quality may change fidelity and cost, never visibility, brightness, camera
@@ -297,7 +299,7 @@
     const MOUSE_YAW_DEG_PER_COUNT = 0.022;
     const SENS_MIN = 0.05;
     const SENS_MAX = 20;
-    const SENS_DEFAULT = 1.64;
+    const SENS_DEFAULT = 3.00;
     const ADS_SENS_MUL_MIN = 0.1;
     const ADS_SENS_MUL_MAX = 2.5;
     const ADS_SENS_MUL_DEFAULT = 1.0;
@@ -3459,6 +3461,35 @@
      * toward that sun, or null where there is none (the maze).
      */
     const actorShadow = createActorShadow(THREE);
+    const playerShadowCanvas = document.createElement("canvas");
+    playerShadowCanvas.width = playerShadowCanvas.height = 128;
+    const playerShadowPaint = playerShadowCanvas.getContext("2d");
+    if (playerShadowPaint) {
+      const shade = playerShadowPaint.createRadialGradient(64, 64, 7, 64, 64, 64);
+      shade.addColorStop(0, "rgba(0,0,0,.84)");
+      shade.addColorStop(.42, "rgba(0,0,0,.58)");
+      shade.addColorStop(.78, "rgba(0,0,0,.20)");
+      shade.addColorStop(1, "rgba(0,0,0,0)");
+      playerShadowPaint.fillStyle = shade;
+      playerShadowPaint.fillRect(0, 0, 128, 128);
+    }
+    const playerShadowTexture = new THREE.CanvasTexture(playerShadowCanvas);
+    playerShadowTexture.minFilter = THREE.LinearFilter;
+    playerShadowTexture.magFilter = THREE.LinearFilter;
+    const playerContactShadow = new THREE.Mesh(
+      new THREE.CircleGeometry(.5, 32),
+      new THREE.MeshBasicMaterial({
+        map: playerShadowTexture, color: 0x000000, transparent: true, opacity: .9,
+        depthTest: false, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+      }),
+    );
+    playerContactShadow.rotation.x = -Math.PI / 2;
+    playerContactShadow.position.y = .02;
+    playerContactShadow.scale.set(.94, 1.65, 1);
+    playerContactShadow.renderOrder = 10;
+    playerContactShadow.frustumCulled = false;
+    playerContactShadow.visible = false;
+    scene.add(playerContactShadow);
     let actorSun = null;
     const bakedLights = new Set();
     const movingShadowRoots = [];
@@ -3622,6 +3653,19 @@
         player: gameWorldReady && player.health > 0 && viewAvatar ? viewAvatar.group : null,
       });
     }
+    function updatePlayerContactShadow() {
+      const visible = !!actorSun && player.health > 0;
+      playerContactShadow.visible = visible;
+      if (!visible) return;
+      const feet = viewAvatar?.group?.position;
+      playerContactShadow.position.set(
+        (feet?.x ?? player.position.x) - actorSun.x * .12,
+        (feet?.y ?? player.position.y - 1.65) + .06,
+        (feet?.z ?? player.position.z) - actorSun.z * .12,
+      );
+      const sunHeight = THREE.MathUtils.clamp(Math.abs(actorSun.y), .24, 1);
+      playerContactShadow.scale.set(.94, 1.55 + (1 - sunHeight) * .65, 1);
+    }
     /**
      * After a map and its enemies are built (bootGame, before the shader warm-up): note which casters are the
      * map's own, and patch the enemies' materials to take the moving shadows, so they compile behind the
@@ -3656,6 +3700,7 @@
       watchBakeCasters(performance.now());
     }
     function drawWorld(dt) {
+      updatePlayerContactShadow();
       updateActorShadow();
       // Water reflections: the echo of last frame's image (or a mirrored camera as fallback); POTATO keeps the sky.
       const mirrors = !!pvpWaterMirrors.length && !pvpWaterMirrors[0].plain;   // the maze's pools reflect nothing
@@ -3792,7 +3837,7 @@
       for (const light of bakedLights) bakeSun(light);
       // The torch's shadow is drawn live while it is lit, so its size follows the tier.
       try {
-        const torch = ({ potato: 512, regular: 1024, high: 2048, extreme: 2048, huge: 4096 })[getQualityId()] ?? 1024;
+        const torch = p.shadowSz;
         if (flashlight.shadow.mapSize.x !== torch) { flashlight.shadow.mapSize.set(torch, torch); releaseShadow(flashlight); }
         flashlight.shadow.radius = 1.5;
         flashlight.shadow.needsUpdate = true;
@@ -5129,6 +5174,9 @@
     function applyWallTexture() {
       applyTextureDetail();
       if (!wallTexture && !facilityWallTexture) return;
+      // The maze's floor, ceiling and printed sheet keep their own textures.
+      _arenaRealism?.setAnisotropy(getMaxTextureAnisotropy());
+      mazeStage?.setAnisotropy(getMaxTextureAnisotropy());
       const textures = [..._wallTextureCache.values(), ..._wallNormalCache.values(), ...mazeSlabTextures.values()];
       if (facilityWallTexture) textures.push(facilityWallTexture);
       for (const t of textures) {
@@ -5280,7 +5328,7 @@
     /** ── Zombie Arena: the maze (js/maze-*.js). Endless rooms at many heights, streamed in chunks of 52 m. ── */
     const MAZE_CHUNK_WORLD = 52;
     let mazeWorldSeed = 2166136261;
-    let mazeStage = null, mazeJournal = null;
+    let mazeStage = null, mazeJournal = null, mazeFill = null;
     const _mazeEyes = [], _mazeMark = new THREE.Vector3();
     const getMazeJournal = () => mazeJournal ||= createMazeJournal();
     // Arena-only realistic floor/ceiling concrete (normal + roughness mapped). Lazily built so it
@@ -5293,7 +5341,7 @@
     function getMazeStage() {
       const slabRepeat = Math.round(MAZE_CHUNK_WORLD / FLOOR_CEILING_METERS_PER_REPEAT);
       return mazeStage ||= createMazeStage(THREE, {
-        scene, wallMeshes, hemi, waterBodies: pvpWaterMirrors, wallMeters: WALL_TEXTURE_METERS_PER_REPEAT, anisotropy: getMaxTextureAnisotropy,
+        scene, wallMeshes, hemi, moon, fill: () => mazeFill, adaptCap: (v) => postFx?.setAdaptCap(v), waterBodies: pvpWaterMirrors, wallMeters: WALL_TEXTURE_METERS_PER_REPEAT, anisotropy: getMaxTextureAnisotropy,
         pointLights: FAIR_PRESENTATION.pointLights, spotLights: FAIR_PRESENTATION.spotLights,
         wallMaterial: () => getWallMaterialCached(1, 1, 0x8b9298, "mazeWall"),
         floorMaterial: () => getArenaRealism().floorMaterial(slabRepeat),
@@ -5434,7 +5482,7 @@
         mazeWorldSeed =
           (Math.imul(1103515245, (performance.now() ^ (Math.random() * 0x7fffffff)) | 0) + 12345) >>> 0;
       }
-      const reflectedLight = new THREE.AmbientLight(0xa9b6c8, .42);
+      const reflectedLight = mazeFill = new THREE.AmbientLight(0xa9b6c8, .42);
       scene.add(reflectedLight);
       pvpMapLights.push(reflectedLight);
       const maze = getMazeStage();
@@ -16037,7 +16085,8 @@
     const flashlight = createPhysicalSpotLight(FLASH_COLOR, FLASH_POWER, FLASH_RANGE, FLASH_ANGLE, FLASH_PENUMBRA, 2);
     flashlight.position.set(.105, -.12, -.62);
     flashlight.target = playerLightTarget;
-    flashlight.shadow.mapSize.set(512, 512);
+    // Sized here: applyGraphicsQuality() first runs before the torch exists.
+    flashlight.shadow.mapSize.setScalar(getQualityPreset().shadowSz);
     flashlight.shadow.camera.near = .17;
     flashlight.shadow.camera.far = FLASH_RANGE;
     flashlight.shadow.normalBias = .025;
@@ -19307,7 +19356,7 @@
       player.velocityY = 0;
       player.onGround = true;
       camera.position.copy(player.position);
-      if (isArenaLikeMap(CURRENT_MAP)) mazeStage.light(camera);
+      if (isArenaLikeMap(CURRENT_MAP)) mazeStage.light(camera, viewMode === 0);
       compileSceneShaders();
     }
 
@@ -26505,7 +26554,7 @@
 
       if (isArenaLikeMap(CURRENT_MAP) && started && gameWorldReady) {
         mazeStage.stream(player.position.x, player.position.z);
-        mazeStage.light(camera);
+        mazeStage.light(camera, viewMode === 0);
         mazeStage.play(dt, player.position.x, player.position.y - 1.65, player.position.z, 1.65 - CROUCH_EYE_DROP * crouchAmt, state.enemies, camera);
       }
 
@@ -26777,7 +26826,7 @@
       player.yaw = 0;
       player.pitch = 0;
       camera.position.copy(player.position);
-      if (isArenaLikeMap(CURRENT_MAP)) mazeStage.light(camera);
+      if (isArenaLikeMap(CURRENT_MAP)) mazeStage.light(camera, viewMode === 0);
 
       state.score = 0;
       player.health = player.maxHealth;
@@ -27908,8 +27957,8 @@
 
     /**
      * Sensitivity / ADS-multiplier sliders. The <input> min/max/step come from the old
-     * percent scale, so they are re-ranged here rather than in index.html — that keeps this
-     * whole change JS-only.
+     * percent scale, so the user-facing sensitivity range is configured here rather than in
+     * index.html.
      */
     function bindSensSlider(rangeEl, labelEl, key, clampFn, min, max, step, fmt) {
       if (!rangeEl || !labelEl) return;
@@ -28215,6 +28264,7 @@
           return {
             baked: [...bakedLights].map((l) => ({ size: l.shadow.mapSize.x, radius: +l.shadow.radius.toFixed(2), bias: l.shadow.bias, normalBias: l.shadow.normalBias, pending: l.shadow.needsUpdate, map: !!l.shadow.map, cam: [l.shadow.camera.left, l.shadow.camera.right, l.shadow.camera.near, l.shadow.camera.far] })),
             actorSun: actorSun ? actorSun.toArray().map((v) => +v.toFixed(3)) : null,
+            playerContact: { visible: playerContactShadow.visible, grounded: player.onGround, at: playerContactShadow.position.toArray().map((v) => +v.toFixed(3)) },
             actorCasters: actorShadow.casters, actorMap: actorShadow.size, moving: movingShadowRoots.length, watched: bakeCasterList.length,
             bakeOnly: bakeOnlyList.length, ready: bakeReady, lights: { moonCasts: moon.castShadow, moonOn: moon.visible },
           };
