@@ -5,10 +5,10 @@
  * The shell is cut so that no two faces lie in one plane: a wall, a step or a soffit is a 0.42 m thick piece on the
  * line between two cells, and each of its faces is drawn only where nothing else covers it.
  */
-import { createMazePrints } from "./maze-prints.js?v=20261223-water-v1";
-import { propParts } from "./maze-props.js?v=20261223-water-v1";
-import { formFaces, landAt, roofAt } from "./maze-forms.js?v=20261223-water-v1";
-import { createSkinMaterial, skinBytes } from "./maze-skins.js?v=20261223-water-v1";
+import { createMazePrints } from "./maze-prints.js?v=20261223-stairs-v1";
+import { propParts } from "./maze-props.js?v=20261223-stairs-v1";
+import { formFaces, landAt, roofAt } from "./maze-forms.js?v=20261223-stairs-v1";
+import { createSkinMaterial, skinBytes } from "./maze-skins.js?v=20261223-stairs-v1";
 import { waterSurface, waterMaterial, WATER_TILE, WATER_DRIFT } from "./gauntlet-art.js?v=20261223-water-v1";
 import { patchSurface, detailBox } from "./world-detail.js?v=20261223-maze-perf-v1";
 
@@ -262,6 +262,23 @@ vec3 mazeMove( vec3 v ) {
           if (Math.min(other[0], other[1]) > top - E) continue;
           upright(s < 2 ? 0 : 1, s === 0 ? x1 : s === 1 ? x0 : s === 2 ? z1 : z0, s === 0 || s === 2 ? 1 : -1, s < 2 ? z0 : x0, s < 2 ? z1 : x1, low, top, low, top, look, f);
         }
+      }
+    }
+
+    // Under the decks: beams along the open sides and the posts they rest on (maze-world.js, `deckFrame`).
+    for (const [x0, y0, z0, x1, y1, z1, i, post] of world.deckFrame(c)) {
+      const look = lookOf(c, i), base = c.level[i] * U;
+      upright(0, x0, -1, z0, z1, y0, y1, y0, y1, look, base); upright(0, x1, 1, z0, z1, y0, y1, y0, y1, look, base);
+      upright(1, z0, -1, x0, x1, y0, y1, y0, y1, look, base); upright(1, z1, 1, x0, x1, y0, y1, y0, y1, look, base);
+      if (!post) { slab(wall, true, x0, z0, x1, z1, y1, look); slab(wall, false, x0, z0, x1, z1, y0, look); }
+    }
+    // The walls of a tunnel's passage. Measured from its own corner, so both halves of it look exactly alike.
+    for (const room of c.rooms) if (room.tunnel) {
+      const t = room.tunnel, x0 = ox + (t.x + 1) * CELL, z0 = oz + t.y * CELL, y = c.level[room.cells[2]] * U, { faces, high } = world.tunnelShape(t);
+      for (const [axis, at, dir, from, to] of faces) {
+        const flip = axis ? dir < 0 : dir > 0, l = flip ? to : from, r = flip ? from : to, u = (a) => (flip ? -a : a) / wallMeters;
+        const P = (a, h) => (axis ? [x0 + a, y + h, z0 + at] : [x0 + at, y + h, z0 + a]), v0 = .275, v1 = high / wallMeters + .275;
+        wall.quad(P(l, 0), P(r, 0), P(r, high), P(l, high), axis ? 0 : dir, 0, axis ? dir : 0, [u(l), v0, u(r), v0, u(r), v1, u(l), v1]);
       }
     }
 

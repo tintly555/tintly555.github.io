@@ -258,6 +258,31 @@ export function createArenaRealism(THREE, opts = {}) {
       metalness: cfg.metalness,
       color: 0xffffff,
     });
+    // The same tile used across every maze chunk made the ceilings and floors read as
+    // repeated wallpaper. Add continuous world-space patina so the large marks do not
+    // restart at chunk edges and the relief maps remain shared and cheap to draw.
+    mat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying vec3 vArenaWorldPosition;\n" +
+          "float arenaVertexHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 34.345); return fract(p.x * p.y); }\n" +
+          "float arenaVertexNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(arenaVertexHash(i), arenaVertexHash(i + vec2(1.0, 0.0)), f.x), mix(arenaVertexHash(i + vec2(0.0, 1.0)), arenaVertexHash(i + vec2(1.0, 1.0)), f.x), f.y); }")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvArenaWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;")
+        .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\n" +
+          "  vec2 arenaUvWarp = vec2(arenaVertexNoise(vArenaWorldPosition.xz * 0.025 + vec2(3.1, 17.4)), arenaVertexNoise(vArenaWorldPosition.xz * 0.025 + vec2(31.8, 6.2))) - 0.5;\n" +
+          "  arenaUvWarp *= 0.16;\n" +
+          "  #ifdef USE_MAP\n  vMapUv += arenaUvWarp;\n  #endif\n" +
+          "  #ifdef USE_NORMALMAP\n  vNormalMapUv += arenaUvWarp;\n  #endif\n" +
+          "  #ifdef USE_ROUGHNESSMAP\n  vRoughnessMapUv += arenaUvWarp;\n  #endif");
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nvarying vec3 vArenaWorldPosition;\n" +
+          "float arenaSurfaceHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 34.345); return fract(p.x * p.y); }\n" +
+          "float arenaSurfaceNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(arenaSurfaceHash(i), arenaSurfaceHash(i + vec2(1.0, 0.0)), f.x), mix(arenaSurfaceHash(i + vec2(0.0, 1.0)), arenaSurfaceHash(i + vec2(1.0, 1.0)), f.x), f.y); }")
+        .replace("#include <map_fragment>", "#include <map_fragment>\n" +
+          "  float arenaBroadPatina = arenaSurfaceNoise(vArenaWorldPosition.xz * 0.035);\n" +
+          "  float arenaFinePatina = arenaSurfaceNoise(vArenaWorldPosition.xz * 0.085 + vec2(19.7, 42.3));\n" +
+          "  diffuseColor.rgb *= 0.84 + arenaBroadPatina * 0.24 + arenaFinePatina * 0.06;");
+    };
+    mat.customProgramCacheKey = () => `arenaConcreteWorldPatinaV2-${surface}`;
     mat.userData = mat.userData || {};
     mat.userData._cachedShared = true;
     cache.set(surface, mat);

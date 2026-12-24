@@ -15,12 +15,12 @@
  * Heights are in units of U = 0.3 m. One unit is a step the player walks up without jumping (STEP_UP is 0.32), so
  * floors one unit apart need no stairs; anything more gets a flight (up to 6 units a cell).
  */
-import { decorateRoom, planRoom, ROOM_TYPES, propParts } from "./maze-rooms.js?v=20261223-water-v1";
-import { bendRoom, formBoxes, formFaces, landAt, roofAt } from "./maze-forms.js?v=20261223-water-v1";
-import { LOOKS, SKIN } from "./maze-skins.js?v=20261223-water-v1";
-import { areaFamily, familyPalette, fresh, makeRealm, partOf, some, strayLook } from "./maze-realms.js?v=20261223-water-v1";
-import { VOCABULARY } from "./maze-compose.js?v=20261223-water-v1";
-import { decay, dressWild, planWild, WILDS } from "./maze-wilds.js?v=20261223-water-v1";
+import { decorateRoom, planRoom, ROOM_TYPES, propParts } from "./maze-rooms.js?v=20261223-stairs-v1";
+import { bendRoom, formBoxes, formFaces, landAt, roofAt } from "./maze-forms.js?v=20261223-stairs-v1";
+import { LOOKS, SKIN } from "./maze-skins.js?v=20261223-stairs-v1";
+import { areaFamily, familyPalette, fresh, makeRealm, partOf, some, strayLook } from "./maze-realms.js?v=20261223-stairs-v1";
+import { VOCABULARY } from "./maze-compose.js?v=20261223-stairs-v1";
+import { decay, dressWild, planWild, WILDS } from "./maze-wilds.js?v=20261223-stairs-v1";
 
 export const CHUNK = 52;
 export const N = 15;
@@ -29,6 +29,16 @@ export const WALL = 0.42;
 export const HW = WALL / 2;
 export const U = 0.3;
 export const DECK = 0.28;
+// What holds a deck up: a beam this wide hanging this far under each open side, and posts this thick.
+const BEAM = 0.2, BEAM_DROP = 0.24, POST = 0.25;
+/**
+ * Tunnels. Two chunks a whole number of HOPs apart, east and south, share one: the same bent passage in both, and a
+ * body that passes its middle goes on in the other. HOP is further than a theme area is wide, and a whole number of the
+ * five chunks the light data holds, so both ends use the same slot of it. Partners are matched among the GROUP x GROUP
+ * chunks that sit HOPs apart, so that the two ends are in places of different theme families.
+ */
+export const HOP = 25;
+const GROUP = 4;
 /** Sides of a cell, in the order used everywhere here: east, west, south (+z), north (-z). */
 export const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 export const OPP = [1, 0, 3, 2];
@@ -138,22 +148,98 @@ export function createMazeWorld(THREE) {
       home: B.home, cut: B.cut, sub: makeRng(hash(seed, p * 4 + i, q * 4 + j, salt ^ 0x5151)),
     };
   }
+  /**
+   * The tunnel of chunk (cx, cz), or null: { x, y: the cell its 5 x 3 cells start at, low: crawled or walked, to: the
+   * chunk its other half is in, mode: how it is lit, seed }.
+   */
+  const tunnels = new Map();
+  function tunnelAt(cx, cz) {
+    const key = keyOf(cx, cz);
+    let t = tunnels.get(key);
+    if (t !== undefined) return t;
+    const kx = Math.floor(cx / HOP), kz = Math.floor(cz / HOP), rx = cx - kx * HOP, rz = cz - kz * HOP;
+    const gx = Math.floor(kx / GROUP), gz = Math.floor(kz / GROUP), one = hash(seed, gx * HOP + rx, gz * HOP + rz, 0x7a11);
+    const ends = [];
+    if (one % 4 === 0) for (let b = 0; b < GROUP; b++) for (let a = 0; a < GROUP; a++) {
+      const x = (gx * GROUP + a) * HOP + rx, z = (gz * GROUP + b) * HOP + rz;
+      ends.push({ x, z, piece: !x && !z || placeAt(x, z) ? null : pieceAt(x + .5, z + .5), to: null });
+    } else tunnels.set(key, null);
+    // Every end of the group is matched at once, so both halves agree whichever is asked first.
+    const r = makeRng(one ^ 0x51f7);
+    for (const p of r.shuffle(ends.slice())) {
+      if (p.to || !p.piece) continue;
+      // Different whatever the player's past makes of them: one is never the old theme, and their other families differ.
+      const others = ends.filter((q) => q !== p && !q.to && q.piece && !(p.piece.old && q.piece.old) && q.piece.other !== p.piece.other);
+      if (!others.length) continue;
+      const q = r.pick(others); p.to = q; q.to = p;
+    }
+    for (const p of ends) {
+      let found = null;
+      if (p.to) {
+        const first = p.x < p.to.x || p.x === p.to.x && p.z < p.to.z ? p : p.to, h = hash(seed, first.x, first.z, 0x7a13);
+        const mode = Math.max(lightAt((p.x + .5) * CHUNK, (p.z + .5) * CHUNK), lightAt((p.to.x + .5) * CHUNK, (p.to.z + .5) * CHUNK));
+        found = { x: 2 + (h >>> 8) % (N - 8), y: 2 + (h >>> 16) % (N - 6), low: (h >>> 24) & 1, to: [p.to.x, p.to.z], mode, seed: h };
+      }
+      tunnels.set(keyOf(p.x, p.z), found);
+    }
+    return tunnels.get(key);
+  }
+  /** Where a tunnel's middle segment runs along x (metres from its block's west side), and how wide and high it is. */
+  const passage = (t) => ({ mid: 1.5 * CELL, wide: t.low ? 1.2 : 1.1, high: t.low ? 1.28 : 2.15 });
+  /**
+   * The S-shaped passage through a tunnel's block of 3 x 3 cells, in metres from the block's north-west corner:
+   * `solid`, what fills the rest [x0, z0, x1, z1]; `faces`, the walls of the passage [axis, at, facing, from, to].
+   */
+  function tunnelShape(t) {
+    const { mid, wide, high } = passage(t), S = 3 * CELL, a = CELL / 2 - wide / 2, b = a + wide, c = 2.5 * CELL - wide / 2, d = c + wide, m = mid - wide / 2, n = m + wide;
+    return {
+      wide, high,
+      solid: [[0, 0, S, a], [n, a, S, b], [0, b, m, c], [n, b, S, c], [0, c, m, d], [0, d, S, S]],
+      faces: [[1, a, 1, HW, n], [0, n, -1, a, c], [1, c, 1, n, S - HW], [1, d, -1, m, S - HW], [0, m, 1, b, d], [1, b, -1, HW, m]],
+    };
+  }
   /** The few families the other areas of this maze are made of (maze-realms.js `familyPalette`). */
   let palette = null;
   function otherFamilies() { return palette ||= familyPalette(makeRng(hash(seed, 0x9a1e, lore.level | 0, 0x3a58)), lore.level, lore.seen, 5); }
-  /**
-   * The theme area a point (in chunks) is in: { family, realm, x, z }. Plain concrete, the maze as it always was, is the
-   * major one: about six areas in ten, and any other family is one of a few that are common enough to find. Other areas
-   * are whole or halves, never quarters, so they are never squeezed. The start is always concrete.
-   */
+  // Every piece is cut the same way whatever it is made of; the old theme, plain concrete, is only the likeliest to be it.
+  // Which family a piece is if it is not the old one is settled by the maze alone. Whether it is the old one also goes by
+  // what the player has been through when it is first come near (`settleThemes`, the host's word in co-op): out of another
+  // theme, the old one is much less likely next, and a little likelier again for each other theme in a row.
+  const OLD = .62, AFTER = .3, MORE = .04;
+  const said = new Map();   // piece -> 1 the old one, 0 not
+  const areaAt = (x, z) => areaOf(x, z, THEME, 0x3a57e);
+  /** What the maze alone says of the piece at (x, z), in chunks: { A, old, other }. */
+  function pieceAt(x, z) { const A = areaAt(x, z), u = A.sub(); return { A, old: A.home || u < OLD, other: A.sub.pick(otherFamilies()) }; }
+  /** The theme area a point (in chunks) is in: { family, realm, x, z }. The start is always concrete. */
   function themeAt(x, z) {
-    const A = areaOf(x, z, THEME, 0x3a57e); let T = themes.get(A.key);
+    const p = pieceAt(x, z), { A } = p; let T = themes.get(A.key);
     if (!T) {
-      const depth = depthAt(Math.hypot(A.x, A.z)), r = A.sub;
-      const family = A.home || A.cut === 2 || !r.chance(.5) ? "concrete" : r.pick(otherFamilies());
-      themes.set(A.key, T = { x: A.x, z: A.z, depth, family, realm: null });
+      const old = A.home || (said.has(A.key) ? said.get(A.key) : p.old);
+      themes.set(A.key, T = { x: A.x, z: A.z, depth: depthAt(Math.hypot(A.x, A.z)), family: old ? "concrete" : p.other, realm: null });
     }
     return T;
+  }
+  /** The word on a piece. True if something already made went by the other answer, and has been thrown away. */
+  function decide(key, old) {
+    if (said.has(key)) return false;
+    said.set(key, old ? 1 : 0);
+    const T = themes.get(key);
+    if (!T || (T.family === "concrete") === !!old) return false;
+    themes.clear(); realms.clear(); regions.clear(); borders.clear(); chunks.clear(); lastKey = NaN; lastChunk = null;
+    return true;
+  }
+  /**
+   * Say what every piece within `far` chunks of (mx, mz), in metres, is, where that has not been said. `through`: how
+   * many other-theme areas the player has been in since the last old one.
+   */
+  function settleThemes(mx, mz, through, far = 10) {
+    const x = mx / CHUNK, z = mz / CHUNK, chance = through ? Math.min(OLD, AFTER + (through - 1) * MORE) : OLD;
+    let redone = false;
+    for (let b = -far; b <= far; b += 4) for (let a = -far; a <= far; a += 4) {
+      const A = areaAt(x + a, z + b);
+      if (!A.home && !said.has(A.key)) redone = decide(A.key, A.sub() < chance) || redone;
+    }
+    return redone;
   }
   /**
    * How a point (metres) is lit: 0 bright, 1 unstable (mostly lit, now and then it flickers), 2 unstable (half dark,
@@ -198,13 +284,19 @@ export function createMazeWorld(THREE) {
    * on purpose: you should have been indoors for a while.
    */
   function regionAt(cx, cz) {
+    const q = placeAt(cx, cz);
+    // Open country lies only in the old theme; a place laid out where the old theme has turned into another is not there.
+    return q && (q.echo || themeAt(q.x + q.w / 2, q.z + q.h / 2).family === "concrete") ? q : null;
+  }
+  /** The same as the maze alone would have it. */
+  function placeAt(cx, cz) {
     const bx = Math.floor(cx / BLOCK), bz = Math.floor(cz / BLOCK), key = keyOf(bx, bz);
     let list = regions.get(key);
     if (!list) {
       const r = makeRng(hash(seed, bx, bz, 0x4e610)), far = Math.hypot(bx + .5, bz + .5) * BLOCK;
       list = [];
       const clear = (x, z, w, h) => !(x <= 0 && z <= 0 && x + w > 0 && z + h > 0) && list.every((q) => x >= q.x + q.w || q.x >= x + w || z >= q.z + q.h || q.z >= z + h);
-      const add = (kind, w, h, lo, hi, echo) => { for (let t = 0; t < 14; t++) { const x = bx * BLOCK + r.int(lo, hi - w), z = bz * BLOCK + r.int(lo, hi - h); if (clear(x, z, w, h) && (echo || themeAt(x + w / 2, z + h / 2).family === "concrete")) { list.push({ kind, x, z, w, h, echo, seed: hash(seed, x, z, 0x77aa1 + w * 31 + h) }); return; } } };
+      const add = (kind, w, h, lo, hi, echo) => { for (let t = 0; t < 14; t++) { const x = bx * BLOCK + r.int(lo, hi - w), z = bz * BLOCK + r.int(lo, hi - h); if (clear(x, z, w, h) && (echo || pieceAt(x + w / 2, z + h / 2).old)) { list.push({ kind, x, z, w, h, echo, seed: hash(seed, x, z, 0x77aa1 + w * 31 + h) }); return; } } };
       const depth = depthAt(far), kinds = Object.keys(WILDS).filter((k) => (WILDS[k].min || 0) <= depth);
       if (r.chance(.45)) for (const kind of some(r, kinds.map((k) => [k, fresh(lore.seen["w:" + k])]), 1)) { const [w, h] = r.pick(WILDS[kind].size); add(kind, w, h, 0, BLOCK, 0); }
       if (r.chance(.15)) { const long = r.pick([2, 3, 3]); if (r.chance(.5)) add("echo", long, 1, 1, BLOCK - 1, 1); else add("echo", 1, long, 1, BLOCK - 1, 1); }
@@ -314,6 +406,7 @@ export function createMazeWorld(THREE) {
     const NN = N * N, plain = attempt < 0, g = blankChunk(cx, cz, sides, r);
     const echo = regionAt(cx, cz), R = echo ? realmAt(echo.x, echo.z) : realmAt(cx, cz);
     g.plain = plain; g.far = Math.hypot(cx, cz); g.realm = R; g.depth = R.level; g.still = echo ? 1 : 0;
+    g.tunnel = plain ? null : tunnelAt(cx, cz);
     layRooms(g, r, plain);
     if (!plain) pickStray(g, r);
     const zones = g.zones, rel = g.rel;
@@ -329,7 +422,7 @@ export function createMazeWorld(THREE) {
         g.addZone(g.rooms[room.id], room.cells);
         continue;
       }
-      if (room.den) continue;
+      if (room.den || room.tunnel) continue;
       const loose = room.cells.filter((i) => g.zone[i] < 0 && !g.pit[i]);
       if (loose.length) g.addZone(room, loose);
     }
@@ -345,14 +438,18 @@ export function createMazeWorld(THREE) {
         }
       }
     }
+    if (g.tunnel) sealTunnel(g);
     if (!openPortals(g, sides)) return fail("portals", g);
     if (!joinZones(g, r, plain)) return fail("join", g);
     if (!plain && !openUp(g, r, attempt)) return fail("ways", g);
+    if (g.tunnel) openTunnel(g);
     settleCeilings(g, sides);
     const tools = api(g, r);
-    if (!plain) for (const room of g.rooms) { if (room.den) openDen(g, room, r); else { const { bend } = ROOM_TYPES[room.type]; if (bend) bend(g, room, r); else bendRoom(g, room, r, g.far, room.alien || (room.stray ? null : R)); checkForms(g, room); } }
+    if (!plain) for (const room of g.rooms) { if (room.tunnel) continue; if (room.den) openDen(g, room, r); else { const { bend } = ROOM_TYPES[room.type]; if (bend) bend(g, room, r); else bendRoom(g, room, r, g.far, room.alien || (room.stray ? null : R)); checkForms(g, room); } }
     if (!plain) floodRooms(g, r);
     for (const room of g.rooms) decorateRoom(g, room, r, tools);
+    holdWater(g);
+    clearPosts(g);
     settleCeilings(g, sides);
     placeBorderDoors(g);
     barLanes(g);
@@ -361,15 +458,96 @@ export function createMazeWorld(THREE) {
     return g;
   }
 
+  /** The cells of a tunnel's block, in its own coordinates (0..2 each way). */
+  const blockCell = (t, a, b) => at(t.x + 1 + a, t.y + b);
+  /** Walls all round a tunnel's block. */
+  function sealTunnel(g) {
+    const t = g.tunnel;
+    for (let b = 0; b < 3; b++) for (let a = 0; a < 3; a++) {
+      const i = blockCell(t, a, b);
+      for (let s = 0; s < 4; s++) {
+        const x = a + SIDES[s][0], y = b + SIDES[s][1];
+        if (x >= 0 && y >= 0 && x < 3 && y < 3) continue;
+        const e = g.edge(i, s); e.wall = true; e.top = FAR; e.door = null;
+      }
+    }
+  }
+  /** The two mouths, once the floor heights are settled, and the passage's low ceiling. */
+  function openTunnel(g) {
+    const t = g.tunnel, { wide, high } = passage(t), u0 = CELL / 2 - wide / 2;
+    for (const [i, s] of [[blockCell(t, 0, 0), 1], [blockCell(t, 2, 2), 0]]) {
+      const lo = g.level[i] * U;
+      g.edge(i, s).door = { kind: t.low ? "crawl" : "slit", level: g.level[i], off: .5, lo, hi: lo + (t.low ? 1.2 : high), u0, u1: u0 + wide };
+    }
+    for (let b = 0; b < 3; b++) for (let a = 0; a < 3; a++) { const i = blockCell(t, a, b); g.ceil[i] = g.level[i] * U + high; }
+  }
+  /**
+   * A body that has walked from (px, pz) to (x, z), feet at y: if that took it past the middle of a tunnel, how far off
+   * the same spot in the other half is, { dx, dy, dz }; else null. `ready(cx, cz)` sees to it that the other chunk is there.
+   */
+  function hop(px, pz, x, y, z, ready) {
+    const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK), c = chunks.get(keyOf(cx, cz)), t = c?.tunnel;
+    if (!t) return null;
+    const i = blockCell(t, 0, 0), x0 = c.ox + (t.x + 1) * CELL, z0 = c.oz + t.y * CELL, { mid, wide, high } = passage(t), line = z0 + 1.5 * CELL;
+    if ((pz < line) === (z < line) || Math.abs(x - x0 - mid) > wide || Math.abs(y - c.level[i] * U - high / 2) > high) return null;
+    ready(...t.to);
+    const other = chunk(...t.to);
+    return other.tunnel ? { dx: (t.to[0] - cx) * CHUNK, dy: (other.level[i] - c.level[i]) * U, dz: (t.to[1] - cz) * CHUNK } : null;
+  }
+
+  /**
+   * What holds up the decks of a chunk, as [x0, y0, z0, x1, y1, z1, cell, post]: a beam under every side that hangs over
+   * open floor, and posts at its ends where no wall stands.
+   */
+  function deckFrame(c) {
+    const out = [], posts = new Map();
+    for (let i = 0; i < N * N; i++) {
+      if (c.deck[i] <= -900) continue;
+      const top = c.deck[i] * U, low = top - DECK, floor = (c.level[i] + c.rise[i]) * U;
+      if (low - BEAM_DROP - floor < 1.8) continue;   // nobody gets under it
+      const cx = i % N, cy = (i / N) | 0, x0 = c.ox + cx * CELL, z0 = c.oz + cy * CELL, x1 = x0 + CELL, z1 = z0 + CELL;
+      for (let s = 0; s < 4; s++) {
+        const j = c.next(i, s), e = c.edge(i, s);
+        if (j < 0 || c.deck[j] === c.deck[i] || (e.wall && e.top >= low) || Math.min(...sill(c, j, OPP[s])) > top - 1) continue;
+        // Beams that cross at a corner stop 4 mm apart top and bottom, so their faces do not flash.
+        const up = top - (s < 2 ? .03 : .034), down = low - BEAM_DROP - (s < 2 ? 0 : .004), edge = s === 0 ? x1 : s === 1 ? x0 : s === 2 ? z1 : z0, way = s === 0 || s === 2 ? 1 : -1;
+        const near = Math.min(edge - way * BEAM, edge + way * .02), far = Math.max(edge - way * BEAM, edge + way * .02);
+        out.push(s < 2 ? [near, down, z0, far, up, z1, i, 0] : [x0, down, near, x1, up, far, i, 0]);
+        for (let k = 0; k < 2; k++) {
+          const vx = s === 0 ? cx + 1 : s === 1 ? cx : cx + k, vz = s === 2 ? cy + 1 : s === 3 ? cy : cy + k;
+          if (vx <= 0 || vz <= 0 || vx >= N || vz >= N || c.columns[vz * N + vx]) continue;
+          const key = vx + "," + vz + "," + c.deck[i];
+          let p = posts.get(key);
+          if (!p) {
+            const round = [at(vx, vz), at(vx - 1, vz), at(vx, vz - 1), at(vx - 1, vz - 1)];
+            // A wall that meets the corner holds it there.
+            if ([[round[0], 1], [round[0], 3], [round[1], 3], [round[2], 1]].some(([q, side]) => c.edge(q, side).wall)) continue;
+            posts.set(key, p = { x: c.ox + vx * CELL, z: c.oz + vz * CELL, top: low + .04, floor: Math.min(...round.map((q) => c.level[q] * U - (c.rooms[c.room[q]].land ? 3 : .02))), cell: i });
+          }
+          // Toward the deck, so its face stands just proud of the beam's.
+          if (s < 2) p.x = edge - way * .09; else p.z = edge - way * .09;
+        }
+      }
+    }
+    for (const p of posts.values()) out.push([p.x - POST / 2, p.floor, p.z - POST / 2, p.x + POST / 2, p.top, p.z + POST / 2, p.cell, 1]);
+    return out;
+  }
+
+  /** Furniture is placed knowing nothing of the posts under the decks: what stands where one goes is taken out. */
+  function clearPosts(g) {
+    const posts = deckFrame(g).filter((b) => b[7]);
+    if (posts.length) g.props = g.props.filter((p) => !propBoxes(p).some((b) => posts.some(([x0, y0, z0, x1, y1, z1]) => b[0] < x1 && b[3] > x0 && b[2] < z1 && b[5] > z0 && b[1] < y1 && b[4] > y0 + .05)));
+  }
+
   /** The surfaces of a room: its realm's, or for the odd one out any others there are. */
   function dressAs(g, room, r) {
     const R = room.alien || g.realm, spec = ROOM_TYPES[room.type];
-    room.look = g.plain ? null : room.stray && spec.look && r.chance(.85) ? LOOKS[r.pick(spec.look)] : room.stray && !room.alien ? strayLook(r, R.level) : R.looks[1] && room.cells.length >= 18 ? R.looks[1] : R.looks[0];
+    room.look = g.plain || room.tunnel ? null : room.stray && spec.look && r.chance(.85) ? LOOKS[r.pick(spec.look)] : room.stray && !room.alien ? strayLook(r, R.level) : R.looks[1] && room.cells.length >= 18 ? R.looks[1] : R.looks[0];
     room.light = room.look?.light;
   }
   /** Low realms and high ones. Rooms that are about their height, and made-up ones, see to it themselves. */
   function raise(g, room) {
-    const k = g.realm.tall; if (g.plain || room.stray || room.den || k === 1 || room.tallAt || room.mix || !room.tall || (k < 1 && room.tall > 9)) return;
+    const k = g.realm.tall; if (g.plain || room.tunnel || room.stray || room.den || k === 1 || room.tallAt || room.mix || !room.tall || (k < 1 && room.tall > 9)) return;
     room.tall = Math.max(2.4, Math.min(Math.max(20, room.tall), room.tall * k));
   }
   /**
@@ -378,7 +556,7 @@ export function createMazeWorld(THREE) {
    */
   function pickStray(g, r) {
     if (!r.chance(.07)) return;
-    const list = g.rooms.filter((room) => room.rect && room.cells.length >= 4 && room.cells.length <= 64); if (!list.length) return;
+    const list = g.rooms.filter((room) => room.rect && room.cells.length >= 4 && room.cells.length <= 64 && !ROOM_TYPES[room.type].climbs); if (!list.length) return;
     const first = r.pick(list), other = otherRealm(g, r), rooms = [first];
     if (r.chance(.35)) {
       const next = list.filter((q) => q !== first && q.cells.some((i) => [0, 1, 2, 3].some((s) => { const j = g.next(i, s); return j >= 0 && g.room[j] === first.id; })));
@@ -403,7 +581,7 @@ export function createMazeWorld(THREE) {
     const W = Math.min(room.w, room.h), L = Math.max(room.w, room.h), out = [], rim = room.x > 0 && room.y > 0 && room.x + room.w < N && room.y + room.h < N;
     const fits = (q) => (W >= q.w[0] && W <= q.w[1] && L >= q.h[0] && L <= q.h[1]) || (L >= q.w[0] && L <= q.w[1] && W >= q.h[0] && W <= q.h[1]);
     for (const [name, spec] of Object.entries(ROOM_TYPES)) {
-      if (!spec.w || name === "den" || name === "crawlway" || spec.inner && !rim || !fits(spec)) continue;
+      if (!spec.w || spec.climbs || name === "den" || name === "crawlway" || spec.inner && !rim || !fits(spec)) continue;
       const k = any ? (spec.again ? 1.5 : spec.odd ? 2 : 1) * fresh(lore.seen["t:" + name]) : spec.again ? 3 : R.types[name] || 0;
       if (k) out.push([name, k]);
     }
@@ -461,7 +639,7 @@ export function createMazeWorld(THREE) {
   /** A realm under water has it where it would stay: in flat rooms from which every way out leads up, or to more of it. */
   function floodRooms(g, r) {
     const R = g.realm, { flood } = R; if (!flood && !R.wet) return;
-    const up = Math.ceil((flood || .15) / U), wet = new Set(g.rooms.filter((q) => !q.den && !q.stray && !q.land && !q.wild && (flood || r.chance(R.wet)) && q.cells.every((i) => g.level[i] === g.level[q.cells[0]] && g.dir[i] < 0 && !g.pit[i])));
+    const up = Math.ceil((flood || .15) / U), wet = new Set(g.rooms.filter((q) => !q.den && !q.tunnel && !q.stray && !q.land && !q.wild && (flood || r.chance(R.wet)) && q.cells.every((i) => g.level[i] === g.level[q.cells[0]] && g.dir[i] < 0 && !g.pit[i])));
     for (let moved = true; moved;) {
       moved = false;
       for (const q of wet) for (const w of waysOf(g, q)) {
@@ -474,12 +652,47 @@ export function createMazeWorld(THREE) {
     for (const q of wet) g.water.push({ cells: q.cells.slice(), y: g.level[q.cells[0]] * U + (flood || .12), tint: undefined, glow: .3 });
   }
 
+  /**
+   * Water lies level and has to be held: by a wall, or by ground that comes up out of it. Where it was poured beside
+   * lower ground (the foot of a flight, a step down) it spreads over that too; where that would run away (a hole, a long
+   * drop, a way into the next chunk, half the chunk) there is no water at all.
+   */
+  function holdWater(g) {
+    if (g.wild || !g.water.length) return;
+    const held = new Map(), keep = [];
+    for (const w of g.water) {
+      if (!w.cells.length) continue;
+      const own = g.rooms[g.room[w.cells[0]]];
+      if (own.land || own.type === "dropper") { keep.push(w); continue; }   // a bowl, or the bottom of a shaft
+      const cells = new Set(w.cells), queue = [...cells], most = cells.size * 2 + 8, under = w.y - .02;
+      let lost = false;
+      for (let q = 0; q < queue.length && !lost; q++) {
+        const i = queue[q];
+        for (let s = 0; s < 4 && !lost; s++) {
+          const e = g.edge(i, s), j = g.next(i, s);
+          if (j < 0) { const p = g.portalAt(i, s); if (p && p.level * U < under && Math.min(...sill(g, i, s)) < under) lost = true; continue; }
+          if (cells.has(j) || e.wall && !(e.door && e.door.lo < under) && !(e.top < under)) continue;
+          if (Math.min(...sill(g, i, s)) >= under || Math.min(...sill(g, j, OPP[s])) >= under) continue;   // a step face holds it
+          const other = held.get(j);
+          if (other !== undefined && Math.abs(other - w.y) < .02) continue;
+          if (other !== undefined || g.pit[j] || g.den[j] || g.shut[j] || g.rooms[g.room[j]].land || g.level[j] * U < w.y - 1.8) { lost = true; continue; }
+          cells.add(j); queue.push(j);
+          if (cells.size > most) lost = true;
+        }
+      }
+      if (lost) continue;
+      for (const i of cells) if (!held.has(i)) held.set(i, w.y); else if (!w.cells.includes(i)) cells.delete(i);
+      w.cells = [...cells]; keep.push(w);
+    }
+    g.water.length = 0; g.water.push(...keep);
+  }
+
   // ── Rooms that change behind your back ───────────────────────────────────────────────
   /** What has changed, by chunk: [{ id: the room, n: any number, k: 0 another room | 1 a wall }], in order. */
   const shifts = new Map();
   /** May this room change? One that touches the chunk's border would change its neighbours too, and a den hangs on its host. */
   function changeable(g, room) {
-    if (!room || g.wild || g.echo !== undefined || g.attempt === 99 || room.den || room.x < 1 || room.y < 1 || room.x + room.w >= N || room.y + room.h >= N) return false;
+    if (!room || g.wild || g.echo !== undefined || g.attempt === 99 || room.den || room.tunnel || ROOM_TYPES[room.type]?.climbs || room.x < 1 || room.y < 1 || room.x + room.w >= N || room.y + room.h >= N) return false;
     for (const i of room.cells) for (let s = 0; s < 4; s++) if (g.den[g.next(i, s)]) return false;
     return true;
   }
@@ -547,7 +760,7 @@ export function createMazeWorld(THREE) {
     if (!joinParts(g, r, zones)) return false;
     settleCeilings(g, sides);
     const { bend } = ROOM_TYPES[room.type]; if (bend) bend(g, room, r); else bendRoom(g, room, r, g.far, room.alien || (room.stray ? null : g.realm));
-    checkForms(g, room); decorateRoom(g, room, r, api(g, r)); settleCeilings(g, sides); placeBorderDoors(g); barLanes(g);
+    checkForms(g, room); decorateRoom(g, room, r, api(g, r)); holdWater(g); clearPosts(g); settleCeilings(g, sides); placeBorderDoors(g); barLanes(g);
     if (!allReachable(g)) return false;
     finishLamps(g); mark(g, room);
     return true;
@@ -616,7 +829,7 @@ export function createMazeWorld(THREE) {
     for (const i of room.cells) for (let s = 0; s < 4; s++) {
       const p = g.portalAt(i, s);
       if (!p) continue;
-      if (g.dir[i] >= 0 || g.pit[i] || room.den) return false;
+      if (g.dir[i] >= 0 || g.pit[i] || room.den || room.grounded && g.rel[i]) return false;
       if (base === null) base = p.level - g.rel[i]; else if (Math.abs(base - p.level + g.rel[i]) > 0) return false;
     }
     return true;
@@ -633,6 +846,15 @@ export function createMazeWorld(THREE) {
       return room;
     };
     if (plain) { put("pillars", 0, 0, N, N); return; }
+    // A tunnel takes its cells first: a porch, the block the passage winds through, and a porch out of the far side.
+    const t = g.tunnel;
+    if (t) {
+      const cells = [at(t.x, t.y), at(t.x + 4, t.y + 2)];
+      for (let b = 0; b < 3; b++) for (let a = 1; a < 4; a++) cells.push(at(t.x + a, t.y + b));
+      const room = { id: g.rooms.length, type: "tunnel", tunnel: t, x: t.x, y: t.y, w: 5, h: 3, cells, rect: false };
+      for (const i of cells) g.room[i] = room.id;
+      g.rooms.push(room);
+    }
     // Border openings at two heights never share a room: there would seldom be space for both flights.
     const gate = new Int16Array(N * N).fill(-999);
     for (let i = 0; i < N * N; i++) for (let s = 0; s < 4; s++) { const p = g.portalAt(i, s); if (p) gate[i] = p.level; }
@@ -668,6 +890,9 @@ export function createMazeWorld(THREE) {
     if (R.level >= 4) big.push(["madevast", .8]);
     big.push(["made", Math.max(1.5, sum(big) * more)]); const m = Math.max(1.5, sum(mid) * more); mid.push(["madesmall", m * .6], ["madelong", m * .5]);
     if (R.level >= 1) mid.push(["den", m * .05], ["crawlway", m * .05]);
+    // Something that goes a long way up or down: every other chunk or so has one.
+    if (r.chance(.6)) place([["longstair", 3], ["descent", 3], ["stairwell", 3], ["tower", 1], ["climb", 1], ["well", 1], ["stairhall", 1], ["chasm", 1]], 40, 1);
+    used.clear();
     // Now and then one enormous room takes most of the chunk.
     const vast = big.filter(([name]) => ROOM_TYPES[name].vast);
     if (vast.length && r.chance(.3)) place(vast, 12, 1);
@@ -750,9 +975,10 @@ export function createMazeWorld(THREE) {
         const lift = room.exits && pairs.filter(([i]) => room.exits.includes(i));
         const dry = pairs.filter(([i, j]) => !g.pit[i] && !g.pit[j]);
         const [i, j] = r.pick(lift && lift.length ? lift : dry.length ? dry : pairs);
-        const from = base[room.id] + (g.deck[i] > -900 && r.chance(0.6) ? g.deck[i] : g.rel[i]);
-        const d = r.weigh([[0, 34], [1, 8], [-1, 8], [3, 7], [-3, 7], [5, 6], [-5, 6], [6, 10], [-6, 10], [10, 5], [-10, 5]]);
-        fix(o, Math.max(-20, Math.min(20, from + d - g.rel[j])));
+        const from = base[room.id] + (room.grounded ? 0 : g.deck[i] > -900 && r.chance(0.6) ? g.deck[i] : g.rel[i]);
+        let d = r.weigh([[0, 34], [1, 8], [-1, 8], [3, 7], [-3, 7], [5, 6], [-5, 6], [6, 10], [-6, 10], [10, 5], [-10, 5]]);
+        if (room.tunnel || g.rooms[o].tunnel) d = 0;   // a tunnel's porches are single cells, with nowhere for stairs
+        fix(o, Math.max(-20, Math.min(20, from + d - (g.rooms[o].grounded ? 0 : g.rel[j]))));
       }
     }
     for (const room of g.rooms) {
@@ -985,6 +1211,7 @@ export function createMazeWorld(THREE) {
       cut: (i, s, u0, u1, lo, hi, kind) => {
         const e = g.edge(i, s), j = g.next(i, s);
         if (j < 0 || !e.wall || e.door || e.cut || e.top < hi + 0.2) return false;
+        if (g.rooms[g.room[i]].tunnel || g.rooms[g.room[j]].tunnel) return false;
         // Not where a shape stands in front of the wall, nor above a ceiling that has come down.
         for (const [c, side] of [[i, s], [j, OPP[s]]]) {
           const room = g.rooms[g.room[c]], [x, z] = onWall(g, c, side, (u0 + u1) / 2, .05);
@@ -1209,8 +1436,9 @@ export function createMazeWorld(THREE) {
    */
   function circuits(g) {
     for (const room of g.rooms) {
-      const mode = lightAt(g.ox + (room.x + room.w / 2) * CELL, g.oz + (room.y + room.h / 2) * CELL);
-      const h = room.wild ? hash(seed, Math.floor(g.cx / BLOCK), Math.floor(g.cz / BLOCK), 0xc1c0) : hash(seed, g.cx * 512 + room.id, g.cz, 0xc1c1);
+      // A tunnel is lit the same at both ends.
+      const t = room.tunnel, mode = t ? t.mode : lightAt(g.ox + (room.x + room.w / 2) * CELL, g.oz + (room.y + room.h / 2) * CELL);
+      const h = t ? t.seed >>> 4 : room.wild ? hash(seed, Math.floor(g.cx / BLOCK), Math.floor(g.cz / BLOCK), 0xc1c0) : hash(seed, g.cx * 512 + room.id, g.cz, 0xc1c1);
       room.code = mode === 0 ? 0 : mode === 3 ? 1 : (mode === 1 ? 2 : 129) + h % 127;
     }
   }
@@ -1391,6 +1619,12 @@ export function createMazeWorld(THREE) {
       }
     }
     for (const p of c.props) for (const b of propBoxes(p)) put(cells, ...b);
+    for (const b of deckFrame(c)) put(cells, ...b.slice(0, 6));
+    const t = c.tunnel;
+    if (t) {
+      const x0 = c.ox + (t.x + 1) * CELL, z0 = c.oz + t.y * CELL, y = c.level[blockCell(t, 0, 0)] * U, { solid, high } = tunnelShape(t);
+      for (const [a, b, d, e] of solid) put(cells, x0 + a, y - .2, z0 + b, x0 + d, y + high + .2, z0 + e);
+    }
     // Shapes stop bodies with boxes and bullets with their own faces.
     const tris = [], over = Array.from({ length: N * N }, () => []);
     for (const room of c.rooms) {
@@ -1437,8 +1671,8 @@ export function createMazeWorld(THREE) {
   /** A chunk as plain data, for another thread (maze-worker.js makes them, the game's own thread uses them). */
   function pack(c) {
     const out = { sent: true };
-    for (const k of ["cx", "cz", "ox", "oz", "room", "level", "rise", "dir", "steps", "ceil", "deck", "deckNav", "columns", "west", "north", "lamps", "props", "water", "busy", "bar", "pit", "den", "boxes", "from", "list", "tris", "triFrom", "triList", "moves", "attempt", "wild", "echo", "changed"]) out[k] = c[k];
-    out.rooms = c.rooms.map(({ id, type, x, y, w, h, cells, tall, base, wild, land, roof, forms, look, light, tint, den, walled, turns, marks, code }) => ({ id, type, x, y, w, h, cells, tall, base, wild, land, roof, forms, look, light, tint, den, walled, turns, marks, code }));
+    for (const k of ["cx", "cz", "ox", "oz", "room", "level", "rise", "dir", "steps", "ceil", "deck", "deckNav", "columns", "west", "north", "lamps", "props", "water", "busy", "bar", "pit", "den", "boxes", "from", "list", "tris", "triFrom", "triList", "moves", "attempt", "wild", "echo", "changed", "tunnel"]) out[k] = c[k];
+    out.rooms = c.rooms.map(({ id, type, x, y, w, h, cells, tall, base, wild, land, roof, forms, look, light, tint, den, walled, turns, marks, code, tunnel }) => ({ id, type, x, y, w, h, cells, tall, base, wild, land, roof, forms, look, light, tint, den, walled, turns, marks, code, tunnel }));
     return out;
   }
   /** Take in a chunk that another thread made. */
@@ -1826,12 +2060,12 @@ export function createMazeWorld(THREE) {
     set eager(v) { eager = v; },
     get seed() { return seed; },
     /** Start another maze. `known`: { level, seen } from maze-journal.js; both threads must be given the same. */
-    setSeed(s, known) { seed = s >>> 0; lore = known || { level: 0, seen: {} }; palette = null; shifts.clear(); realms.clear(); themes.clear(); lights.clear(); starts.clear(); chunks.clear(); borders.clear(); regions.clear(); lastKey = NaN; lastChunk = null; flowReady = false; flowKey = ""; },
+    setSeed(s, known) { seed = s >>> 0; lore = known || { level: 0, seen: {} }; palette = null; said.clear(); shifts.clear(); realms.clear(); themes.clear(); tunnels.clear(); lights.clear(); starts.clear(); chunks.clear(); borders.clear(); regions.clear(); lastKey = NaN; lastChunk = null; flowReady = false; flowKey = ""; },
     chunk, has: (cx, cz) => chunks.has(keyOf(cx, cz)), solids, moves, pack, adopt, replace, setShifts, holes, changeable,
     shiftsOf: (cx, cz) => shifts.get(keyOf(cx, cz)) || [],
     /** Forget chunks nobody is near (they come back the same). */
-    trim(cx, cz, keep) {
-      for (const [key, c] of chunks) if (Math.max(Math.abs(c.cx - cx), Math.abs(c.cz - cz)) > keep) chunks.delete(key);
+    trim(cx, cz, keep, also = null) {
+      for (const [key, c] of chunks) if (Math.max(Math.abs(c.cx - cx), Math.abs(c.cz - cz)) > keep && !(also && Math.abs(c.cx - also[0]) <= 1 && Math.abs(c.cz - also[1]) <= 1)) chunks.delete(key);
       if (borders.size > 600) borders.clear();
       lastKey = NaN; lastChunk = null;
     },
@@ -1840,6 +2074,9 @@ export function createMazeWorld(THREE) {
     /** The room at a point: { type, tall, cells }. */
     roomAt(x, z) { const { c, i } = locate(x, z); return c.rooms[c.room[i]]; },
     flowChanged() { flowReady = false; },
-    walkable, fails, regionAt, realmAt, themeAt, lightAt, waysOf,
+    decide, settleThemes, themeKey: (mx, mz) => areaAt(mx / CHUNK, mz / CHUNK).key,
+    /** Every word there has been on the pieces, as [key, 1 the old theme | 0]. */
+    themeWord: () => [...said],
+    walkable, fails, regionAt, realmAt, themeAt, lightAt, waysOf, tunnelAt, tunnelShape, hop, deckFrame,
   };
 }

@@ -9,7 +9,7 @@
  *   mv:    [kind, x, y, z, amount, speed]: moves by itself about that point: 1 swings forward and back, 2 turns about the
  *          upright, 3 bobs, 4 turns like a wheel, 5 swings sideways (drawing only; its box, if it has one, stays)
  */
-import { hsl } from "./maze-realms.js?v=20261223-water-v1";
+import { hsl } from "./maze-realms.js?v=20261223-stairs-v1";
 
 const cache = new Map();
 
@@ -273,6 +273,13 @@ const PROPS = {
     for (const k of [-.5, 0, .5]) cyl(k * (len - .3), 0, 0, r + .05, .07, r + .05, 0x3a3e3f, { rz: Math.PI / 2, ghost: true });
   },
   /** A handrail along x at the lip of a drop. */
+  /** A handrail beside a flight: `len` along it, `high` what it climbs (none: a level one). */
+  banister(box, cyl, ball, quad, v, len, high) {
+    const L = len || 3.45, H = high || 0, c = 0x3a4042, rz = Math.atan2(H, L) - Math.PI / 2, run = Math.hypot(L, H);
+    // In short lengths: a body's box round one long sloping bar would be a wall under it.
+    for (let k = 0; k < 6; k++) { const u = (k + .5) / 6; cyl(-L / 2 + u * L, H * u + 1, 0, .055, run / 6, .055, c, { rz }); cyl(-L / 2 + u * L, H * u + .55, 0, .03, run / 6, .03, c, { rz }); }
+    for (let k = 0; k < 4; k++) box(-L / 2 + .05 + k / 3 * (L - .1), H * k / 3 + .5, 0, .045, 1.04, .045, c);
+  },
   rail(box, cyl, ball, quad, v, len) {
     const c = 0x3a4042, n = 4;
     cyl(0, 1, 0, .05, len, .05, c, { rz: Math.PI / 2 }); cyl(0, .55, 0, .03, len, .03, c, { rz: Math.PI / 2 });

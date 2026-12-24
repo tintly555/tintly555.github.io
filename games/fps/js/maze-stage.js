@@ -3,14 +3,14 @@
  * are nearest into a fixed set of lights, answers bullets, and moves the zombies over floors, stairs and ledges.
  * What the maze is: maze-world.js. How it is drawn: maze-build.js.
  */
-import { createMazeWorld } from "./maze-world.js?v=20261223-water-v1";
-import { createMazeBuilder, mazeFlicker, mazeGeometry } from "./maze-build.js?v=20261223-water-v1";
-import { SKIN } from "./maze-skins.js?v=20261223-water-v1";
-import { createMazeLightOcclusion, mazeLightData } from "./maze-light-occlusion.js?v=20261223-water-v1";
+import { createMazeWorld } from "./maze-world.js?v=20261223-stairs-v1";
+import { createMazeBuilder, mazeFlicker, mazeGeometry } from "./maze-build.js?v=20261223-stairs-v1";
+import { SKIN } from "./maze-skins.js?v=20261223-stairs-v1";
+import { createMazeLightOcclusion, mazeLightData } from "./maze-light-occlusion.js?v=20261223-stairs-v1";
 
-import { createMazeBalloons } from "./maze-balloons.js?v=20261223-water-v1";
-import { WILDS } from "./maze-wilds.js?v=20261223-water-v1";
-import { createMazeShifts } from "./maze-shift.js?v=20261223-water-v1";
+import { createMazeBalloons } from "./maze-balloons.js?v=20261223-stairs-v1";
+import { WILDS } from "./maze-wilds.js?v=20261223-stairs-v1";
+import { createMazeShifts } from "./maze-shift.js?v=20261223-stairs-v1";
 
 const BUILD_REACH = 58;     // metres: chunks nearer than this are built (the fog is solid at 62)
 const DROP_REACH = 84;      // and dropped again past this
@@ -60,7 +60,7 @@ export function createMazeStage(THREE, host) {
     const inside = (x, z) => { const a = Math.floor((x - c.ox) / CELL), b = Math.floor((z - c.oz) / CELL); return a >= 0 && b >= 0 && a < N && b < N && cells.has(b * N + a); };
     const depth = (x, z) => w.y - world.heightAt(x, z);
     return {
-      at: w.cells[0], plain: true, exitRise: .6, tint: w.tint ?? 0x14302c, depth, level: () => w.y,
+      at: w.cells[0], size: w.cells.length, plain: true, exitRise: .6, tint: w.tint ?? 0x14302c, depth, level: () => w.y,
       wading: (x, z, y) => y < w.y + .02 && y > w.y - 6 && inside(x, z) && depth(x, z) > .03,
       crossing(o, d, limit) { const t = (w.y - o.y) / (Math.abs(d.y) > 1e-6 ? d.y : 1e-6); return t > 0 && t < limit && inside(o.x + d.x * t, o.z + d.z * t) ? t : Infinity; },
       splash: (x, z, power) => { builder.ripple(x, z, power); host.splash?.(x, w.y, z, power); },
@@ -94,9 +94,10 @@ export function createMazeStage(THREE, host) {
   /** A chunk made of finished parts goes into the world: its light and its floors first, then a mesh a frame. */
   function* place(cx, cz, { meshes, lamps, light }) {
     const c = world.chunk(cx, cz), made = [];
-    occlusion.fill(cx, cz, light);
+    // The other half of a tunnel is far away, in the light data's slot of a chunk that is in use: written on arrival.
+    if (Math.max(Math.abs(cx - home[0]), Math.abs(cz - home[1])) <= 2) occlusion.fill(cx, cz, light);
     const pools = c.water.map((w) => pool(c, w)); host.waterBodies.push(...pools);
-    const ch = { cx, cz, meshes: made, wall: null, pools, lamps };
+    const ch = { cx, cz, meshes: made, wall: null, pools, lamps, light };
     chunks.set(keyOf(cx, cz), ch);
     yield;
     for (const [name, p] of meshes) {
@@ -114,13 +115,13 @@ export function createMazeStage(THREE, host) {
   // ── Rooms that become other rooms ────────────────────────────────────────────────────
   const shifts = createMazeShifts(THREE, {
     world, chunks, busy: (key) => jobs.has(key) || asked.has(key),
-    request(s) { worker.postMessage({ cx: s.cx, cz: s.cz, need: [[s.cx, s.cz]], token: s.token, shifts: shiftsRound(s.cx, s.cz, s.list) }); },
+    request(s) { worker.postMessage({ cx: s.cx, cz: s.cz, need: [[s.cx, s.cz]], token: s.token, themes: world.themeWord(), shifts: shiftsRound(s.cx, s.cz, s.list) }); },
     // In the scene, so that its data goes to the graphics card, but with nothing of it drawn yet.
     mesh(name, p) { const g = mazeGeometry(THREE, p); g.setDrawRange(0, 0); const m = meshOf(name, g); m.frustumCulled = false; if (name === "wall") host.onWall?.(m, true); scene.add(m); return m; },
     discard(meshes) { for (const [name, m] of meshes) { scene.remove(m); m.geometry.dispose(); if (name === "wall") host.onWall?.(m, false); } },
     exchange(s) {
       const { ch, data, ids } = s, c = world.replace(s.c); world.setShifts(s.cx, s.cz, s.list, true);
-      occlusion.fill(s.cx, s.cz, data.light);
+      occlusion.fill(s.cx, s.cz, data.light); ch.light = data.light;
       for (const m of ch.meshes) { scene.remove(m); m.geometry.dispose(); }
       if (ch.wall) host.onWall?.(ch.wall, false);
       ch.meshes = s.meshes.map(([, m]) => m); ch.wall = s.meshes.find(([name]) => name === "wall")?.[1] || null;
@@ -128,7 +129,7 @@ export function createMazeStage(THREE, host) {
       // Whatever has stayed the same stays the same object, so no light fades and no pool forgets who is in it.
       const lampKey = (l) => [l.kind, l.x.toFixed(3), l.y.toFixed(3), l.z.toFixed(3), l.colour, l.power, l.flick].join(), had = new Map(ch.lamps.map((l) => [lampKey(l), l]));
       ch.lamps = data.lamps.map((l) => had.get(lampKey(l)) || l);
-      const wet = new Map(ch.pools.map((p) => [p.at + ":" + p.level(), p])), pools = c.water.map((w) => (!ids.includes(c.room[w.cells[0]]) && wet.get(w.cells[0] + ":" + w.y)) || pool(c, w));
+      const wet = new Map(ch.pools.map((p) => [p.at + ":" + p.level() + ":" + p.size, p])), pools = c.water.map((w) => (!ids.includes(c.room[w.cells[0]]) && wet.get(w.cells[0] + ":" + w.y + ":" + w.cells.length)) || pool(c, w));
       for (const p of ch.pools) if (!pools.includes(p)) { const i = host.waterBodies.indexOf(p); if (i >= 0) host.waterBodies.splice(i, 1); }
       for (const p of pools) if (!ch.pools.includes(p)) host.waterBodies.push(p);
       ch.pools = pools;
@@ -162,7 +163,7 @@ export function createMazeStage(THREE, host) {
   function startWorker() {
     if (worker !== null || typeof Worker === "undefined") return;
     try {
-      worker = new Worker(new URL("./maze-worker.js?v=20261223-water-v1", import.meta.url), { type: "module" });
+      worker = new Worker(new URL("./maze-worker.js?v=20261223-stairs-v1", import.meta.url), { type: "module" });
       worker.onerror = (e) => { console.warn("[maze] no builder thread, building in the game's own:", e.message); worker.terminate(); worker = false; asked.clear(); shifts.cancel(); };
       worker.onmessage = ({ data }) => {
         if (!on || data.run !== run) return;
@@ -184,7 +185,7 @@ export function createMazeStage(THREE, host) {
     const need = [];
     for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) if (!world.has(cx + a, cz + b) || (!a && !b && !world.chunk(cx, cz).boxes)) need.push([cx + a, cz + b]);
     asked.add(keyOf(cx, cz));
-    worker.postMessage({ cx, cz, need, shifts: shiftsRound(cx, cz) });
+    worker.postMessage({ cx, cz, need, themes: world.themeWord(), shifts: shiftsRound(cx, cz) });
   }
 
   function drop(key) {
@@ -203,13 +204,74 @@ export function createMazeStage(THREE, host) {
     return out.sort((p, q) => p[0] - q[0]);
   }
   function finish(job) { while (!job.next().done); }
+  /** Build a chunk now, if it is not there. */
+  function need(cx, cz) { const key = keyOf(cx, cz); if (!chunks.has(key) || jobs.has(key)) { finish(jobs.get(key) || build(cx, cz)); jobs.delete(key); } }
+
+  // ── Theme areas ──────────────────────────────────────────────────────────────────────
+  // What lies ahead is more or less likely to be the old theme by where the player has been (maze-world.js). Only the
+  // player who leads decides; the others are told.
+  const through = new Set(); let wordAt = 0, turn = 0;   // other-theme areas been in since the last old one
+  const leads = () => host.leads?.() !== false;
+  function themes(x, z, now = false) {
+    const t = performance.now(); if (!leads() || !now && t < wordAt) return; wordAt = t + 500;
+    let redone = world.settleThemes(x, z, through.size, 0);
+    if (world.themeAt(x / CHUNK, z / CHUNK).family === "concrete") through.clear(); else through.add(world.themeKey(x, z));
+    redone = world.settleThemes(x, z, through.size) || redone;
+    for (const o of host.others?.() || NOBODY) redone = world.settleThemes(o.x, o.z, through.size) || redone;
+    if (redone) rebuild();
+  }
+  /** What was built went by the wrong word: all of it again. */
+  function rebuild() {
+    for (const key of [...chunks.keys()]) drop(key);
+    jobs.clear(); asked.clear(); shifts.cancel(); run++;
+    if (worker) worker.postMessage({ begin: run, seed: world.seed, lore: known });
+  }
+  let known = null;
+  /** The next few words on the pieces, for the others: round and round, so whoever joins late hears them all. */
+  function themeRows(count) {
+    const all = world.themeWord(), out = [];
+    for (let q = 0; q < Math.min(count, all.length); q++) { const [key, old] = all[(turn + q) % all.length], [p, r, w, h, i, j] = key.split(",").map(Number); out.push({ x: p, z: r, code: (w < 1 ? 1 : 0) | (h < 1 ? 2 : 0) | i << 2 | j << 3, old }); }
+    turn = all.length ? (turn + out.length) % all.length : 0; return out;
+  }
+  function hearTheme(x, z, code, old) { if (world.decide([x, z, code & 1 ? .5 : 1, code & 2 ? .5 : 1, code >> 2 & 1, code >> 3 & 1].join(","), old)) rebuild(); }
+
+  // ── Tunnels ──────────────────────────────────────────────────────────────────────────
+  const home = [0, 0], last = { x: Infinity, z: Infinity };
+  let pinned = null;   // the chunk the other half of a near tunnel is in, kept ready
+  /** Where a tunnel is near, its other half is wanted too. */
+  function pin(x, z) {
+    const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
+    home[0] = cx; home[1] = cz; pinned = null;
+    const t = world.has(cx, cz) && world.chunk(cx, cz).tunnel; if (!t) return;
+    const { CELL } = world, x0 = cx * CHUNK + t.x * CELL, z0 = cz * CHUNK + t.y * CELL;
+    if (Math.hypot(Math.max(x0 - x, x - x0 - 5 * CELL, 0), Math.max(z0 - z, z - z0 - 3 * CELL, 0)) >= 16) return;
+    pinned = t.to;
+    if (leads() && world.settleThemes((t.to[0] + .5) * CHUNK, (t.to[1] + .5) * CHUNK, through.size, 2)) rebuild();
+  }
+  /** A body has walked to (x, feet y, z). Past the middle of a tunnel: how far to move it, { dx, dy, dz }, to the other half. */
+  function tunnel(x, y, z) {
+    const near = Math.hypot(x - last.x, z - last.z) < 1.5, px = last.x, pz = last.z;
+    last.x = x; last.z = z;
+    if (!near) return null;
+    const hop = world.hop(px, pz, x, y, z, need);
+    if (!hop) return null;
+    last.x += hop.dx; last.z += hop.dz;
+    pin(last.x, last.z);
+    for (const ch of chunks.values()) if (ch.light && Math.max(Math.abs(ch.cx - home[0]), Math.abs(ch.cz - home[1])) <= 2) occlusion.fill(ch.cx, ch.cz, ch.light);
+    lampsDirty = true; lampAt = 0; sightAge++;
+    return hop;
+  }
 
   let sweepAt = 0;
   /** Each frame: one piece of work on the nearest chunk that is not all there yet, and now and then forget far ones. */
   function stream(x, z) {
     const start = performance.now();
     let worked = false;
-    for (const [d, cx, cz] of wanted(x, z)) {
+    themes(x, z);
+    pin(x, z);
+    const list = wanted(x, z);
+    if (pinned) list.splice(list.filter((q) => q[0] < 1.2).length, 0, [1.3, ...pinned]);
+    for (const [d, cx, cz] of list) {
       const key = keyOf(cx, cz);
       let job = jobs.get(key);
       if (!job) {
@@ -227,10 +289,11 @@ export function createMazeStage(THREE, host) {
     }
     if (start < sweepAt) return;
     sweepAt = start + 400;
-    for (const key of [...jobs.keys()]) { const [cx, cz] = key.split(",").map(Number); if (reach(cx, cz, x, z) > DROP_REACH) jobs.delete(key); }
+    const kept = pinned && keyOf(...pinned);
+    for (const key of [...jobs.keys()]) { const [cx, cz] = key.split(",").map(Number); if (key !== kept && reach(cx, cz, x, z) > DROP_REACH) jobs.delete(key); }
     // One a time: throwing away a chunk's buffers is work too.
-    for (const [key, ch] of chunks) if (reach(ch.cx, ch.cz, x, z) > DROP_REACH) { drop(key); jobs.delete(key); break; }
-    world.trim(Math.floor(x / CHUNK), Math.floor(z / CHUNK), 4);
+    for (const [key, ch] of chunks) if (key !== kept && reach(ch.cx, ch.cz, x, z) > DROP_REACH) { drop(key); jobs.delete(key); break; }
+    world.trim(Math.floor(x / CHUNK), Math.floor(z / CHUNK), 4, pinned);
   }
 
   // ── Lamps ────────────────────────────────────────────────────────────────────────────
@@ -339,7 +402,7 @@ export function createMazeStage(THREE, host) {
   // sky light, by how bright it is where you stand. The maze's surfaces have it already and leave that part out.
   // In a dark or unstable room that sky light, the ambient fill and the moon go down with the room for all of those
   // too; the maze's surfaces go by their own room, so their share is put back.
-  const here = new THREE.Color(); let near = 0, hemiRest = null, fillRest = 0, moonRest = 0, was = 0, is = 0, turn = 1, dim = 1;
+  const here = new THREE.Color(); let near = 0, hemiRest = null, fillRest = 0, moonRest = 0, was = 0, is = 0, blend = 1, dim = 1;
   function ambient(camera, dt) {
     const hemi = host.hemi; if (!hemi) return;
     if (hemiRest === null) { hemiRest = hemi.intensity; fillRest = host.fill?.()?.intensity || 0; moonRest = host.moon?.intensity || 0; }
@@ -347,9 +410,9 @@ export function createMazeStage(THREE, host) {
     occlusion.glowAt(x, z, here);
     near += ((here.r + here.g + here.b) / 3 - near) * (1 - Math.exp(-dt * 5));
     const code = occlusion.codeAt(x, z);
-    if (code !== is) { was = is; is = code; turn = 0; }   // through a doorway: over a fifth of a second
-    turn = Math.min(1, turn + dt * 5);
-    const f = occlusion.fillPower(was) * (1 - turn) + occlusion.fillPower(is) * turn, rest = hemiRest + near * 1.6;
+    if (code !== is) { was = is; is = code; blend = 0; }   // through a doorway: over a fifth of a second
+    blend = Math.min(1, blend + dt * 5);
+    const f = occlusion.fillPower(was) * (1 - blend) + occlusion.fillPower(is) * blend, rest = hemiRest + near * 1.6;
     // The eye may not lift a dark room above neutral: its exposure stops at 1 there (1.7 in full light, as before).
     host.adaptCap?.(1 + .7 * Math.min(1, f));
     hemi.intensity = rest * f;
@@ -516,7 +579,7 @@ export function createMazeStage(THREE, host) {
   }
 
   return {
-    world, builder, occlusion, chunks, balloons, shifts, light, stream, wanted, gap, walk, settle, direct, roomy, spot, lost, play,
+    world, builder, occlusion, chunks, balloons, shifts, light, stream, wanted, tunnel, themeRows, hearTheme, gap, walk, settle, direct, roomy, spot, lost, play,
     /** The kind of floor at (x, z), for footsteps. */
     footstepAt(x, z) { return UNDERFOOT.get(world.roomAt(x, z)?.look?.floor?.[0]) || "concrete"; },
     /** The printed sheet's filtering follows the graphics level. */
@@ -525,7 +588,8 @@ export function createMazeStage(THREE, host) {
     /** Start a maze. `lore`: what the player has seen before (maze-journal.js). Call `ready(x, z)` once the player stands somewhere. */
     begin(seed, lore = { level: 0, seen: {} }) {
       this.clear();
-      world.setSeed(seed, lore); world.eager = false; on = true;
+      world.setSeed(seed, lore); world.eager = false; on = true; home[0] = home[1] = 0; last.x = last.z = Infinity; pinned = null;
+      known = lore; through.clear(); wordAt = 0; turn = 0;
       startWorker(); run++; been.clear();
       if (worker) worker.postMessage({ begin: run, seed: world.seed, lore });
       shifts.begin(performance.now());
@@ -544,7 +608,9 @@ export function createMazeStage(THREE, host) {
     },
     /** Build everything round a point now (behind the loading screen). */
     ready(x, z) {
-      for (const [, cx, cz] of wanted(x, z)) { const key = keyOf(cx, cz); if (!chunks.has(key) || jobs.has(key)) { finish(jobs.get(key) || build(cx, cz)); jobs.delete(key); } }
+      home[0] = Math.floor(x / CHUNK); home[1] = Math.floor(z / CHUNK);
+      themes(x, z, true);
+      for (const [, cx, cz] of wanted(x, z)) need(cx, cz);
       for (let k = 0; k < 60; k++) occlusion.relax();
     },
     clear() {

@@ -27,7 +27,7 @@ import { createFlora } from "./flora.js?v=20261223-no-leaf-lod-v1";
 import { foundry } from "./pvp-map-foundry.js?v=20261221-huge-v5";
 import { station } from "./pvp-map-station.js?v=20261221-huge-v5";
 import { ruins } from "./pvp-map-ruins.js?v=20261221-huge-v5";
-import { bright } from "./pvp-map-bright.js?v=20261221-huge-v5";
+import { bright } from "./pvp-map-bright.js?v=20261223-pines-v1";
 import { town } from "./pvp-map-town.js?v=20261221-huge-v5";
 
 const TAU = Math.PI * 2;

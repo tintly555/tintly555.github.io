@@ -5,16 +5,16 @@
     import { clone as cloneSkinnedModel } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/SkeletonUtils.js";
     import { refineWorld, reliefSwitch } from "./world-detail.js?v=20261223-maze-perf-v1";
     import { allocateBakedShadow, bakedShadowSize, buildSunMinMax, createActorShadow, dropSunMinMax, installSoftShadows, releaseShadow, sunPenumbra } from "./shadows.js?v=20261221-huge-v5";
-    import { createPvpMaps } from "./pvp-maps.js?v=20261223-maze-perf-v1";
+    import { createPvpMaps } from "./pvp-maps.js?v=20261223-pines-v1";
     import { createPvpWorld } from "./pvp-world.js?v=20261221-yard-v2";
     import { createBossNavigation } from "./boss-navigation.js?v=2";
     import { BOSS_ATTACK_BY_ID, chooseBossAttack } from "./boss-attacks.js?v=3";
-    import { BOSS_ARENA_HALF, createCombatEnvironment } from "./combat-environments.js?v=20261221-huge-v5";
+    import { BOSS_ARENA_HALF, createCombatEnvironment } from "./combat-environments.js?v=20261223-pines-v1";
     import { createTrainingWallMaterial, createTrainingDust } from "./training-realism.js?v=20261112-train-v2";
-    import { createArenaRealism } from "./arena-realism.js?v=20261112-arena-v1";
+    import { createArenaRealism } from "./arena-realism.js?v=20261223-arena-patina-pines-v3";
     import { fixCoplanar, coplanarSwitch } from "./coplanar-fix.js?v=20261221-coplanar-v7";
-    import { createMazeStage } from "./maze-stage.js?v=20261223-water-v1";
-    import { createMazeJournal, SHARED_LORE } from "./maze-journal.js?v=20261223-water-v1";
+    import { createMazeStage } from "./maze-stage.js?v=20261223-stairs-v1";
+    import { createMazeJournal, SHARED_LORE } from "./maze-journal.js?v=20261223-stairs-v1";
     import { createBossCreature, BOSS_RADIUS, CLAW_STRIKE_S, QUAKE_SLAM_S, LOB_RELEASE_S, DURATIONS as BOSS_DURATIONS } from "./boss-creature.js?v=11";
     import { buildOperatorShell, OPERATOR, operatorSleeveMaterial } from "./operator-model.js?v=field-rig";
     import { animateImportedOperator, createImportedOperator, loadOperatorAsset } from "./operator-asset.js?v=20261220-court-v3";
@@ -23,7 +23,7 @@
     import { createViewArmKit, poseViewArm } from "./operator-view-arms.js?v=20261220-arms-v2";
     import { extendGauntletCourses, GAUNTLET_CHAPTERS, GAUNTLET_CHAPTER_SIZE } from "./gauntlet-courses.js?v=authored-200-routes-v17-simplify";
     import { createGauntletRuntime } from "./gauntlet-runtime.js?v=20261223-water-v1";
-    import { createWorldAudio } from "./world-audio.js?v=20261223-water-v1";
+    import { createWorldAudio } from "./world-audio.js?v=20261223-recorded-v1";
     import { createGauntletThemes } from "./gauntlet-themes.js?v=20261223-maze-perf-v1";
     import { createGauntletMusic } from "./gauntlet-music.js?v=1";
     import { waterAt, waterJumpSpeed, wetObject, waterShot, wakeAt } from "./water-contact.js?v=20261223-water-v1";
@@ -39,7 +39,7 @@
       if (!w) return .6;
       return WATER_SPLASH_BY_WEAPON[w.name] ?? WATER_SPLASH_BY_WEAPON[weapons[w.base]?.name] ?? .6;
     }
-    import { createImpactFx } from "./impact-fx.js?v=13";
+    import { createImpactFx } from "./impact-fx.js?v=14";
     import { poseZombieVariant } from "./zombie-variants.js?v=5";
     import { BOSS_IMPACT, ZOMBIE_MELEE, zombieStrikeClipPhase, zombieGait } from "./zombie-motion.js";
     import { ZOMBIE_LOOK_COUNT, loadZombieCharacterMeshes } from "./zombie-character-meshes.js?v=1";
@@ -1366,7 +1366,6 @@
       sanitizeLoadoutSelection();
       syncLoadoutPanel();
       _buildInvBar();
-      if (MULTIPLAYER && !SERVER_VERIFIED_DEV && state.weaponIndex === LOADOUT_HIDDEN) setWeapon(0);
       if (activeLoadout) ensureWeaponAllowed();
       updateHud();
     });
@@ -4706,6 +4705,9 @@
     const WALL_TEXTURE_METERS_PER_REPEAT = 10;
     /** Floor / ceiling planes keep a slightly denser scale for nearby ground detail. */
     const FLOOR_CEILING_METERS_PER_REPEAT = 8;
+    /** Zombie Arena concrete uses a much broader slab tile so the same wear does not repeat every few metres. */
+    const ARENA_CONCRETE_METERS_PER_REPEAT = 26;
+    const ARENA_WALL_TEXTURE_METERS_PER_REPEAT = 20;
 
     const _wallTextureCache = new Map();
     const _wallMaterialCache = new Map();
@@ -5035,10 +5037,19 @@
         mat.onBeforeCompile = (shader) => {
           shader.uniforms.wallDetailMap = { value: detail };
           shader.vertexShader = shader.vertexShader
-            .replace("#include <common>", "#include <common>\nvarying vec3 vWallWorld;")
-            .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWallWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+            .replace("#include <common>", "#include <common>\nvarying vec3 vWallWorld;\n" +
+              "float wallVertexHash(vec2 p) { p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 41.23); return fract(p.x * p.y); }\n" +
+              "float wallVertexNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(wallVertexHash(i), wallVertexHash(i + vec2(1.0, 0.0)), f.x), mix(wallVertexHash(i + vec2(0.0, 1.0)), wallVertexHash(i + vec2(1.0, 1.0)), f.x), f.y); }")
+            .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWallWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;")
+            .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\n" +
+              "  vec2 wallUvWarp = vec2(wallVertexNoise(vWallWorld.xz * 0.023 + vec2(7.1, 22.4)), wallVertexNoise(vWallWorld.xz * 0.023 + vec2(25.8, 4.2))) - 0.5;\n" +
+              "  wallUvWarp *= 0.13;\n" +
+              "  #ifdef USE_MAP\n  vMapUv += wallUvWarp;\n  #endif\n" +
+              "  #ifdef USE_NORMALMAP\n  vNormalMapUv += wallUvWarp;\n  #endif");
           shader.fragmentShader = shader.fragmentShader
-            .replace("#include <common>", "#include <common>\nuniform sampler2D wallDetailMap;\nvarying vec3 vWallWorld;")
+            .replace("#include <common>", "#include <common>\nuniform sampler2D wallDetailMap;\nvarying vec3 vWallWorld;\n" +
+              "float wallPatinaHash(vec2 p) { p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 41.23); return fract(p.x * p.y); }\n" +
+              "float wallPatinaNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(wallPatinaHash(i), wallPatinaHash(i + vec2(1.0, 0.0)), f.x), mix(wallPatinaHash(i + vec2(0.0, 1.0)), wallPatinaHash(i + vec2(1.0, 1.0)), f.x), f.y); }")
             .replace(
               "#include <map_fragment>",
               "#include <map_fragment>\n" +
@@ -5047,6 +5058,9 @@
               "  #ifdef USE_MAP\n" +
               "  float dg = texture2D(wallDetailMap, vMapUv * 13.0).r;\n" +
               "  diffuseColor.rgb *= 1.0 + (dg - 0.5) * 0.55 * detailFade;\n" +
+              "  float wallBroadPatina = wallPatinaNoise(vWallWorld.xz * 0.032);\n" +
+              "  float wallFinePatina = wallPatinaNoise(vWallWorld.xz * 0.078 + vec2(28.4, 11.9));\n" +
+              "  diffuseColor.rgb *= 0.84 + wallBroadPatina * 0.24 + wallFinePatina * 0.06;\n" +
               "  #endif"
             )
             .replace("#include <normal_fragment_maps>",
@@ -5054,7 +5068,7 @@
               "normal = normalize(mix(wallBaseNormal, normal, 0.22 + 0.78 * detailFade));"
             );
         };
-        mat.customProgramCacheKey = () => mazeWall ? "mazeWallDetailV3" : "wallDetailV2";
+        mat.customProgramCacheKey = () => mazeWall ? "mazeWallDetailV5PatinaWarp" : "wallDetailV4PatinaWarp";
         return mat;
       }
       // No texture: the same tint the textured wall would have, times the texture's own average
@@ -5330,9 +5344,9 @@
       return _arenaRealism;
     }
     function getMazeStage() {
-      const slabRepeat = Math.round(MAZE_CHUNK_WORLD / FLOOR_CEILING_METERS_PER_REPEAT);
+      const slabRepeat = Math.round(MAZE_CHUNK_WORLD / ARENA_CONCRETE_METERS_PER_REPEAT);
       return mazeStage ||= createMazeStage(THREE, {
-        scene, wallMeshes, hemi, moon, fill: () => mazeFill, adaptCap: (v) => postFx?.setAdaptCap(v), waterBodies: pvpWaterMirrors, wallMeters: WALL_TEXTURE_METERS_PER_REPEAT, anisotropy: getMaxTextureAnisotropy,
+        scene, wallMeshes, hemi, moon, fill: () => mazeFill, adaptCap: (v) => postFx?.setAdaptCap(v), waterBodies: pvpWaterMirrors, wallMeters: ARENA_WALL_TEXTURE_METERS_PER_REPEAT, anisotropy: getMaxTextureAnisotropy,
         pointLights: FAIR_PRESENTATION.pointLights, spotLights: FAIR_PRESENTATION.spotLights,
         wallMaterial: () => getWallMaterialCached(1, 1, 0x8b9298, "mazeWall"),
         floorMaterial: () => getArenaRealism().floorMaterial(slabRepeat),
@@ -8015,8 +8029,8 @@
     };
 
     const ZOMBIE_POPULATION_MULTIPLIER = 2;
-    /** Bodies the Zombie Arena has to hand. How many of them are up at once is `arenaPace`'s business. */
-    const ZOMBIE_COUNT = 20;
+    /** Zombie Arena's roster; `arenaPace` controls how many are active at once. */
+    const ZOMBIE_COUNT = 32;
     // Hell boss co-op syncs the complete enemy roster several times a second.
     // Keep the lifetime summon roster bounded even when a large hit crosses
     // multiple health thresholds at once.
@@ -8908,8 +8922,9 @@
     let activeLoadout = null;
     let activeLoadoutMap = null;
 
+    // The HACK slot (weapon 8) is available in every game mode, including multiplayer.
     function hasDevWeaponAccess() {
-      return CREATOR_UNLOCKED && DEV_GUN_UNLOCKED && (!MULTIPLAYER || SERVER_VERIFIED_DEV);
+      return CREATOR_UNLOCKED && DEV_GUN_UNLOCKED;
     }
     /** Drop anything locked/invalid, then top back up to two so you never spawn gunless. */
     function sanitizeLoadoutSelection() {
@@ -19486,17 +19501,16 @@
     }
 
     /**
-     * How hard the Zombie Arena presses. It opens with one or two, and `heat` (0 at the start, 1 after about a quarter
-     * of an hour of play or a hundred kills, slower beyond) lets more be up at once and brings the harder kinds in.
-     * Pressure comes in spells: a build-up, then a quiet one in which nobody new arrives. Being badly hurt buys quiet too.
-     * Runs where the zombies are decided (alone, or on the host); the others just see who is up.
+     * How hard the Zombie Arena presses. It opens with a crowd and `heat` lets more be up at once while bringing in
+     * the harder kinds. Pressure comes in spells: a build-up, then a reduced horde during the lull. Being badly hurt
+     * buys quiet too. Runs where the zombies are decided (alone, or on the host); the others just see who is up.
      */
-    const arenaPace = { heat: 0, played: 0, spellLeft: 0, quiet: true, nextAt: 0, kills: 0 };
-    function resetArenaPace() { Object.assign(arenaPace, { heat: 0, played: 0, spellLeft: 14, quiet: true, nextAt: 0 }); }
+    const arenaPace = { heat: 0.18, played: 0, spellLeft: 0, quiet: false, nextAt: 0, kills: 0 };
+    function resetArenaPace() { Object.assign(arenaPace, { heat: 0.18, played: 0, spellLeft: 65, quiet: false, nextAt: 0 }); }
     function arenaAllowance() {
       const { heat, quiet } = arenaPace, squad = MULTIPLAYER ? [...remotePlayers.values()].filter((rp) => rp.group.visible && !rp.isDown).length : 0;
-      const top = 4 + 8 * Math.min(1, heat) + 3 * Math.max(0, Math.min(1, (heat - 1) / 3)) + squad * 2;
-      return Math.min(ZOMBIE_COUNT, Math.round(quiet ? Math.min(3, top * .4) + squad * .5 : top));
+      const top = 8 + 12 * Math.min(1, heat) + 4 * Math.max(0, Math.min(1, (heat - 1) / 3)) + squad * 2;
+      return Math.min(ZOMBIE_COUNT, Math.round(quiet ? Math.min(5, top * .4) + squad * .5 : top));
     }
     /** How many of a kind may be up at once by now. */
     function arenaKindLimit(type) {
@@ -19512,7 +19526,7 @@
       p.spellLeft -= dt * (hurt && !p.quiet ? 3 : 1);
       if (p.spellLeft > 0) return;
       p.quiet = !p.quiet;
-      p.spellLeft = p.quiet ? 14 + Math.random() * 20 - Math.min(8, p.heat * 4) : 45 + Math.random() * 40;
+      p.spellLeft = p.quiet ? 18 + Math.random() * 23 - Math.min(9, p.heat * 4.5) : 45 + Math.random() * 40;
     }
     /** May this one get up now? One at a time, with a breath between them. */
     function arenaMayRise(enemy) {
@@ -19521,7 +19535,7 @@
       let up = 0, same = 0;
       for (const e of state.enemies) if (e.alive) { up++; if (e.type === enemy.type) same++; }
       if (up >= arenaAllowance() || same >= arenaKindLimit(enemy.type)) return false;
-      p.nextAt = now + 800 + Math.random() * 1800;
+      p.nextAt = now + 450 + Math.random() * 600;
       return true;
     }
     /** Gunner (ranged): seconds of clear line-of-sight to target before firing is allowed. Resets when LOS breaks. */
@@ -19644,7 +19658,7 @@
         // They are all here from the start (so nothing is made mid-game), but lie low until it is their turn.
         zombie.alive = false;
         zombie.group.visible = false;
-        zombie.respawnTimer = 3 + Math.random() * 6;
+        zombie.respawnTimer = 0.5 + Math.random() * 2.5;
         drawEnemyHp(zombie);
         state.enemies.push(zombie);
       }
@@ -21893,6 +21907,11 @@
         return;
       }
 
+      // Past the middle of a maze tunnel you are in its other half, a long way off (maze-stage.js). Both halves look
+      // the same from there, so it is done before the camera is placed and nothing shows.
+      const hop = mazeOn()?.tunnel(player.position.x, player.position.y - 1.65, player.position.z);
+      if (hop) { const by = new THREE.Vector3(hop.dx, hop.dy, hop.dz); player.position.add(by); camera.position.add(by); }
+
       // ── Time-based dash (C key) ───────────────────────────────────────
       // While a dash is active, override the normal movement + gravity with
       // a constant-velocity integration along the stored direction. Distance
@@ -23510,9 +23529,14 @@
     // The relay passes on rows of zombies and nothing else, so the maze's changed rooms (maze-shift.js) travel as rows from
     // number 448 up, a few with each message, round and round. A game that does not know of them skips a row with no type.
     const MAZE_CHANGE_ROWS = 448;
-    const mazeChangeRows = () => (mazeOn() ? mazeStage.shifts.tell(6).map((c, k) => ({ i: MAZE_CHANGE_ROWS + k, x: c.cx, z: c.cz, y: 0, a: 0, hp: c.id * 2 + c.k, max: c.n + 1, rt: c.order })) : []);
+    const MAZE_THEME_ROWS = MAZE_CHANGE_ROWS + 6;   // above them: which theme areas are the old theme
+    const mazeChangeRows = () => (mazeOn() ? [
+      ...mazeStage.shifts.tell(6).map((c, k) => ({ i: MAZE_CHANGE_ROWS + k, x: c.cx, z: c.cz, y: 0, a: 0, hp: c.id * 2 + c.k, max: c.n + 1, rt: c.order })),
+      ...mazeStage.themeRows(4).map((t, k) => ({ i: MAZE_THEME_ROWS + k, x: t.x, z: t.z, y: 0, a: 0, hp: t.code + 1, max: t.old ? 1 : 2, rt: 0 })),
+    ] : []);
     function hearMazeChange(row) {
       if (!mazeOn() || ![row.x, row.z, row.hp, row.max, row.rt].every(Number.isInteger)) return;
+      if (row.i >= MAZE_THEME_ROWS) { mazeStage.hearTheme(row.x, row.z, row.hp - 1, row.max === 1); return; }
       mazeStage.shifts.hear(row.x, row.z, row.rt, { id: row.hp >> 1, n: row.max - 1, k: row.hp & 1 });
     }
 

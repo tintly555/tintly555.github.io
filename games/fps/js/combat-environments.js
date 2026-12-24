@@ -130,8 +130,10 @@ export function createCombatEnvironment(kind, wall, targets = []) {
       fixture("frame",.5,5.5,.58,side*28.7,2.75,-42.5);
       for (let i=0;i<24;i++) {
         const u = i*3.8-43;
-        trees.push({species:"pine",x:side*(39+4*Math.sin(i)),y:-1,z:u-11,scale:.6+.24*Math.sin(i*7)});
-        trees.push({species:"birch",x:u,y:-1,z:side*(42+3*Math.cos(i))-11,scale:.75+.16*Math.cos(i*4)});
+        // Each stands its own reach (pine 9.3 m x scale, birch 4.9) beyond the walls, or its branches come through them.
+        const pine = .6+.24*Math.sin(i*7), birch = .75+.16*Math.cos(i*4), out = 4.9*birch+1.5*(1+Math.cos(i));
+        trees.push({species:"pine",x:side*(34.8+9.3*pine+.8*(1+Math.sin(i))),y:-1,z:u-11,scale:pine});
+        trees.push({species:"birch",x:u,y:-1,z:side>0?26.7+out:-49.1-out,scale:birch});
       }
     }
     const forest = createFlora(THREE,{sunDir:[.46,.64,.26]});

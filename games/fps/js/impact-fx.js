@@ -5,81 +5,110 @@ const seedNoise = (seed, index) => {
   return value - Math.floor(value);
 };
 
-/** A small wet bead with a tapered, gravity-pulled tail. */
-function droplet(seed) {
+const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+/** Value noise, 0..1, for ragged edges. */
+function grain(seed, x, y) {
+  const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, q = (a, b) => seedNoise(seed, a * 57 + b * 131);
+  return (q(i, j) * (1 - u) + q(i + 1, j) * u) * (1 - v) + (q(i, j + 1) * (1 - u) + q(i + 1, j + 1) * u) * v;
+}
+
+/**
+ * Wet blood as RGBA pixels. `balls` [x, y, r], in 0..1 of the square, say where it lies; those that touch run together.
+ * Thin toward the edge, where the picture shows through bright red, dried darker in a fine rim, thick and nearly black
+ * in the middle, with a wet glint from above.
+ */
+export function wetPixels(size, balls, seed) {
+  const field = new Float32Array(size * size), EDGE = .37;
+  for (const [bx, by, br] of balls) {
+    const reach = br * 1.6, x0 = Math.max(0, Math.floor((bx - reach) * size)), x1 = Math.min(size - 1, Math.ceil((bx + reach) * size));
+    for (let y = Math.max(0, Math.floor((by - reach) * size)); y <= Math.min(size - 1, Math.ceil((by + reach) * size)); y++) {
+      for (let x = x0; x <= x1; x++) {
+        const d = ((x / size - bx) ** 2 + (y / size - by) ** 2) / (reach * reach);
+        if (d < 1) field[y * size + x] += (1 - d) * (1 - d);
+      }
+    }
+  }
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (field[y * size + x] > 0) field[y * size + x] *= .86 + .28 * grain(seed, x * 22 / size, y * 22 / size);
+  const out = new Uint8ClampedArray(size * size * 4), dome = (x, y) => Math.sqrt(clamp((field[clamp(y, 0, size - 1) * size + clamp(x, 0, size - 1)] - EDGE) / .55, 0, 1));
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const f = field[y * size + x], cover = smooth(EDGE - .035, EDGE + .035, f);
+    if (!cover) continue;
+    const thick = smooth(EDGE + .06, EDGE + .85, f), rim = 1 - smooth(EDGE, EDGE + .14, f), mottle = .82 + .36 * grain(seed + 7, x * 9 / size, y * 9 / size);
+    const gx = (dome(x + 2, y) - dome(x - 2, y)) * size / 26, gy = (dome(x, y + 2) - dome(x, y - 2)) * size / 26;
+    const glint = Math.pow(Math.max(0, (gx * .45 + gy * .66 + .6) / Math.hypot(gx, gy, 1)), 34) * smooth(.02, .3, thick + .12);
+    const at = (y * size + x) * 4;
+    out[at] = ((146 - 100 * thick) * (1 - rim * .36)) * mottle + 175 * glint;
+    out[at + 1] = (7 - 6 * thick) * mottle + 120 * glint;
+    out[at + 2] = (11 - 8 * thick) * mottle + 112 * glint;
+    out[at + 3] = 255 * cover * clamp(.5 + .46 * thick + .26 * rim + .3 * glint, 0, .97);
+  }
+  return out;
+}
+
+/** A thrown clot: a mass with fingers running out of it and small drops flung clear. */
+export function blotBalls(seed) {
+  let n = 0; const r = (a, b) => a + (b - a) * seedNoise(seed, n++), balls = [];
+  // The mass: lumps of very different sizes, strung out unevenly.
+  for (let i = 0; i < 16; i++) { const out = r(0, 1); balls.push([.5 + r(-.2, .17) * out, .5 + r(-.13, .13) * out, r(.028, .095) * (1 - out * .45)]); }
+  // A few fingers, mostly the way it was going (+x), no two alike.
+  for (let i = 0, k = 4 + Math.floor(r(0, 4)); i < k; i++) {
+    const a = r(-1, 1) * (i < 3 ? .8 : 3.14), long = r(.04, .2), thick = r(.014, .032), bend = r(-.5, .5);
+    for (let t = 0; t <= 1; t += .12) { const d = .09 + long * t, at = a + bend * t * t; balls.push([.5 + Math.cos(at) * d, .5 + Math.sin(at) * d, thick * (1 - .55 * t)]); }
+    if (r(0, 1) < .5) balls.push([.5 + Math.cos(a + bend) * (.12 + long), .5 + Math.sin(a + bend) * (.12 + long), r(.012, .024)]);
+  }
+  for (let i = 0; i < 34; i++) { const a = r(-1, 1) * r(.4, 3.14), d = r(.17, .46); balls.push([.5 + Math.cos(a) * d, .5 + Math.sin(a) * d * .8, r(.004, .017)]); }
+  return balls;
+}
+
+/** One drop that landed moving toward +x: an uneven head, a tail drawn out behind, sometimes a speck past it. */
+export function dropBalls(seed) {
+  let n = 0; const r = (a, b) => a + (b - a) * seedNoise(seed, n++), head = r(.1, .17), balls = [[.64, .5, head]];
+  for (let i = 0; i < 4; i++) balls.push([.64 + r(-.11, .09), .5 + r(-.09, .09), head * r(.35, .75)]);
+  const long = r(.08, .46), lean = r(-.08, .08);
+  for (let t = .12; t <= 1; t += .09) balls.push([.64 - long * t, .5 + lean * t * t + r(-.012, .012), head * (.6 - .46 * t)]);
+  for (let i = 0; i < 2; i++) if (r(0, 1) < .5) balls.push([r(.82, .92), .5 + r(-.16, .16), r(.016, .045)]);
+  return balls;
+}
+
+/** A round bead, for the head of a run. */
+const BEAD = [[.5, .5, .3], [.5, .57, .24]];
+
+function sprite(size, balls, seed) {
   const image = document.createElement("canvas");
-  image.width = image.height = 80;
-  const g = image.getContext("2d");
-  const shape = new Path2D();
-  const wobble = Math.sin(seed * 1.31) * 3;
-  shape.moveTo(40, 5);
-  shape.bezierCurveTo(32 + wobble, 20, 13, 37, 15, 48);
-  shape.bezierCurveTo(17, 69, 30, 76, 41, 74);
-  shape.bezierCurveTo(56, 72, 68, 61, 66, 47);
-  shape.bezierCurveTo(64, 35, 47, 17, 40, 5);
-  shape.closePath();
-  const body = g.createRadialGradient(31, 35, 1, 41, 44, 38);
-  body.addColorStop(0, "rgba(222,48,56,.98)");
-  body.addColorStop(.55, "rgba(123,8,20,.99)");
-  body.addColorStop(1, "rgba(46,2,8,.99)");
-  g.fillStyle = body;
-  g.fill(shape);
-  g.lineWidth = 1;
-  g.strokeStyle = "rgba(35,1,6,.48)";
-  g.stroke(shape);
-  g.save();
-  g.clip(shape);
-  const shine = g.createRadialGradient(27, 29, 0, 27, 29, 17);
-  shine.addColorStop(0, "rgba(255,170,158,.66)");
-  shine.addColorStop(.45, "rgba(231,73,77,.28)");
-  shine.addColorStop(1, "rgba(180,20,31,0)");
-  g.fillStyle = shine;
-  g.fillRect(0, 0, 80, 80);
-  g.restore();
+  image.width = image.height = size;
+  const g = image.getContext("2d"), data = g.createImageData(size, size);
+  data.data.set(wetPixels(size, balls, seed));
+  g.putImageData(data, 0, 0);
   return image;
 }
 
-/** Build a rounded, irregular liquid silhouette every frame; lobes vary with the impact seed. */
-function splashPath(seed, age) {
-  const shape = new Path2D();
-  const spread = .16 + .84 * (1 - Math.exp(-age * 8.5));
-  const ripple = .018 + .027 * Math.exp(-age * 1.1);
-  const sag = .052 * clamp(age / 1.7, 0, 1);
-  const baseRadius = .34 + seedNoise(seed, 0) * .09;
-  const freqA = 1.35 + seedNoise(seed, 3) * .8;
-  const freqB = 2.2 + seedNoise(seed, 4) * 1.1;
-  const freqC = 4.1 + seedNoise(seed, 5) * 1.8;
-  const lobes = Array.from({ length: 3 + Math.floor(seedNoise(seed, 1) * 4) }, (_, i) => ({
-    angle: seedNoise(seed, 10 + i * 3) * TAU,
-    width: .20 + seedNoise(seed, 11 + i * 3) * .20,
-    reach: .045 + seedNoise(seed, 12 + i * 3) * .075,
-  }));
-  const points = [];
-  const count = 56;
-  for (let i = 0; i < count; i++) {
-    const a = i / count * TAU;
-    const broad = baseRadius + .052 * Math.sin(a * freqA + seed * .7)
-      + .040 * Math.sin(a * freqB - seed * 1.3)
-      + .024 * Math.cos(a * freqC + seed * .4);
-    let roundedDrops = 0;
-    for (const lobe of lobes) {
-      const delta = Math.atan2(Math.sin(a - lobe.angle), Math.cos(a - lobe.angle));
-      roundedDrops += lobe.reach * Math.exp(-.5 * (delta / lobe.width) ** 2);
-    }
-    const movingEdge = ripple * Math.sin(age * 10.5 + a * 3 + seed * 1.7)
-      + .012 * Math.sin(age * 5.2 - a * 2 + seed * 2.3);
-    const gravityPull = Math.max(0, Math.sin(a)) * sag;
-    const r = (broad + roundedDrops + movingEdge + gravityPull) * spread;
-    points.push({ x: Math.cos(a) * r, y: Math.sin(a) * r * (.78 + .06 * Math.sin(seed)) });
+/**
+ * Where a hit throws its blood on the glass of the eye. Positions are fractions of the width and height, sizes of the
+ * shorter side: clots toward the side the blow came from, a spray thrown on from them toward the middle, runs under the
+ * clots. The middle of the view is left clear.
+ */
+export function spatter(profile, angle, severe, blood, wide, random = Math.random) {
+  const between = (a, b) => a + (b - a) * random(), count = ([lo, hi]) => Math.round(between(lo, hi));
+  const short = Math.min(wide, 1), parts = [], drips = [], cos = Math.cos(angle), sin = Math.sin(angle);
+  const inX = (v) => clamp(v, .03, .97), inY = (v) => clamp(v, .05, .93);
+  const clearOf = (x, y) => Math.hypot((x - .5) * wide, y - .5) / short > .16;
+  const blots = count(profile.blots);
+  for (let k = 0; k < blots; k++) {
+    const x = inX(.5 + cos * between(.32, .44) + between(-.1, .1)), y = inY(.5 + sin * between(.27, .4) + between(-.12, .12));
+    const size = between(.17, .27) * profile.size * (.7 + severe * .3) * (k ? .66 : 1);
+    parts.push({ blot: Math.floor(between(0, 5.999)), x, y, size, turn: angle + Math.PI + between(-.5, .5), long: between(1.05, 1.4), alpha: between(.86, 1), delay: k * between(.02, .08) });
+    const runs = count(profile.drips);
+    for (let q = 0; q < runs; q++) drips.push({ x: x + between(-.2, .2) * size / wide, y: y + between(.02, .2) * size, wide: between(.0045, .0095) * (.7 + severe * .4), long: between(.05, .2) * profile.drip, speed: between(.05, .15), delay: between(.05, .7), seed: between(0, 100), alpha: between(.8, 1) });
   }
-  const last = points[points.length - 1], first = points[0];
-  shape.moveTo((last.x + first.x) * .5, (last.y + first.y) * .5);
-  for (let i = 0; i < points.length; i++) {
-    const point = points[i], next = points[(i + 1) % points.length];
-    shape.quadraticCurveTo(point.x, point.y, (point.x + next.x) * .5, (point.y + next.y) * .5);
+  // The spray: fine, many near the clots and few far, each drawn out the way it flew.
+  const n = count(profile.dots), from = parts.slice();
+  for (let i = 0; i < n; i++) {
+    const root = from[i % from.length], fly = angle + Math.PI + between(-1, 1) * profile.spread, far = Math.pow(random(), 1.7) * .42;
+    const x = root.x + Math.cos(fly) * far / wide * short + between(-.05, .05), y = root.y + Math.sin(fly) * far * short + between(-.05, .05);
+    if (x < 0 || x > 1 || y < 0 || y > 1 || !clearOf(x, y)) continue;
+    parts.push({ drop: Math.floor(between(0, 7.999)), x, y, size: (.0055 + Math.pow(random(), 3.4) * .03) * profile.size, turn: fly + between(-.16, .16), alpha: between(.6, .97), delay: root.delay + far * .12 });
   }
-  shape.closePath();
-  return shape;
+  return { parts, drips };
 }
 
 /** Dust and soot: a ragged grey-brown puff, for blasts and falls. */
@@ -98,23 +127,30 @@ function dustPuff(seed) {
   return image;
 }
 
-/** Blood is a localized hit: one blooming splat, flying beads, then gravity-fed drips. */
+/** What each kind of harm leaves on the view. */
 const KINDS = {
-  claw:   { count: [16, 24], flecks: [8, 14], spread: 1.05, size: .95, drip: 1, drips: [4, 7], life: [2.3, 3.3], pulse: 1 },
-  bullet: { count: [7, 12], flecks: [4, 8], spread: .48, size: .62, drip: .62, drips: [2, 4], life: [1.4, 2.1], pulse: .7 },
-  hazard: { count: [8, 14], flecks: [5, 10], spread: .78, size: .72, drip: .76, drips: [3, 5], life: [1.8, 2.6], pulse: .6 },
-  spine:  { count: [3, 6], flecks: [2, 5], spread: .58, size: .5, drip: .5, drips: [1, 3], life: [1.2, 1.8], pulse: .35 },
-  blast:  { count: [0, 0], dust: [26, 38], pulse: 1.15, dark: .4, life: [1.6, 2.6] },
-  fall:   { count: [0, 0], dust: [14, 22], pulse: .55, dark: .12, life: [1.2, 1.9] },
-  fire:   { count: [0, 0], heat: 1, pulse: .3 },
-  steam:  { count: [0, 0], heat: .55, pulse: .25 },
+  claw:   { blots: [1, 2], dots: [70, 110], spread: .75, size: 1, drip: 1, drips: [1, 3], life: [2.8, 3.8], pulse: 1 },
+  bullet: { blots: [1, 1], dots: [36, 58], spread: .45, size: .68, drip: .7, drips: [1, 2], life: [1.8, 2.6], pulse: .7 },
+  hazard: { blots: [1, 1], dots: [28, 46], spread: 1.2, size: .72, drip: .8, drips: [1, 3], life: [2.2, 3], pulse: .6 },
+  spine:  { blots: [1, 1], dots: [10, 20], spread: .5, size: .48, drip: .5, drips: [0, 1], life: [1.4, 2], pulse: .35 },
+  blast:  { dust: [26, 38], pulse: 1.15, dark: .4, life: [1.6, 2.6] },
+  fall:   { dust: [14, 22], pulse: .55, dark: .12, life: [1.2, 1.9] },
+  fire:   { heat: 1, pulse: .3 },
+  steam:  { heat: .55, pulse: .25 },
 };
 
 export function createImpactFx(root) {
   const canvas = root.querySelector("canvas");
   const vignette = root.querySelector(".impact-vignette");
   const g = canvas.getContext("2d");
-  let sprites, dust, drops = [], bloodDrops = [], splashes = [];
+  let sprites, dust, drops = [], splashes = [];
+  /** The blood's pictures: a few thousand pixels of arithmetic each, made once, ahead of the first blow. */
+  const paint = () => (sprites ||= {
+    blots: [3, 11, 17, 23, 31, 41].map((seed) => sprite(192, blotBalls(seed), seed)),
+    drops: [2, 5, 9, 14, 19, 27, 33, 44].map((seed) => sprite(56, dropBalls(seed), seed)),
+    bead: sprite(40, BEAD, 6),
+  });
+  (window.requestIdleCallback || ((fn) => setTimeout(fn, 1500)))(paint);
   let pulse = 0, tired = 0, heat = 0, canvasDirty = false;
 
   function hit(damage, angle, blood, kind = "claw") {
@@ -141,82 +177,21 @@ export function createImpactFx(root) {
         });
       }
     }
-    if (!blood || !profile.count) return;
+    if (!blood || !profile.dots) return;
 
-    sprites ||= [1, 4, 6, 8, 12].map(droplet);
-    const x = clamp(.5 + Math.cos(angle) * (.30 + Math.random() * .06), .13, .87);
-    const y = clamp(.5 + Math.sin(angle) * (.24 + Math.random() * .05), .16, .66);
-    const life = 3.15 + Math.random() * .85;
-    const dripCount = between(profile.drips);
-    const stain = {
-      x, y,
-      size: (.27 + severe * .12) * profile.size * (.76 + blood * .24),
-      spin: angle + (Math.random() - .5) * .9,
-      seed: Math.random() * TAU,
-      squashX: .90 + Math.random() * .22,
-      squashY: .84 + Math.random() * .20,
-      age: 0,
-      life,
-      alpha: .82 + blood * .16,
-      flecks: Array.from({ length: between(profile.flecks || [0, 0]) }, () => {
-        const a = Math.random() * TAU;
-        // Keep the smaller lobes overlapping the main pool so they read as one rounded
-        // liquid silhouette. Airborne drops remain separate until they fall away.
-        const distance = .20 + Math.random() * .20;
-        return {
-          x: Math.cos(a) * distance,
-          y: Math.sin(a) * distance * .84,
-          size: .16 + Math.pow(Math.random(), 1.2) * .13,
-          spin: (Math.random() - .5) * TAU,
-          seed: Math.random() * TAU,
-          delay: .06 + Math.random() * .42,
-          life: 1.15 + Math.random() * 1.35,
-          alpha: .52 + Math.random() * .42,
-          squashX: .74 + Math.random() * .56,
-          squashY: .78 + Math.random() * .46,
-        };
-      }),
-      drips: Array.from({ length: dripCount }, () => ({
-        offsetX: (Math.random() - .5) * .64,
-        offsetY: .20 + Math.random() * .13,
-        length: (.105 + Math.random() * .09) * profile.drip * (.72 + severe * .28),
-        extra: .09 + Math.random() * .11,
-        delay: .10 + Math.random() * .40,
-        grow: .32 + Math.random() * .50,
-        flow: .05 + Math.random() * .07,
-        detach: 1.45 + Math.random() * 1.45,
-        curve: (Math.random() - .5) * .09,
-        width: .006 + Math.random() * .010,
-        alpha: .78 + Math.random() * .22,
-        detached: false,
-      })),
-    };
-    splashes.push(stain);
-    if (splashes.length > 8) splashes.splice(0, splashes.length - 8);
-
-    const count = between(profile.count);
-    for (let i = 0; i < count; i++) {
-      const a = (Math.random() - .5) * TAU;
-      const speed = (.09 + Math.random() * .25) * (.76 + severe * .44) * profile.size;
-      bloodDrops.push({
-        x, y,
-        vx: Math.cos(a) * speed,
-        vy: Math.sin(a) * speed,
-        gravity: .24 + Math.random() * .34,
-        size: (.011 + Math.pow(Math.random(), 1.45) * .027) * (.68 + severe * .32) * profile.size,
-        age: 0,
-        life: .85 + Math.random() * 1.25,
-        alpha: .78 + blood * .2,
-        sprite: sprites[i % sprites.length],
-      });
-    }
-    if (bloodDrops.length > 120) bloodDrops.splice(0, bloodDrops.length - 120);
+    paint();
+    const thrown = spatter(profile, angle, severe, blood, Math.max(.2, root.clientWidth / Math.max(1, root.clientHeight)));
+    splashes.push({
+      parts: thrown.parts, drips: thrown.drips.map((d) => ({ ...d, path: [[0, 0]], run: 0 })),
+      age: 0, life: profile.life[0] + Math.random() * (profile.life[1] - profile.life[0]), alpha: .72 + blood * .28,
+    });
+    if (splashes.length > 5) splashes.splice(0, splashes.length - 5);
   }
 
   return {
     hit,
     reset() {
-      drops = []; bloodDrops = []; splashes = [];
+      drops = []; splashes = [];
       pulse = tired = heat = 0;
       root.hidden = true;
       if (g && canvasDirty) g.clearRect(0, 0, canvas.width, canvas.height);
@@ -225,42 +200,19 @@ export function createImpactFx(root) {
     update(dt, weak, health, usePost, blood) {
       pulse *= Math.exp(-dt * 2.7);
       heat *= Math.exp(-dt * 1.5);
-      if (blood <= 0) { bloodDrops = []; splashes = []; }
+      if (blood <= 0) splashes = [];
       else {
-        const ref = Math.max(1, Math.min(root.clientWidth, root.clientHeight));
-        const width = Math.max(1, root.clientWidth);
-        const height = Math.max(1, root.clientHeight);
-        splashes = splashes.filter((s) => {
-          s.age += dt;
-          for (const drip of s.drips) {
-            const elapsed = s.age - drip.delay;
-            if (drip.detached || elapsed < drip.detach) continue;
-            const moving = Math.min(elapsed, drip.detach);
-            const grown = drip.length * clamp(moving / drip.grow, 0, 1)
-              + Math.min(drip.extra, Math.max(0, moving - drip.grow) * drip.flow);
-            bloodDrops.push({
-              x: s.x + drip.offsetX * s.size * ref / width,
-              y: s.y + (drip.offsetY * s.size + grown) * ref / height,
-              vx: (Math.random() - .5) * .035,
-              vy: .025 + Math.random() * .04,
-              gravity: .38 + Math.random() * .34,
-              size: .009 + Math.random() * .008,
-              age: 0,
-              life: 1.05 + Math.random() * .8,
-              alpha: s.alpha * (.78 + Math.random() * .18),
-              sprite: sprites[Math.floor(Math.random() * sprites.length)],
-            });
-            drip.detached = true;
+        splashes = splashes.filter((stain) => {
+          stain.age += dt;
+          for (const d of stain.drips) {
+            // It hangs, breaks away, runs in fits and slows as what feeds it is used up.
+            if (stain.age < d.delay || d.run >= d.long) continue;
+            const left = 1 - d.run / d.long;
+            d.run += dt * d.speed * (.25 + left) * clamp(.65 + Math.sin(stain.age * 6 + d.seed) * .55, .1, 1.2);
+            const last = d.path[d.path.length - 1];
+            if (d.run - last[1] > .006) d.path.push([last[0] + (grain(d.seed, d.run * 90, .5) - .5) * .0045, d.run]);
           }
-          return s.age < s.life;
-        });
-        bloodDrops = bloodDrops.filter((d) => {
-          d.age += dt;
-          d.x += d.vx * dt;
-          d.y += d.vy * dt;
-          d.vy += d.gravity * dt;
-          d.vx *= Math.exp(-dt * .72);
-          return d.age < d.life && d.x > -.1 && d.x < 1.1 && d.y < 1.15;
+          return stain.age < stain.life;
         });
       }
       tired += (weak - tired) * (1 - Math.exp(-dt * (weak > tired ? 6 : 3.4)));
@@ -268,7 +220,7 @@ export function createImpactFx(root) {
       const dark = usePost ? 0 : tired * .82;
       const warm = clamp(heat, 0, .9);
       const hasDust = drops.length > 0;
-      const hasBlood = bloodDrops.length > 0 || splashes.length > 0;
+      const hasBlood = splashes.length > 0;
       const visible = red + dark + warm > .006 || hasDust || hasBlood;
       if (root.hidden === visible) root.hidden = !visible;
       if (visible) {
@@ -294,119 +246,41 @@ export function createImpactFx(root) {
       const ref = Math.min(w, h);
 
       for (const stain of splashes) {
-        const fade = stain.age < stain.life * .82
-          ? 1
-          : clamp((stain.life - stain.age) / (stain.life * .18), 0, 1);
-        const settle = Math.sin(stain.age * 4.8 + stain.seed) * .013 * Math.exp(-stain.age * .75);
-        const size = ref * stain.size * (1 + settle);
-        const x = stain.x * w, y = stain.y * h;
-        g.save();
-        g.globalAlpha = stain.alpha * fade;
-        g.translate(x, y);
-        g.rotate(stain.spin);
-        g.scale(size * stain.squashX, size * stain.squashY);
-        const shape = splashPath(stain.seed, stain.age);
-  const body = g.createRadialGradient(-.12, -.14, .02, 0, 0, .62);
-        body.addColorStop(0, "rgba(154,12,24,.99)");
-        body.addColorStop(.42, "rgba(104,5,14,.99)");
-        body.addColorStop(.82, "rgba(57,2,8,.99)");
-        body.addColorStop(1, "rgba(31,1,5,.99)");
-        g.fillStyle = body;
-        g.fill(shape);
-        g.lineWidth = .009;
-        g.strokeStyle = "rgba(35,1,6,.26)";
-        g.stroke(shape);
-        const sheen = g.createRadialGradient(-.13 + Math.sin(stain.age * 2.4 + stain.seed) * .035,
-          -.17 + Math.cos(stain.age * 2.1 + stain.seed) * .03, .005, -.11, -.14, .29);
-        sheen.addColorStop(0, `rgba(255,125,129,${.26 + .08 * Math.sin(stain.age * 3 + stain.seed)})`);
-        sheen.addColorStop(.48, "rgba(196,36,46,.14)");
-        sheen.addColorStop(1, "rgba(190,26,38,0)");
-        g.fillStyle = sheen;
-        g.fill(shape);
-
-        for (const fleck of stain.flecks) {
-          const elapsed = stain.age - fleck.delay;
-          if (elapsed <= 0 || elapsed >= fleck.life) continue;
-          const bloom = .50 + .50 * (1 - Math.exp(-elapsed * 11));
-          const fleckFade = clamp((fleck.life - elapsed) / .55, 0, 1);
-          const fleckSize = fleck.size * bloom;
-          const fleckShape = splashPath(fleck.seed, elapsed);
-          g.save();
-          g.globalAlpha = stain.alpha * fleck.alpha * fleckFade;
-          g.translate(fleck.x, fleck.y);
-          g.rotate(fleck.spin + Math.sin(elapsed * 3 + fleck.seed) * .035);
-          g.scale(fleckSize * fleck.squashX, fleckSize * fleck.squashY);
-          const fleckBody = g.createRadialGradient(-.12, -.14, .02, 0, 0, .62);
-          fleckBody.addColorStop(0, "rgba(128,8,19,.99)");
-          fleckBody.addColorStop(.7, "rgba(60,2,9,.99)");
-          fleckBody.addColorStop(1, "rgba(31,1,5,.99)");
-          g.fillStyle = fleckBody;
-          g.fill(fleckShape);
-          g.restore();
-        }
-        g.restore();
-
-        for (const drip of stain.drips) {
-          const elapsed = stain.age - drip.delay;
-          if (elapsed <= 0) continue;
-          const moving = Math.min(elapsed, drip.detach);
-          const grow = clamp(moving / drip.grow, 0, 1);
-          const extension = Math.min(drip.extra, Math.max(0, moving - drip.grow) * drip.flow);
-          const length = (drip.length * grow + extension) * ref;
-          if (length <= 1) continue;
-          const sx = x + drip.offsetX * size * stain.squashX;
-          const sy = y + drip.offsetY * size * stain.squashY;
-          const curve = drip.curve * ref * Math.min(1, grow + .2);
-          const sway = Math.sin(stain.age * 2.8 + stain.seed + drip.offsetX * 8) * Math.min(2.5, length * .015);
-          const ex = sx + curve * grow + sway;
-          const ey = sy + length;
-          const width = Math.max(1, drip.width * ref * (1 + .10 * Math.sin(stain.age * 4 + drip.offsetX * 11)));
-          g.save();
-          g.globalAlpha = stain.alpha * fade * drip.alpha;
+        const fade = stain.alpha * clamp((stain.life - stain.age) / (stain.life * .4), 0, 1);
+        for (const d of stain.drips) {
+          if (d.path.length < 2) continue;
+          const sx = d.x * w, sy = d.y * h, wide = d.wide * ref, n = d.path.length;
+          // The trail it leaves is thinner than the drop and dries thin behind it; the light shows through.
           g.lineCap = "round";
-          g.lineJoin = "round";
-          g.strokeStyle = "rgba(48,2,9,.98)";
-          g.lineWidth = width;
-          g.beginPath();
-          g.moveTo(sx, sy);
-          g.quadraticCurveTo(sx + curve * .58, sy + length * .55, ex, ey);
-          g.stroke();
-          g.strokeStyle = "rgba(204,42,50,.74)";
-          g.lineWidth = Math.max(.7, width * .28);
-          g.beginPath();
-          g.moveTo(sx - width * .12, sy);
-          g.quadraticCurveTo(sx + curve * .48, sy + length * .52, ex - width * .18, ey - width * .6);
-          g.stroke();
-          g.fillStyle = "rgba(72,3,12,.98)";
-          g.beginPath();
-          g.ellipse(ex, ey, width * (.54 + .08 * Math.sin(stain.age * 3 + drip.offsetX)), width * .92, 0, 0, TAU);
-          g.fill();
+          for (let k = 1; k < n; k++) {
+            const thick = wide * (.3 + .6 * Math.pow(k / n, 1.5));
+            g.globalAlpha = fade * d.alpha * (.42 + .3 * k / n);
+            g.strokeStyle = "rgb(92,3,8)";
+            g.lineWidth = thick;
+            g.beginPath();
+            g.moveTo(sx + d.path[k - 1][0] * ref, sy + d.path[k - 1][1] * ref);
+            g.lineTo(sx + d.path[k][0] * ref, sy + d.path[k][1] * ref);
+            g.stroke();
+          }
+          const [ex, ey] = d.path[n - 1], bead = wide * 2.5;
+          g.globalAlpha = fade * d.alpha;
+          g.drawImage(sprites.bead, sx + ex * ref - bead / 2, sy + ey * ref - bead * .45, bead, bead * 1.12);
+        }
+        for (const q of stain.parts) {
+          if (stain.age < q.delay) continue;
+          const landed = .8 + .2 * clamp((stain.age - q.delay) / .06, 0, 1), image = q.blot !== undefined ? sprites.blots[q.blot] : sprites.drops[q.drop];
+          // A drop's picture is mostly air round it: drawn larger so that the drop itself is the size asked for.
+          const size = ref * q.size * landed * (q.blot !== undefined ? 1.15 : 2.2);
+          g.save();
+          g.globalAlpha = fade * q.alpha;
+          g.translate(q.x * w, q.y * h);
+          g.rotate(q.turn);
+          if (q.long) g.scale(q.long, 1 / Math.sqrt(q.long));
+          g.drawImage(image, -size / 2, -size / 2, size, size);
           g.restore();
         }
       }
-
-      bloodDrops = bloodDrops.filter((d) => {
-        const fade = 1 - Math.pow(d.age / d.life, 1.8);
-        const size = ref * d.size;
-        const px = d.x * w, py = d.y * h;
-        const vx = d.vx * w, vy = d.vy * h;
-        const speed = Math.hypot(vx, vy) || 1;
-        const tail = clamp(speed * .10, size * .45, size * 2.5);
-        g.save();
-        g.globalAlpha = d.alpha * fade;
-        g.strokeStyle = "rgba(66,3,13,.72)";
-        g.lineWidth = Math.max(.8, size * .24);
-        g.lineCap = "round";
-        g.beginPath();
-        g.moveTo(px - vx / speed * tail, py - vy / speed * tail);
-        g.lineTo(px, py);
-        g.stroke();
-        g.translate(px, py);
-        g.rotate(Math.atan2(vy, vx) + Math.PI / 2);
-        g.drawImage(d.sprite, -size * .48, -size * .74, size * .96, size * 1.48);
-        g.restore();
-        return fade > .015;
-      });
+      g.globalAlpha = 1;
 
       drops = drops.filter(d => {
         d.age += dt;

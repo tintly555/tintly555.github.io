@@ -11,7 +11,7 @@
  * `level` (how long somebody has played, and how far out they are: maze-journal.js), and what has been seen often comes
  * up less, so there is something left after months. Pure functions of their arguments: no Math.random, no clock.
  */
-import { LOOKS, SKIN as S } from "./maze-skins.js?v=20261223-water-v1";
+import { LOOKS, SKIN as S } from "./maze-skins.js?v=20261223-stairs-v1";
 
 /** A colour from hue (0..360), saturation and lightness (0..1). */
 export function hsl(h, s, l) {

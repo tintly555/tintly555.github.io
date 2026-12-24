@@ -73,7 +73,9 @@ export function bright({ THREE, surfaces, mat, rngFor }) {
         block(1,9,84,i*42.5,0,0,stone);
         for (let x=-40; x<=40; x+=8) {
           block(1.3,5.7,.9,x,0,i*41.55,cream);
-          plants.push({ species:"pine", x:x+rng()*4, z:i*(45+rng()*5), scale:.67+rng()*.55 });
+          // A pine's branches reach 9.3 m x scale: it stands that far behind the wall (outer face 43), or they come through it.
+          const scale = .55+rng()*.3;
+          plants.push({ species:"pine", x:x+rng()*4, z:i*(43.2+9.3*scale+rng()*.6), scale });
         }
         // Ground arcade, gallery and two flights. Stairs meet the deck edge exactly.
         block(6,.52,46,i*22,3.08,0,stone);

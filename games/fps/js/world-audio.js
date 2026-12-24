@@ -1,8 +1,9 @@
 /** Shared Web Audio scene for footsteps, water, creature voices, and distant gunfire. */
-import { renderFoley, isWaterSound } from "./foley.js?v=20261223-water-v1";
+import { createFoley, isWaterSound } from "./foley.js?v=20261223-recorded-v1";
 
 export function createWorldAudio(context, destination, isObstructed) {
   const samples = new Map();
+  const foley = createFoley(context);   // footsteps and water are recordings
   const footsteps = new WeakMap();
   const listener = context.listener;
   let room = 0;
@@ -32,13 +33,6 @@ export function createWorldAudio(context, destination, isObstructed) {
     const hell = kind === "hellRoar";
     const shot = kind === "shot";
     const rate = context.sampleRate;
-    const profile = stepProfile(kind);
-    if (profile || isWaterSound(kind)) {   // footsteps and water: foley.js
-      const take = renderFoley(profile ? profile.surface : kind, rate, { zombie: !!profile?.zombie });
-      const buffer = context.createBuffer(1, take.length, rate);
-      buffer.getChannelData(0).set(take);
-      return buffer;
-    }
     const duration = roar ? (hell ? 2.18 : 1.79) : voice ? 0.95 : shot ? 0.34 : 0.26;
     const buffer = context.createBuffer(1, Math.ceil(rate * duration), rate);
     const data = buffer.getChannelData(0);
@@ -143,18 +137,14 @@ export function createWorldAudio(context, destination, isObstructed) {
       : kind === "zombieVoice" || kind === "waterPlunge" ? 30 : 21;
     if (!Number.isFinite(distance) || (!local && distance >= range)) return;
     const blocked = !local && distance > 1.5 && isObstructed(ear, position);
-    // Footsteps and water keep several takes, made one at a time as they are first needed, and never play the same
-    // one twice running.
-    const isStep = !!stepProfile(kind), isFoley = isStep || isWaterSound(kind);
-    if (!samples.has(kind)) samples.set(kind, []);
-    const variants = samples.get(kind);
-    let pick = Math.floor(Math.random() * variants.length);
-    if (variants.length < (isFoley ? 6 : 1)) pick = variants.push(makeSample(kind)) - 1;
-    else if (variants.length > 1 && pick === variants.last) pick = (pick + 1) % variants.length;
-    variants.last = pick;
+    const profile = stepProfile(kind), isStep = !!profile, isFoley = isStep || isWaterSound(kind);
+    const take = isFoley ? foley.take(profile ? profile.surface : kind) : null;
+    if (isFoley && !take) return;   // not loaded yet
+    if (!isFoley && !samples.has(kind)) samples.set(kind, makeSample(kind));
     const source = context.createBufferSource();
-    source.buffer = variants[pick];
-    source.playbackRate.value = isFoley ? 0.93 + Math.random() * 0.14 : 0.90 + Math.random() * 0.20;
+    source.buffer = isFoley ? take.buffer : samples.get(kind);
+    // A zombie walks on the same floors, heavier: lower and longer.
+    source.playbackRate.value = isFoley ? (0.93 + Math.random() * 0.14) * (profile?.zombie ? 0.8 : 1) : 0.90 + Math.random() * 0.20;
     const filter = context.createBiquadFilter();
     filter.type = "lowpass";
     filter.frequency.value = blocked ? 700 : 12500 / (1 + distance * 0.09);
@@ -191,7 +181,8 @@ export function createWorldAudio(context, destination, isObstructed) {
       if (output !== gain) output.disconnect();
       if (send) send.disconnect();
     };
-    source.start();
+    if (take) source.start(0, take.offset, take.duration);
+    else source.start();
   }
 
   function step(actor, position, grounded, stride, kind, options = {}) {
