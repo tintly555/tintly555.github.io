@@ -9,10 +9,10 @@
  * Rules that keep it playable: nothing solid stands on the lines bodies walk (`Dress.fits` checks each piece against
  * them), nothing hangs lower than a head, and maze-world.js throws away any chunk where a floor cannot be walked to.
  */
-import { PROP_KINDS, propParts } from "./maze-props.js?v=20261223-stairs-v1";
-import { PLANTS, addScreen, makeCorners, makeLand, makeRoof, makeWalls, plant } from "./maze-forms.js?v=20261223-stairs-v1";
-import { MADE, USE, USES } from "./maze-realms.js?v=20261223-stairs-v1";
-import { bendMade, dressMade, planMade } from "./maze-compose.js?v=20261223-stairs-v1";
+import { PROP_KINDS, propParts } from "./maze-props.js?v=20261224-brickshade-v1";
+import { PLANTS, addScreen, makeCorners, makeLand, makeRoof, makeWalls, plant } from "./maze-forms.js?v=20261224-brickshade-v1";
+import { MADE, USE, USES } from "./maze-realms.js?v=20261224-brickshade-v1";
+import { bendMade, dressMade, planMade } from "./maze-compose.js?v=20261224-brickshade-v1";
 export { propParts };
 
 const N = 15, CELL = 52 / N, HW = 0.21, U = 0.3;

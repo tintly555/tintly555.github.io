@@ -15,12 +15,12 @@
  * Heights are in units of U = 0.3 m. One unit is a step the player walks up without jumping (STEP_UP is 0.32), so
  * floors one unit apart need no stairs; anything more gets a flight (up to 6 units a cell).
  */
-import { decorateRoom, planRoom, ROOM_TYPES, propParts } from "./maze-rooms.js?v=20261223-stairs-v1";
-import { bendRoom, formBoxes, formFaces, landAt, roofAt } from "./maze-forms.js?v=20261223-stairs-v1";
-import { LOOKS, SKIN } from "./maze-skins.js?v=20261223-stairs-v1";
-import { areaFamily, familyPalette, fresh, makeRealm, partOf, some, strayLook } from "./maze-realms.js?v=20261223-stairs-v1";
-import { VOCABULARY } from "./maze-compose.js?v=20261223-stairs-v1";
-import { decay, dressWild, planWild, WILDS } from "./maze-wilds.js?v=20261223-stairs-v1";
+import { decorateRoom, planRoom, ROOM_TYPES, propParts } from "./maze-rooms.js?v=20261224-brickshade-v1";
+import { bendRoom, formBoxes, formFaces, landAt, roofAt } from "./maze-forms.js?v=20261224-brickshade-v1";
+import { LOOKS, SKIN } from "./maze-skins.js?v=20261224-brickshade-v1";
+import { areaFamily, familyPalette, fresh, makeRealm, partOf, some, strayLook } from "./maze-realms.js?v=20261224-brickshade-v1";
+import { VOCABULARY } from "./maze-compose.js?v=20261224-brickshade-v1";
+import { decay, dressWild, planWild, WILDS } from "./maze-wilds.js?v=20261224-brickshade-v1";
 
 export const CHUNK = 52;
 export const N = 15;

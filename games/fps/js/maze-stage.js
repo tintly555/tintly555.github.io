@@ -3,14 +3,14 @@
  * are nearest into a fixed set of lights, answers bullets, and moves the zombies over floors, stairs and ledges.
  * What the maze is: maze-world.js. How it is drawn: maze-build.js.
  */
-import { createMazeWorld } from "./maze-world.js?v=20261223-stairs-v1";
-import { createMazeBuilder, mazeFlicker, mazeGeometry } from "./maze-build.js?v=20261223-stairs-v1";
-import { SKIN } from "./maze-skins.js?v=20261223-stairs-v1";
-import { createMazeLightOcclusion, mazeLightData } from "./maze-light-occlusion.js?v=20261223-stairs-v1";
+import { createMazeWorld } from "./maze-world.js?v=20261224-brickshade-v1";
+import { createMazeBuilder, mazeFlicker, mazeGeometry } from "./maze-build.js?v=20261224-brickshade-v1";
+import { SKIN } from "./maze-skins.js?v=20261224-brickshade-v1";
+import { createMazeLightOcclusion, mazeLightData } from "./maze-light-occlusion.js?v=20261224-brickshade-v1";
 
-import { createMazeBalloons } from "./maze-balloons.js?v=20261223-stairs-v1";
-import { WILDS } from "./maze-wilds.js?v=20261223-stairs-v1";
-import { createMazeShifts } from "./maze-shift.js?v=20261223-stairs-v1";
+import { createMazeBalloons } from "./maze-balloons.js?v=20261224-brickshade-v1";
+import { WILDS } from "./maze-wilds.js?v=20261224-brickshade-v1";
+import { createMazeShifts } from "./maze-shift.js?v=20261224-brickshade-v1";
 
 const BUILD_REACH = 58;     // metres: chunks nearer than this are built (the fog is solid at 62)
 const DROP_REACH = 84;      // and dropped again past this
@@ -163,7 +163,7 @@ export function createMazeStage(THREE, host) {
   function startWorker() {
     if (worker !== null || typeof Worker === "undefined") return;
     try {
-      worker = new Worker(new URL("./maze-worker.js?v=20261223-stairs-v1", import.meta.url), { type: "module" });
+      worker = new Worker(new URL("./maze-worker.js?v=20261224-brickshade-v1", import.meta.url), { type: "module" });
       worker.onerror = (e) => { console.warn("[maze] no builder thread, building in the game's own:", e.message); worker.terminate(); worker = false; asked.clear(); shifts.cancel(); };
       worker.onmessage = ({ data }) => {
         if (!on || data.run !== run) return;

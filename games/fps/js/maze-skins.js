@@ -126,7 +126,7 @@ vec3 skin( vec2 p, vec3 A, vec3 B, float k, float wear, float glow, int id, floa
 	else if ( id == ${S.brick} ) {
 		vec2 s = vec2( 0.14 + k * 0.24, 0.05 + k * 0.06 ), q = p / s; q.x += 0.5 * mod( floor( q.y ), 2.0 ); vec2 i = floor( q ); float jit = 0.03 * skN( p * 26.0 ) * near;
 		float g = max( skLine( q.x + jit, 0.06, f / s.x ), skLine( q.y + jit * 2.0, 0.17, f / s.y ) ), h = skH( i );
-		c = mix( A * ( 0.6 + 0.75 * h ) * ( 0.8 + 0.4 * skN( p * 34.0 ) ), B, g ); skRough = 0.9; skBump = - g * 0.008 + skF( p * 22.0 ) * 0.004 + h * 0.003;
+		c = mix( A * ( 0.6 + 0.75 * h ) * ( 0.8 + 0.4 * skN( p * 34.0 ) ), B, g ); c *= mix( 0.76, 1.0, up ); skRough = 0.9; skBump = - g * 0.008 + skF( p * 22.0 ) * 0.004 + h * 0.003;
 	}
 	else if ( id == ${S.planks} ) {
 		float s = 0.07 + k * 0.2, row = floor( p.y / s ), x = p.x / ( 1.9 + skH( vec2( row, 3.0 ) ) ) + skH( vec2( row, 1.0 ) ); float g = max( skLine( p.y / s, 0.05, f / s ), skLine( x, 0.004, f * 0.5 ) ), h = skH( vec2( row, floor( x + 0.5 ) ) );

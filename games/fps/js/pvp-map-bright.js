@@ -19,6 +19,7 @@ export function bright({ THREE, surfaces, mat, rngFor }) {
     build(kit) {
       const rng = rngFor(114), noise = kit.noise(57);
       const stone = mat("court-stone", surfaces.stone("court-stone", { base: [196,173,137], blocks: 5 }), { tile: 2.8 });
+      const bridgeEdge = mat("court-bridge-edge", surfaces.stone("court-bridge-edge", { base: [124,114,97], blocks: 4 }), { tile: 2.8 });
       const cream = mat("court-trim", surfaces.concrete("court-trim", { base: [224,213,185], stain: .12 }), { tile: 3 });
       const iron = mat("court-iron", surfaces.steel("court-iron", { base: [38,91,83], rust: .05 }), { metal: .52, tile: 2 });
       const clay = mat("court-clay", surfaces.stone("court-clay", { base: [164,75,43], blocks: 8 }), { tile: 2 });
@@ -123,6 +124,11 @@ export function bright({ THREE, surfaces, mat, rngFor }) {
         for (let k=-4;k<=4;k++) block(.13,.18,80,i*(34+2*k),12.92-Math.abs(k),0,iron);
         // A bridge and an open archway at each end of the sunken garden.
         block(38,.5,4,0,3.1,i*14,stone);
+        // A darker lower fascia makes the raised deck edge read as a bridge, not a second floor clipping through the garden.
+        for (const edge of sides) {
+          kit.part(bridgeEdge).box(38,.22,.08,0,3.21,i*14+edge*2.02);
+          kit.part(bridgeEdge).box(.08,.22,4.08,edge*19.02,3.21,i*14);
+        }
         for (const j of sides) {
           block(.9,3.1,4,j*5,0,i*14,stone);
           block(1.45,.5,4,j*5,2.6,i*14,cream);

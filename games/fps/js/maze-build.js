@@ -5,10 +5,10 @@
  * The shell is cut so that no two faces lie in one plane: a wall, a step or a soffit is a 0.42 m thick piece on the
  * line between two cells, and each of its faces is drawn only where nothing else covers it.
  */
-import { createMazePrints } from "./maze-prints.js?v=20261223-stairs-v1";
-import { propParts } from "./maze-props.js?v=20261223-stairs-v1";
-import { formFaces, landAt, roofAt } from "./maze-forms.js?v=20261223-stairs-v1";
-import { createSkinMaterial, skinBytes } from "./maze-skins.js?v=20261223-stairs-v1";
+import { createMazePrints } from "./maze-prints.js?v=20261224-brickshade-v1";
+import { propParts } from "./maze-props.js?v=20261224-brickshade-v1";
+import { formFaces, landAt, roofAt } from "./maze-forms.js?v=20261224-brickshade-v1";
+import { createSkinMaterial, skinBytes } from "./maze-skins.js?v=20261224-brickshade-v1";
 import { waterSurface, waterMaterial, WATER_TILE, WATER_DRIFT } from "./gauntlet-art.js?v=20261223-water-v1";
 import { patchSurface, detailBox } from "./world-detail.js?v=20261223-maze-perf-v1";
 

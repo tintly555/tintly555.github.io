@@ -5,7 +5,7 @@
     import { clone as cloneSkinnedModel } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/SkeletonUtils.js";
     import { refineWorld, reliefSwitch } from "./world-detail.js?v=20261223-maze-perf-v1";
     import { allocateBakedShadow, bakedShadowSize, buildSunMinMax, createActorShadow, dropSunMinMax, installSoftShadows, releaseShadow, sunPenumbra } from "./shadows.js?v=20261221-huge-v5";
-    import { createPvpMaps } from "./pvp-maps.js?v=20261223-pines-v1";
+    import { createPvpMaps } from "./pvp-maps.js?v=20261224-bridge-edge-v1";
     import { createPvpWorld } from "./pvp-world.js?v=20261221-yard-v2";
     import { createBossNavigation } from "./boss-navigation.js?v=2";
     import { BOSS_ATTACK_BY_ID, chooseBossAttack } from "./boss-attacks.js?v=3";
@@ -13,7 +13,7 @@
     import { createTrainingWallMaterial, createTrainingDust } from "./training-realism.js?v=20261112-train-v2";
     import { createArenaRealism } from "./arena-realism.js?v=20261223-arena-patina-pines-v3";
     import { fixCoplanar, coplanarSwitch } from "./coplanar-fix.js?v=20261221-coplanar-v7";
-    import { createMazeStage } from "./maze-stage.js?v=20261223-stairs-v1";
+    import { createMazeStage } from "./maze-stage.js?v=20261224-brickshade-v1";
     import { createMazeJournal, SHARED_LORE } from "./maze-journal.js?v=20261223-stairs-v1";
     import { createBossCreature, BOSS_RADIUS, CLAW_STRIKE_S, QUAKE_SLAM_S, LOB_RELEASE_S, DURATIONS as BOSS_DURATIONS } from "./boss-creature.js?v=11";
     import { buildOperatorShell, OPERATOR, operatorSleeveMaterial } from "./operator-model.js?v=field-rig";

@@ -9,7 +9,7 @@
  *   mv:    [kind, x, y, z, amount, speed]: moves by itself about that point: 1 swings forward and back, 2 turns about the
  *          upright, 3 bobs, 4 turns like a wheel, 5 swings sideways (drawing only; its box, if it has one, stays)
  */
-import { hsl } from "./maze-realms.js?v=20261223-stairs-v1";
+import { hsl } from "./maze-realms.js?v=20261224-brickshade-v1";
 
 const cache = new Map();
 

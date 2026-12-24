@@ -6,7 +6,7 @@
  * Every table maps a name to [level, weight, function]. `level` is when it may first turn up. Add an entry and it is in
  * the game. Pure functions of the chunk's random numbers, like everything else the maze is made from.
  */
-import { PLANTS, addDrum, addScreen, makeCorners, makeLand, makeRoof, makeWalls, plant } from "./maze-forms.js?v=20261223-stairs-v1";
+import { PLANTS, addDrum, addScreen, makeCorners, makeLand, makeRoof, makeWalls, plant } from "./maze-forms.js?v=20261224-brickshade-v1";
 
 const N = 15, CELL = 52 / N, U = .3;
 const col = (i) => i % N, row = (i) => (i / N) | 0;
