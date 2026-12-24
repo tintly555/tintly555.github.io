@@ -8227,6 +8227,7 @@
     // Crouch depth, 0..1. Smoothed rather than binary so the camera and the avatar ease
     // down instead of snapping, and so a tap reads as a dip.
     const CROUCH_EYE_DROP = 0.62;   // metres the camera falls at full crouch
+    const FIRST_PERSON_EYE_OFFSET = 0.15; // keep the first-person view just below the standing collision top
     const CROUCH_SPEED_MUL = 0.45;  // walk speed multiplier while fully crouched
     let crouchAmt = 0;
 
@@ -22258,7 +22259,7 @@
       rigMotion.lastYaw = player.yaw;
       rigMotion.yawRate = dt > 0 ? _dYaw / dt : 0;
       const rig = updateCameraRig(dt, _stride, player.onGround, player.velocityY);
-      camera.position.y += rig.y;
+      camera.position.y += rig.y - FIRST_PERSON_EYE_OFFSET;
       camera.position.x += right.x * rig.side;
       camera.position.z += right.z * rig.side;
       camera.rotation.y = player.yaw + rig.yaw;
