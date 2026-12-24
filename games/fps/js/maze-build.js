@@ -5,10 +5,11 @@
  * The shell is cut so that no two faces lie in one plane: a wall, a step or a soffit is a 0.42 m thick piece on the
  * line between two cells, and each of its faces is drawn only where nothing else covers it.
  */
-import { createMazePrints } from "./maze-prints.js?v=20261223-areas-v1";
-import { propParts } from "./maze-props.js?v=20261223-areas-v1";
-import { formFaces, landAt, roofAt } from "./maze-forms.js?v=20261223-areas-v1";
-import { createSkinMaterial, skinBytes } from "./maze-skins.js?v=20261223-areas-v1";
+import { createMazePrints } from "./maze-prints.js?v=20261223-water-v1";
+import { propParts } from "./maze-props.js?v=20261223-water-v1";
+import { formFaces, landAt, roofAt } from "./maze-forms.js?v=20261223-water-v1";
+import { createSkinMaterial, skinBytes } from "./maze-skins.js?v=20261223-water-v1";
+import { waterSurface, waterMaterial, WATER_TILE, WATER_DRIFT } from "./gauntlet-art.js?v=20261223-water-v1";
 import { patchSurface, detailBox } from "./world-detail.js?v=20261223-maze-perf-v1";
 
 /** Brightness of a failing lamp at time t (seconds): mostly on, now and then a run of stutters. The shader has the same. */
@@ -55,7 +56,6 @@ class Geo {
     } else attr(this.kind === "skin" ? "metres" : "uv", this.uv.slice(0, n * 2), 2);
     if (this.kind === "skin") { attr("toneA", this.ink.slice(0, n * 4), 4, true); attr("toneB", this.ink2.slice(0, n * 4), 4, true); attr("tone", this.ink3.slice(0, n * 4), 4); }
     if (this.kind === "alive") { attr("pivot", this.pivot.slice(0, n * 4), 4); attr("motion", this.motion.slice(0, n * 4), 4); attr("live", this.live.slice(0, n), 1); }
-    if (this.kind === "water") attr("wet", this.wet.slice(0, n * 4), 4);
     if (this.kind === "glow") { attr("color", this.col.slice(0, n * 3), 3); attr("live", this.live.slice(0, n), 1); }
     const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], { pos } = this;
     for (let k = 0; k < n * 3; k++) { const q = k % 3, v = pos[k]; if (v < lo[q]) lo[q] = v; if (v > hi[q]) hi[q] = v; }
@@ -79,10 +79,6 @@ class AliveGeo extends Geo {
   constructor(quads) { super(quads, "alive"); this.pivot = new Float32Array(quads * 16); this.motion = new Float32Array(quads * 16); }
   grow(v, i) { super.grow(v, i); const n = (this.n + v) * 4; if (this.pivot) { this.pivot = wider(this.pivot, n); this.motion = wider(this.motion, n); } }
 }
-class WaterGeo extends Geo {
-  constructor(quads) { super(quads, ""); this.kind = "water"; this.wet = new Float32Array(quads * 16); this.ink = [0, 0, 0, 0]; }
-  quad(...a) { super.quad(...a); this.wet = wider(this.wet, this.n * 4); for (let k = (this.n - 4) * 4; k < this.n * 4; k += 4) this.wet.set(this.ink, k); }
-}
 /** A geometry from `Geo.pack()`. */
 export function mazeGeometry(THREE, p) {
   if (!p) return null;
@@ -99,7 +95,7 @@ export function createMazeBuilder(THREE, world, { wallMeters = 10, anisotropy = 
   const { CELL, N, CHUNK } = world, HW = .21, U = .3, DECK = .28, E = .001;
   let prints = rects && { rect: (name) => rects[name] || rects.white }, mats = null;
   const time = { value: 0 }, RIPPLES = 10, ripples = { value: Array.from({ length: RIPPLES }, () => new THREE.Vector4(0, 0, -99, 0)) };
-  let ripple = 0;
+  let ripple = 0, drift = null;
   // In a dark room a lit part is only its own colour in the dark; TV static and candles stay.
   const OFF = .045, SHOWS = new Set(["tv", "tvs", "screen", "ember"]);
   const LIVE = /* glsl */ `
@@ -132,20 +128,18 @@ float mazeHash( vec2 p ) { vec3 q = fract( vec3( p.xyx ) * 0.1031 ); q += dot( q
 	}`);
     };
     glow.customProgramCacheKey = () => "maze-glow-2";
-    const water = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .07, metalness: 0, transparent: true, opacity: .8, depthWrite: false, side: THREE.DoubleSide });
+    // The pools are the water of the Gauntlet (gauntlet-art.js), with rings from feet and bullets on top.
+    const sheet = waterSurface(THREE), waterMap = sheet.map.clone(), waterNormals = sheet.normalMap.clone();
+    waterMap.needsUpdate = waterNormals.needsUpdate = true;
+    drift = (now) => { for (const t of [waterMap, waterNormals]) t.offset.set((now * WATER_DRIFT[0]) % 1, (now * WATER_DRIFT[1]) % 1); };
+    const water = waterMaterial(THREE, waterMap, waterNormals);
     water.onBeforeCompile = (s) => {
       s.uniforms.uMazeTime = time; s.uniforms.uRipples = ripples;
-      s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute vec4 wet;\nvarying vec2 vWet;\nvarying vec4 vWetInk;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvWet = ( modelMatrix * vec4( transformed, 1.0 ) ).xz; vWetInk = wet;");
-      s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>\nuniform float uMazeTime;\nuniform vec4 uRipples[ ${RIPPLES} ];\nvarying vec2 vWet;\nvarying vec4 vWetInk;`)
-        .replace("#include <map_fragment>", "diffuseColor.rgb = vWetInk.rgb;")
-        .replace("#include <emissivemap_fragment>", `if ( vWetInk.a > 0.0 ) {
-		vec2 q = vWet * 0.9; float w = 0.0; for ( int i = 0; i < 3; i ++ ) { q += 0.55 * sin( q.yx * 1.7 + uMazeTime * ( 0.35 + 0.1 * float( i ) ) + float( i ) ); w += 0.33 * ( 0.5 + 0.5 * sin( q.x + q.y ) ); }
-		totalEmissiveRadiance += vWetInk.rgb * vWetInk.a * ( 0.55 + 1.5 * pow( w, 5.0 ) );
-	}`)
+      s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vWet;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvWet = ( modelMatrix * vec4( transformed, 1.0 ) ).xz;");
+      s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>\nuniform float uMazeTime;\nuniform vec4 uRipples[ ${RIPPLES} ];\nvarying vec2 vWet;`)
         .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
 	{
-		vec2 p = vWet, g = vec2( 0.0 );
-		for ( int i = 0; i < 5; i ++ ) { float a = float( i ) * 2.4 + 0.7, f = 2.1 + float( i ) * 1.9; vec2 d = vec2( cos( a ), sin( a ) ); g += d * cos( dot( p, d ) * f + uMazeTime * ( 0.5 + 0.17 * float( i ) ) + sin( dot( p, d.yx ) * 0.9 ) ); }
+		vec2 g = vec2( 0.0 );
 		// Rings from feet and bullets: a packet of ripples that runs outward and dies away.
 		for ( int i = 0; i < ${RIPPLES}; i ++ ) {
 			vec4 r = uRipples[ i ]; float age = uMazeTime - r.z;
@@ -156,7 +150,7 @@ float mazeHash( vec2 p ) { vec3 q = fract( vec3( p.xyx ) * 0.1031 ); q += dot( q
 		normal = normalize( normal + ( viewMatrix * vec4( g.x * 0.011, 0.0, g.y * 0.011, 0.0 ) ).xyz );
 	}`);
     };
-    water.customProgramCacheKey = () => "maze-water-3";
+    water.customProgramCacheKey = () => "maze-water-5";
     // Things that go on moving when nobody is there.
     const alive = new THREE.MeshStandardMaterial({ map: prints.texture, vertexColors: true, color: 0xb9b9b9, roughness: .74, metalness: .04 });
     alive.onBeforeCompile = (s) => {
@@ -476,16 +470,16 @@ vec3 mazeMove( vec3 v ) {
    *  chunk each, so that what is behind you is not drawn. */
   function* furnitureSteps(c) {
     if (!prints) materials();
-    const quarters = [0, 1, 2, 3].map(() => new Geo(1500, "prop")), glow = new Geo(256, "glow"), water = new WaterGeo(64), alive = new AliveGeo(256), lights = [], tints = c.rooms.map((q) => (q.tint ?? q.look?.tint) && new THREE.Color(q.tint ?? q.look.tint));
+    const quarters = [0, 1, 2, 3].map(() => new Geo(1500, "prop")), glow = new Geo(256, "glow"), water = new Geo(64), alive = new AliveGeo(256), lights = [], tints = c.rooms.map((q) => (q.tint ?? q.look?.tint) && new THREE.Color(q.tint ?? q.look.tint));
     const prop = (p) => quarters[(p.x - c.ox > CHUNK / 2 ? 1 : 0) + (p.z - c.oz > CHUNK / 2 ? 2 : 0)];
     let k = 0;
     for (const p of c.props) { if (p.kind === "balloon" && !p.flip) continue;   /* maze-balloons.js */ const t = template(p), tint = p.tint ? scratchTint.setHex(p.tint) : p.cell === undefined ? null : tints[c.room[p.cell]]; stamp(prop(p), t.prop, p, 0, tint); const lit = glow.n; stamp(glow, t.glow, p, 0); if (!SHOWS.has(p.kind)) switched(glow, lit, circuitAt(c, p)); stamp(alive, t.alive, p, 0, tint); if (++k % 12 === 0) yield; }
     yield* trims(c, prop, glow);
     for (const l of c.lamps) { const lit = glow.n; lamp(c, l, prop, glow, lights); switched(glow, lit, l.code); if (++k % 6 === 0) yield; }
-    for (const w of c.water) { const q = new THREE.Color(w.tint ?? 0x07100f); water.ink = [q.r, q.g, q.b, w.tint === undefined ? 0 : w.glow ?? .5]; for (const i of w.cells) {
-      const x0 = c.ox + (i % N) * CELL, z0 = c.oz + ((i / N) | 0) * CELL, y = w.y;
-      water.quad([x0, y, z0 + CELL], [x0 + CELL, y, z0 + CELL], [x0 + CELL, y, z0], [x0, y, z0], 0, 1, 0, [0, 0, 1, 0, 1, 1, 0, 1]);
-    } }
+    for (const w of c.water) for (const i of w.cells) {
+      const x0 = c.ox + (i % N) * CELL, z0 = c.oz + ((i / N) | 0) * CELL, x1 = x0 + CELL, z1 = z0 + CELL, y = w.y, u = (x) => x / WATER_TILE, v = (z) => -z / WATER_TILE;
+      water.quad([x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0], 0, 1, 0, [u(x0), v(z1), u(x1), v(z1), u(x1), v(z0), u(x0), v(z0)]);
+    }
     return { props: quarters, glow, water, alive, lights };
   }
   function furniture(c) { const job = furnitureSteps(c); let r; do r = job.next(); while (!r.done); return r.value; }
@@ -545,7 +539,7 @@ vec3 mazeMove( vec3 v ) {
     materials, shell, furniture, furnitureSteps,
     pack: (geo) => geo && geo.pack(), finish: (geo) => mazeGeometry(THREE, geo && geo.pack()),
     /** Every frame: the clock for flicker, static and water. */
-    tick(t) { time.value = t % 3600; },
+    tick(t) { time.value = t % 3600; drift?.(t); },
     /** A ring on the water at (x, z). */
     ripple(x, z, power) { ripples.value[ripple = (ripple + 1) % RIPPLES].set(x, z, time.value, Math.min(1.6, power)); },
     get prints() { return prints; },

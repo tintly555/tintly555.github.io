@@ -7,9 +7,9 @@
  * blocks (a house, a hedge, a tower): floor raised out of reach. Whatever stands in the way goes in through `d.landmark`,
  * which takes it back if it would cut a place off.
  */
-import { Dress } from "./maze-rooms.js?v=20261223-areas-v1";
-import { addDrum, addScreen, makeLand } from "./maze-forms.js?v=20261223-areas-v1";
-import { LOOKS } from "./maze-skins.js?v=20261223-areas-v1";
+import { Dress } from "./maze-rooms.js?v=20261223-water-v1";
+import { addDrum, addScreen, makeLand } from "./maze-forms.js?v=20261223-water-v1";
+import { LOOKS } from "./maze-skins.js?v=20261223-water-v1";
 
 const N = 15, CELL = 52 / N, U = .3;
 

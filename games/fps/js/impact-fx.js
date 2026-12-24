@@ -1,5 +1,9 @@
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const seedNoise = (seed, index) => {
+  const value = Math.sin(seed * 127.1 + index * 311.7) * 43758.5453123;
+  return value - Math.floor(value);
+};
 
 /** A small wet bead with a tapered, gravity-pulled tail. */
 function droplet(seed) {
@@ -35,23 +39,37 @@ function droplet(seed) {
   return image;
 }
 
-/** Build the wet edge every frame so an impact spreads and settles instead of popping in as a stamp. */
+/** Build a rounded, irregular liquid silhouette every frame; lobes vary with the impact seed. */
 function splashPath(seed, age) {
   const shape = new Path2D();
   const spread = .16 + .84 * (1 - Math.exp(-age * 8.5));
   const ripple = .018 + .027 * Math.exp(-age * 1.1);
   const sag = .052 * clamp(age / 1.7, 0, 1);
+  const baseRadius = .34 + seedNoise(seed, 0) * .09;
+  const freqA = 1.35 + seedNoise(seed, 3) * .8;
+  const freqB = 2.2 + seedNoise(seed, 4) * 1.1;
+  const freqC = 4.1 + seedNoise(seed, 5) * 1.8;
+  const lobes = Array.from({ length: 3 + Math.floor(seedNoise(seed, 1) * 4) }, (_, i) => ({
+    angle: seedNoise(seed, 10 + i * 3) * TAU,
+    width: .20 + seedNoise(seed, 11 + i * 3) * .20,
+    reach: .045 + seedNoise(seed, 12 + i * 3) * .075,
+  }));
   const points = [];
   const count = 56;
   for (let i = 0; i < count; i++) {
     const a = i / count * TAU;
-    const broad = .385 + .061 * Math.sin(a * 1.7 + seed * .7)
-      + .044 * Math.sin(a * 2.9 - seed * 1.3) + .028 * Math.cos(a * 4.6 + seed * .4)
-      + .016 * Math.sin(a * 7.8 + seed * 2.1);
+    const broad = baseRadius + .052 * Math.sin(a * freqA + seed * .7)
+      + .040 * Math.sin(a * freqB - seed * 1.3)
+      + .024 * Math.cos(a * freqC + seed * .4);
+    let roundedDrops = 0;
+    for (const lobe of lobes) {
+      const delta = Math.atan2(Math.sin(a - lobe.angle), Math.cos(a - lobe.angle));
+      roundedDrops += lobe.reach * Math.exp(-.5 * (delta / lobe.width) ** 2);
+    }
     const movingEdge = ripple * Math.sin(age * 10.5 + a * 3 + seed * 1.7)
       + .012 * Math.sin(age * 5.2 - a * 2 + seed * 2.3);
     const gravityPull = Math.max(0, Math.sin(a)) * sag;
-    const r = (broad + movingEdge + gravityPull) * spread;
+    const r = (broad + roundedDrops + movingEdge + gravityPull) * spread;
     points.push({ x: Math.cos(a) * r, y: Math.sin(a) * r * (.78 + .06 * Math.sin(seed)) });
   }
   const last = points[points.length - 1], first = points[0];
@@ -133,7 +151,7 @@ export function createImpactFx(root) {
     const stain = {
       x, y,
       size: (.27 + severe * .12) * profile.size * (.76 + blood * .24),
-      spin: (Math.random() - .5) * .48,
+      spin: angle + (Math.random() - .5) * .9,
       seed: Math.random() * TAU,
       squashX: .90 + Math.random() * .22,
       squashY: .84 + Math.random() * .20,
@@ -142,11 +160,13 @@ export function createImpactFx(root) {
       alpha: .82 + blood * .16,
       flecks: Array.from({ length: between(profile.flecks || [0, 0]) }, () => {
         const a = Math.random() * TAU;
-        const distance = .34 + Math.random() * .72;
+        // Keep the smaller lobes overlapping the main pool so they read as one rounded
+        // liquid silhouette. Airborne drops remain separate until they fall away.
+        const distance = .20 + Math.random() * .20;
         return {
           x: Math.cos(a) * distance,
           y: Math.sin(a) * distance * .84,
-          size: .10 + Math.pow(Math.random(), 1.2) * .14,
+          size: .16 + Math.pow(Math.random(), 1.2) * .13,
           spin: (Math.random() - .5) * TAU,
           seed: Math.random() * TAU,
           delay: .06 + Math.random() * .42,

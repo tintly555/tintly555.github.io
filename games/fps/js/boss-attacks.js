@@ -186,6 +186,41 @@ export const BOSS_ATTACKS = Object.freeze([
     { at: 1.24, type: "strike", shape: "sector", radius: 8.4, halfAngle: 0.5, offset: -0.62, damage: 20 },
     { at: 2.02, type: "strike", shape: "sector", radius: 8.4, halfAngle: 0.5, offset: 0.62, damage: 20 },
   ], { hellOnly: true }),
+  // Five distinct threats begin together: close quake, three-shot fan, rotating
+  // perimeter fire, a side burst, and a narrow stinger line. Their shapes leave
+  // different escape routes instead of stacking five identical hit circles.
+  attack("hell-fivefold-cyclone", "cyclone-fivefold", 4, 34, 9.8, 3.45, [
+    { at: 0.72, type: "strike", shape: "circle", radius: 5.8, damage: 11, grounded: true, knockback: 1.0 },
+    { at: 0.72, type: "volley", shots: [-0.28, 0, 0.28], damage: 14 },
+    { at: 0.72, type: "spin-fire", duration: 2.45, interval: 0.36, turnRate: 3.4, minRange: 7, edgeMargin: 1.8, damage: 6 },
+    { at: 0.72, type: "dash", direction: "right", duration: 0.34, speed: 11, width: 2.7, length: 10, damage: 15 },
+    { at: 0.72, type: "strike", shape: "sector", radius: 15.5, halfAngle: 0.13, damage: 17 },
+  ], { hellOnly: true, weight: 0.9 }),
+  // Random-angle fireballs cover the outer floor while the boss cuts inward.
+  attack("hell-ember-scatter-rush", "scatter-dash-sting", 6, 36, 9.2, 3.3, [
+    { at: 0.54, type: "scatter-fire", duration: 2.1, interval: 0.33, minRange: 8, edgeMargin: 1.5, damage: 6 },
+    { at: 0.54, type: "strike", shape: "circle", anchor: "aim", radius: 3.0, damage: 15, knockback: 1.3 },
+    { at: 0.54, type: "dash", direction: "toward", duration: 0.38, speed: 15, width: 3.2, length: 11, damage: 16 },
+    { at: 1.16, type: "volley", shots: [-0.22, 0, 0.22], damage: 12 },
+    { at: 1.74, type: "strike", shape: "sector", radius: 10.5, halfAngle: 0.62, offset: 2.0, damage: 19 },
+  ], { hellOnly: true, weight: 0.85 }),
+  // The spinning stream changes from a close ring to a long-range crossfire.
+  attack("hell-orbiting-crossfire", "orbit-volley-quake", 5, 35, 9.6, 3.5, [
+    { at: 0.62, type: "spin-fire", duration: 2.55, interval: 0.4, turnRate: 2.7, minRange: 7, edgeMargin: 2.2, damage: 6 },
+    { at: 0.62, type: "strike", shape: "circle", radius: 6.2, damage: 12, grounded: true, knockback: 1.0 },
+    { at: 1.02, type: "scatter-fire", duration: 1.55, interval: 0.39, minRange: 8, edgeMargin: 1.8, damage: 5 },
+    { at: 1.32, type: "dash", direction: "left", duration: 0.36, speed: 12, width: 2.8, length: 9, damage: 14 },
+    { at: 1.82, type: "strike", shape: "circle", anchor: "aim", radius: 3.5, damage: 17, knockback: 1.6 },
+  ], { hellOnly: true, weight: 0.8 }),
+  // A corkscrew of fireballs sweeps from close range to the room edge and back
+  // while a marked blast and cross-cut force the player to change direction.
+  attack("hell-spiral-seam", "spiral-crosscut", 5, 34, 9.4, 3.35, [
+    { at: 0.58, type: "spiral-fire", duration: 2.45, interval: 0.34, turnRate: 3.0, minRange: 6, edgeMargin: 1.8, damage: 6 },
+    { at: 0.58, type: "strike", shape: "circle", radius: 5.4, damage: 11, grounded: true, knockback: 1.0 },
+    { at: 0.92, type: "strike", shape: "sector", radius: 14.5, halfAngle: 0.15, offset: -0.6, damage: 15 },
+    { at: 1.38, type: "volley", shots: [-0.24, 0, 0.24], damage: 12 },
+    { at: 1.92, type: "dash", direction: "away", duration: 0.35, speed: 11, width: 2.7, length: 9, damage: 14 },
+  ], { hellOnly: true, weight: 0.8 }),
 ]);
 
 export const BOSS_ATTACK_BY_ID = Object.freeze(Object.fromEntries(BOSS_ATTACKS.map(move => [move.id, move])));

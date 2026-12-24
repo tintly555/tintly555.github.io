@@ -8,13 +8,13 @@
     import { createPvpMaps } from "./pvp-maps.js?v=20261223-maze-perf-v1";
     import { createPvpWorld } from "./pvp-world.js?v=20261221-yard-v2";
     import { createBossNavigation } from "./boss-navigation.js?v=2";
-    import { BOSS_ATTACK_BY_ID, chooseBossAttack } from "./boss-attacks.js?v=2";
+    import { BOSS_ATTACK_BY_ID, chooseBossAttack } from "./boss-attacks.js?v=3";
     import { BOSS_ARENA_HALF, createCombatEnvironment } from "./combat-environments.js?v=20261221-huge-v5";
     import { createTrainingWallMaterial, createTrainingDust } from "./training-realism.js?v=20261112-train-v2";
     import { createArenaRealism } from "./arena-realism.js?v=20261112-arena-v1";
     import { fixCoplanar, coplanarSwitch } from "./coplanar-fix.js?v=20261221-coplanar-v7";
-    import { createMazeStage } from "./maze-stage.js?v=20261223-areas-v1";
-    import { createMazeJournal, SHARED_LORE } from "./maze-journal.js?v=20261223-areas-v1";
+    import { createMazeStage } from "./maze-stage.js?v=20261223-water-v1";
+    import { createMazeJournal, SHARED_LORE } from "./maze-journal.js?v=20261223-water-v1";
     import { createBossCreature, BOSS_RADIUS, CLAW_STRIKE_S, QUAKE_SLAM_S, LOB_RELEASE_S, DURATIONS as BOSS_DURATIONS } from "./boss-creature.js?v=11";
     import { buildOperatorShell, OPERATOR, operatorSleeveMaterial } from "./operator-model.js?v=field-rig";
     import { animateImportedOperator, createImportedOperator, loadOperatorAsset } from "./operator-asset.js?v=20261220-court-v3";
@@ -22,12 +22,12 @@
       operatorShot, operatorStride, poseOperatorFoot, poseOperatorViewSleeve, solveOperatorLimb } from "./operator-hands.js?v=20261220-arms-v1";
     import { createViewArmKit, poseViewArm } from "./operator-view-arms.js?v=20261220-arms-v2";
     import { extendGauntletCourses, GAUNTLET_CHAPTERS, GAUNTLET_CHAPTER_SIZE } from "./gauntlet-courses.js?v=authored-200-routes-v17-simplify";
-    import { createGauntletRuntime } from "./gauntlet-runtime.js?v=20261221-yard-v2";
-    import { createWorldAudio } from "./world-audio.js?v=6-balanced-footsteps";
+    import { createGauntletRuntime } from "./gauntlet-runtime.js?v=20261223-water-v1";
+    import { createWorldAudio } from "./world-audio.js?v=20261223-water-v1";
     import { createGauntletThemes } from "./gauntlet-themes.js?v=20261223-maze-perf-v1";
     import { createGauntletMusic } from "./gauntlet-music.js?v=1";
-    import { waterAt, waterJumpSpeed, wetObject, waterShot, wakeAt } from "./water-contact.js?v=20261220-court-v3";
-    import { createPostFx, applyDisplayTone, POST_TIERS } from "./post-fx.js?v=20261223-areas-v1";
+    import { waterAt, waterJumpSpeed, wetObject, waterShot, wakeAt } from "./water-contact.js?v=20261223-water-v1";
+    import { createPostFx, applyDisplayTone, POST_TIERS } from "./post-fx.js?v=20261223-water-v1";
     import { DEFAULT_FX, loadFxSettings, mountFxSettings } from "./post-fx-settings.js?v=20261220-grain-v1";
     // Built once: the "post effects off" settings used by renderWorld, and the weapon-to-water-splash table.
     const NEUTRAL_FX = { ...DEFAULT_FX, bloom: 0, ao: "off", aoStrength: 0, ssr: 0, shafts: 0, flare: 0, adapt: 0,
@@ -39,7 +39,7 @@
       if (!w) return .6;
       return WATER_SPLASH_BY_WEAPON[w.name] ?? WATER_SPLASH_BY_WEAPON[weapons[w.base]?.name] ?? .6;
     }
-    import { createImpactFx } from "./impact-fx.js?v=12";
+    import { createImpactFx } from "./impact-fx.js?v=13";
     import { poseZombieVariant } from "./zombie-variants.js?v=5";
     import { BOSS_IMPACT, ZOMBIE_MELEE, zombieStrikeClipPhase, zombieGait } from "./zombie-motion.js";
     import { ZOMBIE_LOOK_COUNT, loadZombieCharacterMeshes } from "./zombie-character-meshes.js?v=1";
@@ -1050,19 +1050,7 @@
       "M133.333 13.0913C184.371 14.8246 229.131 41.3388 256 81C226.143 45.1073 179.905 22.0718 128 22.0718C76.096 22.0718 29.8567 45.107 0 81C26.8684 41.339 71.6293 14.8249 122.666 13.0913L128 0L133.333 13.0913Z";
     let deathAnimStartedAt = null;
     const DEATH_ANIM_DURATION_MS = 480;
-    // Revive flow: 5-second countdown ring; clicking WATCH AD or GIVE UP cancels it.
-    // reviveAdWatchedThisLife persists so the second death in the same match goes
-    // straight to the existing DEFEAT UI. reviveFlowActive gates the rest of the
-    // death-overlay wiring so the existing showDeathScreen() / updateDeathAnim()
-    // code doesn't fight the new UI.
-    const REVIVE_COUNTDOWN_MS = 5000;
-    const REVIVE_RING_CIRC = 2 * Math.PI * 42; // r=42 in the SVG above.
-    let reviveFlowActive = false;
-    let reviveCountdownStartMs = 0;
-    let reviveAdWatchedThisLife = false;
-    let reviveAdInProgress = false;
-    let reviveAdTimerHandle = null;
-    let reviveAdSuccessHandle = null;
+    // The revive markup is currently dormant; death always exposes the defeat actions.
     let deathCamYaw = 0;
     let deathCamPitch = 0;
     let deathBaseFov = 75;
@@ -1780,7 +1768,8 @@
           const from = new THREE.Vector3(data.sx, data.sy, data.sz);
           const delta = new THREE.Vector3(data.x, data.y, data.z).sub(from);
           const length = delta.length();
-          waterShot(pvpWaterMirrors, from, delta.normalize(), length, waterSplashFor(weapons[data.weaponIndex]), Date.now() / 1000);
+          delta.normalize();
+          waterHitSound(waterShot(pvpWaterMirrors, from, delta, length, waterSplashFor(weapons[data.weaponIndex]), Date.now() / 1000), from, delta);
         }
         createBulletTrail(
           new THREE.Vector3(data.sx, data.sy, data.sz),
@@ -2144,7 +2133,8 @@
           angle = Math.atan2(-forward, side);
         }
       }
-      impactFx.hit(amount, angle, gameSettings.effects.blood, kind);
+      const blood = CURRENT_MAP === "arena" ? gameSettings.effects.blood : 0;
+      impactFx.hit(amount, angle, blood, kind);
     }
 
     function addHitIndicator(fromX, fromZ) {
@@ -3752,7 +3742,8 @@
       const needle = state.speedNeedle;
       const weakGoal = gameWorldReady && needle.phase === "weak"
         ? cfg.weakness * (.52 + .48 * THREE.MathUtils.smoothstep(needle.timer, 0, 1200)) : 0;
-      const weak = impactFx.update(dt, weakGoal, hurt, postEffectsEnabled, cfg.blood);
+      const blood = CURRENT_MAP === "arena" ? cfg.blood : 0;
+      const weak = impactFx.update(dt, weakGoal, hurt, postEffectsEnabled, blood);
       const blur = !postEffectsEnabled && weak > .018 ? `blur(${(weak * 5.5).toFixed(2)}px)` : "";
       if (blur !== fallbackBlur) { renderer.domElement.style.filter = blur; fallbackBlur = blur; }
       if (usePost !== canvasForPost) { canvasForPost = usePost; syncGameRendererSize(); }
@@ -6844,7 +6835,6 @@
     }
     const playBoomSound = () => { playNoiseSweep({ dur: 0.9, from: 1400, to: 60, gain: 0.8, type: "lowpass" }); playSubThump({ from: 110, to: 32, dur: 0.7, gain: 0.9 }); };
     const playLaunchSound = () => { playNoiseSweep({ dur: 0.35, from: 2200, to: 500, gain: 0.25 }); playSubThump({ from: 190, to: 55, dur: 0.28, gain: 0.45 }); };
-    const playSplashSound = () => playNoiseSweep({ dur: 0.45, from: 3400, to: 800, gain: 0.26, q: 0.6 });
     const playSizzleSound = () => playNoiseSweep({ dur: 0.2, from: 5200, to: 3200, gain: 0.07, type: "highpass" });
 
     /** Short-lived billboard effects (explosion flashes, smoke, steam, splashes). */
@@ -7312,6 +7302,7 @@
             }
             if (kind === "splash") {
               addCamKick({ pitch: -0.015 });
+              if (worldAudioReady()) waterEntrySound({ x: player.position.x, y: player.position.y - 1.6, z: player.position.z }, player.velocityY < -3 ? 1 : .55);
               spawnBurstFx(player.position.x, player.position.y - 1.4, player.position.z, { color: 0xcfe8ff, count: 12, speed: 3, size: 0.7, life: 0.7, up: 1.6, opacity: 0.7 });
             }
           },
@@ -8025,7 +8016,7 @@
 
     const ZOMBIE_POPULATION_MULTIPLIER = 2;
     /** Bodies the Zombie Arena has to hand. How many of them are up at once is `arenaPace`'s business. */
-    const ZOMBIE_COUNT = 16;
+    const ZOMBIE_COUNT = 20;
     // Hell boss co-op syncs the complete enemy roster several times a second.
     // Keep the lifetime summon roster bounded even when a large hit crosses
     // multiple health thresholds at once.
@@ -10323,8 +10314,24 @@
       const m = playerWater();
       return m ? .75 * THREE.MathUtils.clamp((m.level() - player.position.y + 1.65) / 1.3, 0, 1) : 0;
     }
-    function waterEntrySound(pos, volume) {
-      worldAudio.play("waterEntry", pos, { local: true, volume });
+    /** Stepping in, dropping in from a height, or climbing out (water-contact.js). */
+    function waterEntrySound(pos, volume, entry = true, local = true) {
+      const kind = !entry ? "waterExit" : volume > .75 ? "waterPlunge" : "waterEntry";
+      worldAudio.play(kind, pos, { local, volume });
+    }
+    function remoteWaterSound(pos, volume, entry) { if (worldAudioReady()) waterEntrySound(pos, volume, entry, false); }
+    // A volley of pellets or a handful of brass is one sound, not ten at once.
+    let lastWaterHit = 0, lastWaterPlop = 0;
+    function waterHitSound(liquid, origin, dir) {
+      if (!liquid?.hit || liquid.distance > liquid.stop || !worldAudioReady() || performance.now() - lastWaterHit < 70) return;
+      lastWaterHit = performance.now();
+      const at = liquid.distance;
+      worldAudio.play("waterHit", { x: origin.x + dir.x * at, y: origin.y + dir.y * at, z: origin.z + dir.z * at }, { volume: .8 });
+    }
+    function waterPlopSound(pos) {
+      if (!worldAudioReady() || performance.now() - lastWaterPlop < 45) return;
+      lastWaterPlop = performance.now();
+      worldAudio.play("waterPlop", pos, { volume: .8 });
     }
     function fallDamage(drop, reduction = 0) {
       if (drop <= SAFE_FALL_DROP + 1e-5) return 0;
@@ -12301,7 +12308,9 @@
     }
 
     function footstepSurfaceAt(x, z, feet) {
-      for (const m of pvpWaterMirrors) if (m.wading && m.wading(x, z, feet)) return "water";
+      for (const m of pvpWaterMirrors) if (m.wading && m.wading(x, z, feet)) return m.level() - feet > .38 ? "wade" : "water";
+      if (gauntletRuntime?.waterUnder(x, feet, z)) return "water";
+      if (mazeOn()) return mazeStage.footstepAt(x, z);
       let found = null, bestGap = 0.34;
       forEachNearbyWallBox(x, z, box => {
         if (box.enemyOnly || !box.footstepSurface) return;
@@ -15768,7 +15777,7 @@
           const previousY = p.mesh.position.y;
           p.mesh.position.addScaledVector(p.vel, dt);
           p.vel.y -= 5.5 * dt;
-          if (pvpWaterMirrors.length) wetObject(pvpWaterMirrors, p, previousY, dt, true);
+          if (pvpWaterMirrors.length) wetObject(pvpWaterMirrors, p, previousY, dt, true, waterPlopSound);
           p.mesh.rotation.x += p.spin * dt;
           p.mesh.rotation.y += p.spin * 0.7 * dt;
           const fade = Math.max(0, p.life / p.maxLife);
@@ -18401,7 +18410,7 @@
         s.vel.y -= 9.5 * dt;
         const previousY = s.mesh.position.y;
         s.mesh.position.addScaledVector(s.vel, dt);
-        if (pvpWaterMirrors.length) wetObject(pvpWaterMirrors, s, previousY, dt, false);
+        if (pvpWaterMirrors.length) wetObject(pvpWaterMirrors, s, previousY, dt, false, waterPlopSound);
         s.mesh.rotation.x += s.rv.x * dt;
         s.mesh.rotation.y += s.rv.y * dt;
         s.mesh.rotation.z += s.rv.z * dt;
@@ -19486,8 +19495,8 @@
     function resetArenaPace() { Object.assign(arenaPace, { heat: 0, played: 0, spellLeft: 14, quiet: true, nextAt: 0 }); }
     function arenaAllowance() {
       const { heat, quiet } = arenaPace, squad = MULTIPLAYER ? [...remotePlayers.values()].filter((rp) => rp.group.visible && !rp.isDown).length : 0;
-      const top = 2 + 6 * Math.min(1, heat) + 2.5 * Math.max(0, Math.min(1, (heat - 1) / 3)) + squad * 2;
-      return Math.min(ZOMBIE_COUNT, Math.round(quiet ? Math.min(2, top * .3) + squad * .5 : top));
+      const top = 4 + 8 * Math.min(1, heat) + 3 * Math.max(0, Math.min(1, (heat - 1) / 3)) + squad * 2;
+      return Math.min(ZOMBIE_COUNT, Math.round(quiet ? Math.min(3, top * .4) + squad * .5 : top));
     }
     /** How many of a kind may be up at once by now. */
     function arenaKindLimit(type) {
@@ -19503,7 +19512,7 @@
       p.spellLeft -= dt * (hurt && !p.quiet ? 3 : 1);
       if (p.spellLeft > 0) return;
       p.quiet = !p.quiet;
-      p.spellLeft = p.quiet ? 22 + Math.random() * 26 - Math.min(10, p.heat * 5) : 45 + Math.random() * 40;
+      p.spellLeft = p.quiet ? 14 + Math.random() * 20 - Math.min(8, p.heat * 4) : 45 + Math.random() * 40;
     }
     /** May this one get up now? One at a time, with a breath between them. */
     function arenaMayRise(enemy) {
@@ -19512,7 +19521,7 @@
       let up = 0, same = 0;
       for (const e of state.enemies) if (e.alive) { up++; if (e.type === enemy.type) same++; }
       if (up >= arenaAllowance() || same >= arenaKindLimit(enemy.type)) return false;
-      p.nextAt = now + 1200 + Math.random() * 2600;
+      p.nextAt = now + 800 + Math.random() * 1800;
       return true;
     }
     /** Gunner (ranged): seconds of clear line-of-sight to target before firing is allowed. Resets when LOS breaks. */
@@ -21425,6 +21434,7 @@
         const wd = dmul === 1 ? w : { ...w, damageHead: w.damageHead * dmul, damageBody: w.damageBody * dmul, damageLegs: w.damageLegs * dmul };
         const liquid = pvpWaterMirrors.length && waterShot(pvpWaterMirrors, ray.ray.origin, ray.ray.direction,
           Math.min(closestDist, ray.far), waterSplash, Date.now() / 1000);
+        waterHitSound(liquid, ray.ray.origin, ray.ray.direction);
         if (liquid && liquid.stop < Math.min(closestDist, ray.far)) {
           const stop = ray.ray.at(liquid.stop, new THREE.Vector3());
           createPortalAwareShotTrail(muzzleStart, stop, w.color, portalPath);
@@ -22386,6 +22396,12 @@
 
     function showDeathScreen(killer) {
       const pvp = isPvpCrossfireMap(CURRENT_MAP);
+      // Make restart/quit usable before audio, particles, or lighting work runs.
+      // An optional effect failure must not leave a 0-HP player staring at the world.
+      deathOverlay.style.display = "block";
+      deathUI.style.display = "flex";
+      deathOverlay.style.pointerEvents = "auto";
+      deathFade.style.background = "rgba(0,0,0,0)";
       const streakAtDeath = pvpKillStreak;
       if (pvp && MULTIPLAYER && !ARENA_COOP) {
         resetPvpKillStreak();
@@ -22396,8 +22412,10 @@
       deathBaseFov = camera.fov;
       // Reuse the resident particle pool. A new avatar adds a spotlight and
       // forces the renderer to recompile lighting shaders for the entire scene.
-      createBlood(_dissolveTmp.set(player.position.x, player.position.y - .55, player.position.z));
-      playDissolveBurstSound();
+      try { createBlood(_dissolveTmp.set(player.position.x, player.position.y - .55, player.position.z)); }
+      catch (error) { console.warn("[zone-no-light] death particles failed", error); }
+      try { playDissolveBurstSound(); }
+      catch (error) { console.warn("[zone-no-light] death sound failed", error); }
       crosshairEl.classList.add("hidden");
       if (medKitReticleEl) medKitReticleEl.classList.add("hidden");
       state.mouseDown = false;
@@ -22419,8 +22437,6 @@
         deathCamPitch = -0.1;
       }
 
-      deathOverlay.style.display = "block";
-      deathFade.style.background = "rgba(0,0,0,0)";
       // Always hide revive prompt on entry; it will be shown after the death anim if applicable.
       if (revivePrompt) revivePrompt.style.display = "none";
       if (reviveAdSlot) reviveAdSlot.style.display = "none";
@@ -22451,9 +22467,8 @@
         deathStats.innerHTML = hudStatsHtml(rows);
       }
       btnDeathRestart.style.display = "";
-      reviveFlowActive = !pvp && !reviveAdWatchedThisLife && typeof startReviveCountdown === "function";
-      deathUI.style.display = reviveFlowActive ? "none" : "flex";
-      deathOverlay.style.pointerEvents = reviveFlowActive ? "none" : "auto";
+      deathUI.style.display = "flex";
+      deathOverlay.style.pointerEvents = "auto";
     }
 
     function updateDeathAnim(dt, now) {
@@ -22475,12 +22490,12 @@
 
       if (t >= 1) {
         deathAnimStartedAt = null;
-        if (reviveFlowActive) startReviveCountdown();
       }
     }
 
     function hideDeathScreen() {
       deathAnimStartedAt = null;
+      localBossBlastDamageUntil = 0;
       hudLifeStartMs = performance.now();
       crosshairEl.classList.remove("hidden");
       if (medKitReticleEl) medKitReticleEl.classList.add("hidden");
@@ -22535,6 +22550,12 @@
       reportArmorAbsorb(rawAmount - amount);
       player.health = Math.max(0, player.health - amount);
       player.regenTimer = 0;
+      // Enter the defeat state before optional hit feedback. A sound or HUD
+      // effect failure must not leave a dead player with no restart controls.
+      if (player.health <= 0) {
+        showDeathScreen(attacker);
+        return;
+      }
       // ── Speed Needle interrupt: boost breaks on hit ──────────────────────
       if (state.speedNeedle.phase === 'boost') {
         state.speedNeedle.phase = 'weak';
@@ -22560,9 +22581,6 @@
       }
       updateHud();
       if (amount > 0) pulseDamageHud();
-      if (player.health <= 0) {
-        showDeathScreen(attacker);
-      }
     }
 
     /** Host sim: hurt local player or send zombie hit to a remote co-op player (server `hit` → `damaged`). */
@@ -23377,8 +23395,9 @@
           if (z.ba && z.ba !== e.bossAnimState && !hydrate) {
             // Joining clients show the same warnings the host's creature gives (the creature's own timings).
             const tuneR = e.isHellBoss ? BOSS_TUNING.hell : BOSS_TUNING.normal;
-            if (z.ba === "attacking") spawnBossTelegraph(e, tuneR.clawReach * e.creature.scale, CLAW_STRIKE_S, 0xff6a35);
-            if (z.ba === "quaking") spawnBossTelegraph(e, tuneR.quakeR, QUAKE_SLAM_S, 0xffa02a);
+            const warningScale = e.isHellBoss ? 2 : 1;
+            if (z.ba === "attacking") spawnBossTelegraph(e, tuneR.clawReach * e.creature.scale, CLAW_STRIKE_S / warningScale, 0xff6a35);
+            if (z.ba === "quaking") spawnBossTelegraph(e, tuneR.quakeR, QUAKE_SLAM_S / warningScale, 0xffa02a);
             if (z.ba === "chargeWind") {
               e._lane = spawnBossLane(e, 0xff7a2a);
               e._laneUntil = performance.now() + 1100;
@@ -23469,6 +23488,9 @@
     }
 
     let bossProjectileSerial = 0;
+    // One blast may land per brief window when a group of bosses fires together.
+    const BOSS_BLAST_DAMAGE_GRACE_MS = 450;
+    let localBossBlastDamageUntil = 0;
 
     function reconcileBossProjectiles(rows, hydrate) {
       const ids = new Set(rows.map(p => p.id));
@@ -23539,8 +23561,9 @@
     /** Launches the balls of a throw. (dx, dy, dz) is each ball's launch velocity, in units per second. */
     function releaseBossBalls(p) {
       const shots = p.fan || [p];
-      // Each ball of a fan does less, so the spread is a pressure tool, not a multiplied hit.
-      const per = p.damage * (shots.length > 1 ? 0.7 : 1);
+      if (!shots.length) return;
+      // A volley shares one attack's damage budget across its projectiles.
+      const per = p.damage / shots.length;
       for (const s of shots) spawnBossProjectile(p.ox, p.oy, p.oz, s.dx, s.dy, s.dz, per, p.target, null, { hell: !!p.hell, floorY: p.floorY ?? 0 });
     }
 
@@ -24025,7 +24048,10 @@
         playerBodyCenter(body);
         const d = origin.distanceTo(body), f = blastFalloff(d, R);
         // Cover works: a pillar between the blast and you takes it (unless you are right on top of it).
-        if (f > 0 && (d < 1.1 || !soundBlocked(origin, body, 0.1))) {
+        const now = performance.now();
+        if (f > 0 && now >= localBossBlastDamageUntil && now >= player.spawnProtectUntil
+            && (d < 1.1 || !soundBlocked(origin, body, 0.1))) {
+          localBossBlastDamageUntil = now + BOSS_BLAST_DAMAGE_GRACE_MS;
           damagePlayer(bp.damage * f, null, "body", -1, false, "blast");
           blastPush(origin, body, f);
         }
@@ -24185,8 +24211,9 @@
       if (!move) return;
       const color = enemy.isHellBoss ? 0xff321f : 0xff8b38;
       const yaw = enemy._bossAttackYaw ?? enemy.visYaw;
+      const attackClockScale = enemy.isHellBoss ? 2 : 1;
       for (const event of move.events) {
-        const lead = event.at - elapsed;
+        const lead = (event.at - elapsed) / attackClockScale;
         if (lead <= 0.08) continue;
         if (event.type === "strike" && event.shape === "sector") {
           const center = event.anchor === "aim" ? enemy._bossAttackAim : null;
@@ -24203,6 +24230,20 @@
             locked: true, yaw: yaw + offset, width: event.width || 3,
             length: event.length || 10, impactIn: lead,
           });
+        } else if (event.type === "spin-fire" || event.type === "scatter-fire" || event.type === "spiral-fire") {
+          const duration = Math.max(0.2, (event.duration || 1.5) / attackClockScale);
+          const spokes = event.type === "scatter-fire" ? 8 : 12;
+          for (let i = 0; i < spokes; i++) {
+            const laneYaw = yaw + i * Math.PI * 2 / spokes;
+            spawnBossLane(enemy, color, {
+              locked: true,
+              yaw: laneYaw,
+              width: event.type === "scatter-fire" ? 1.35 : 1.05,
+              length: Math.max(1, bossRayToArenaEdge(enemy.group.position.x, enemy.group.position.z,
+                Math.sin(laneYaw), Math.cos(laneYaw), enemy.gauntletRoomBounds)),
+              impactIn: lead + duration,
+            });
+          }
         }
       }
     }
@@ -24556,6 +24597,84 @@
       state.camShake = Math.max(state.camShake || 0, 0.12);
     }
 
+    function bossRayToArenaEdge(x, z, dx, dz, bounds = null) {
+      const minX = bounds?.minX ?? -BOSS_ARENA_HALF;
+      const maxX = bounds?.maxX ?? BOSS_ARENA_HALF;
+      const minZ = bounds?.minZ ?? -BOSS_ARENA_HALF;
+      const maxZ = bounds?.maxZ ?? BOSS_ARENA_HALF;
+      let distance = Infinity;
+      if (dx > 1e-5) distance = Math.min(distance, (maxX - x) / dx);
+      else if (dx < -1e-5) distance = Math.min(distance, (minX - x) / dx);
+      if (dz > 1e-5) distance = Math.min(distance, (maxZ - z) / dz);
+      else if (dz < -1e-5) distance = Math.min(distance, (minZ - z) / dz);
+      return Number.isFinite(distance) ? Math.max(0, distance) : Math.max(maxX - minX, maxZ - minZ);
+    }
+
+    function fireBossStreamBall(enemy, stream) {
+      const yaw = stream.type === "spin-fire" || stream.type === "spiral-fire"
+        ? enemy.visYaw
+        : Math.random() * Math.PI * 2;
+      const dx = Math.sin(yaw), dz = Math.cos(yaw);
+      enemy.creature.tipWorld(_bossTip);
+      const edge = Math.max(1.5, bossRayToArenaEdge(_bossTip.x, _bossTip.z, dx, dz, enemy.gauntletRoomBounds));
+      const maxRange = Math.max(1.5, edge - stream.edgeMargin);
+      const minRange = Math.min(stream.minRange, maxRange);
+      const rangeMix = stream.type === "spiral-fire"
+        ? 0.5 + 0.5 * Math.sin(stream.elapsed * 3.2)
+        : Math.random();
+      const range = minRange + rangeMix * Math.max(0, maxRange - minRange);
+      const aim = {
+        x: _bossTip.x + dx * range,
+        y: (enemy.baseY || 0) + 0.45,
+        z: _bossTip.z + dz * range,
+      };
+      releaseBossBalls({
+        ox: _bossTip.x, oy: _bossTip.y, oz: _bossTip.z,
+        fan: bossLobFan(_bossTip, aim, false, [0]),
+        damage: stream.damage * (enemy.isHellBoss ? 1.18 : 1),
+        hell: !!enemy.isHellBoss,
+        floorY: enemy.baseY || 0,
+        target: enemy.targetId || (MULTIPLAYER ? socket.id : null),
+      });
+    }
+
+    function startBossFireballStream(enemy, event) {
+      const streams = enemy._bossFireballStreams || (enemy._bossFireballStreams = []);
+      streams.push({
+        type: event.type,
+        elapsed: 0,
+        duration: event.duration || 1.5,
+        nextShotAt: 0,
+        interval: Math.max(0.12, event.interval || 0.36),
+        turnRate: event.turnRate || 3,
+        turnDirection: Math.random() < 0.5 ? -1 : 1,
+        startYaw: enemy.visYaw,
+        minRange: Math.max(1.5, event.minRange || 7),
+        edgeMargin: Math.max(0.5, event.edgeMargin || 1.5),
+        damage: event.damage || 6,
+      });
+    }
+
+    function updateBossFireballStreams(enemy, dt) {
+      const streams = enemy._bossFireballStreams;
+      if (!streams?.length) return;
+      for (let i = streams.length - 1; i >= 0; i--) {
+        const stream = streams[i];
+        stream.elapsed += dt;
+        if (stream.type === "spin-fire" || stream.type === "spiral-fire") {
+          enemy.visYaw = wrapBossAngle(stream.startYaw + stream.turnDirection * stream.turnRate * stream.elapsed);
+          enemy.group.rotation.y = enemy.visYaw;
+        }
+        let fired = 0;
+        while (stream.nextShotAt <= stream.elapsed && stream.nextShotAt < stream.duration && fired < 3) {
+          fireBossStreamBall(enemy, stream);
+          stream.nextShotAt += stream.interval;
+          fired++;
+        }
+        if (stream.elapsed >= stream.duration) streams.splice(i, 1);
+      }
+    }
+
     function beginBossPatternDash(enemy, event) {
       const yaw = enemy._bossAttackYaw ?? enemy.visYaw;
       const offset = event.direction === "right" ? Math.PI / 2
@@ -24572,6 +24691,10 @@
     function resolveBossPatternEvent(enemy, event) {
       if (event.type === "volley") {
         launchBossPatternVolley(enemy, event);
+        return;
+      }
+      if (event.type === "spin-fire" || event.type === "scatter-fire" || event.type === "spiral-fire") {
+        startBossFireballStream(enemy, event);
         return;
       }
       if (event.type === "dash") {
@@ -24601,6 +24724,7 @@
           resolveBossPatternEvent(enemy, event);
         }
       }
+      updateBossFireballStreams(enemy, dt);
       const dash = enemy._bossPatternDash;
       if (!dash || dash.stopped || t < dash.at) return false;
       const before = Math.max(0, t - dt - dash.at);
@@ -24628,9 +24752,9 @@
 
     function updateCreatureBoss(enemy, dt, gauntlet) {
       const tune = enemy.isHellBoss ? BOSS_TUNING.hell : BOSS_TUNING.normal;
-      // Hell advances the boss's whole attack clock together: windups, chained hits,
-      // recovery and every move cooldown are 16% quicker without changing player time.
-      const attackDt = dt * (enemy.isHellBoss ? 1.16 : 1);
+      // Hell runs its attack and recovery clock at 2x. This halves every windup,
+      // downtime and cooldown without changing how quickly the player's clock runs.
+      const attackDt = dt * (enemy.isHellBoss ? 2 : 1);
       const creature = enemy.creature, scale = creature.scale;
       const pos = enemy.group.position, floorY = enemy.baseY || 0;
       const cr = bossCollisionRadius(enemy);
@@ -24681,7 +24805,7 @@
             enemy._bossPatternFired = new Set();
             enemy._bossPatternDash = null;
             enemy._bossRecentMoves = [...(enemy._bossRecentMoves || []), pattern.id].slice(-3);
-            enemy.cdPattern = Math.max(4.2, pattern.cooldown * (enemy.isHellBoss ? 0.86 : 1) * cdMul);
+            enemy.cdPattern = Math.max(4.2, pattern.cooldown * cdMul);
             begin("patternAttack");
             spawnBossPatternTelegraphs(enemy, pattern, 0);
             if (pattern.events.some(event => event.type === "dash")) playBossRoarSfx(enemy);
@@ -24689,12 +24813,12 @@
             begin("attacking");
             enemy._smashShook = false;
             enemy.cdClaw = tune.cdClaw * cdMul + BOSS_DURATIONS.attacking;
-            spawnBossTelegraph(enemy, reach, CLAW_STRIKE_S, lineColor);
+            spawnBossTelegraph(enemy, reach, CLAW_STRIKE_S / (enemy.isHellBoss ? 2 : 1), lineColor);
           } else if (dist >= 3 && dist <= tune.quakeR - 1.5 && enemy.cdQuake <= 0) {
             begin("quaking");
             enemy._quakeShook = false;
             enemy.cdQuake = tune.cdQuake * cdMul + BOSS_DURATIONS.quaking;
-            spawnBossTelegraph(enemy, tune.quakeR, QUAKE_SLAM_S, lineColor);
+            spawnBossTelegraph(enemy, tune.quakeR, QUAKE_SLAM_S / (enemy.isHellBoss ? 2 : 1), lineColor);
           } else if (los && dist >= 9 && dist <= 42 && enemy.cdCharge <= 0
             && bossRouteClear(pos.x, pos.z, pos.x + dx / dist * 11, pos.z + dz / dist * 11, floorY, routeR)) {
             begin("chargeWind");
@@ -24725,7 +24849,8 @@
                 if (canReach(ox + nx * 1.2, oz + nz * 1.2)) { dirX = nx; dirZ = nz; break; }
               }
             }
-            enemy._speedNow = THREE.MathUtils.damp(enemy._speedNow || 0, tune.speed * (enraged ? 1.12 : 1), 3, dt);
+            enemy._speedNow = THREE.MathUtils.damp(enemy._speedNow || 0,
+              tune.speed * (enraged ? 1.12 : 1) * (enemy.isHellBoss ? 2 : 1), 3, dt);
             const nowMs = performance.now();
             if (nowMs < (enemy._escapeUntil || 0) && enemy._escapeDir) {
               // Unsticking: crab-walk along the clear direction it found, whatever way it is facing. If that
@@ -24847,7 +24972,9 @@
         case "charging": {
           turnRate = 0;
           const ch = enemy.charge || (enemy.charge = { dirX: Math.sin(enemy.visYaw), dirZ: Math.cos(enemy.visYaw), speed: 6, traveled: 0, hit: false });
-          ch.speed = Math.min(tune.chargeSpeed * (enraged ? 1.08 : 1), ch.speed + dt * 46);
+          const chargeSpeedScale = enemy.isHellBoss ? 2 : 1;
+          ch.speed = Math.min(tune.chargeSpeed * (enraged ? 1.08 : 1) * chargeSpeedScale,
+            ch.speed + dt * 46 * chargeSpeedScale);
           const blocked = moveBossBody(enemy, ch.dirX, ch.dirZ, ch.speed, dt, false);
           ch.traveled += ch.speed * dt;
           moved = true;
@@ -24899,7 +25026,7 @@
       if (turnRate > 0) {
         // A long body cannot swing into a wall: if the turned footprint would overlap something, turn half
         // as far, or hold, until the way is clear.
-        const want = dampAngle(enemy.visYaw, wantYaw, dt, turnRate);
+        const want = dampAngle(enemy.visYaw, wantYaw, dt, turnRate * (enemy.isHellBoss ? 2 : 1));
         if (!bossBlockedAt(enemy, pos.x, pos.z, want)) enemy.visYaw = want;
         else {
           const half = enemy.visYaw + (want - enemy.visYaw) * 0.5;
@@ -26296,7 +26423,7 @@
           const rpGroundOffset = rp.visY - 1.65;
           rp.group.position.set(rp.visX, rpGroundOffset, rp.visZ);
           if (pvpWaterMirrors.length) wakeAt(rp, waterAt(pvpWaterMirrors, rp.visX, rpGroundOffset, rp.visZ),
-            rp.visX, rp.visZ, (rp.visY - lastY) / Math.max(.001, dt), Date.now() / 1000);
+            rp.visX, rp.visZ, (rp.visY - lastY) / Math.max(.001, dt), Date.now() / 1000, remoteWaterSound);
           rp.group.rotation.y = rp.visYaw;
           // Crouch posture, eased locally so a laggy packet stream still looks smooth.
           rp.crouchAmt = dampScalar(rp.crouchAmt || 0, rp.crouch || 0, dt, 13);
@@ -26747,7 +26874,6 @@
       sessionKillCount = 0;
       sessionBossKillCount = 0;
       pvpKillStreak = 0;
-      reviveAdWatchedThisLife = false;
       loadUnlocks();
       sanitizeLoadoutSelection();
       setWeapon(0);

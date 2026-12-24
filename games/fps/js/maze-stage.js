@@ -3,13 +3,14 @@
  * are nearest into a fixed set of lights, answers bullets, and moves the zombies over floors, stairs and ledges.
  * What the maze is: maze-world.js. How it is drawn: maze-build.js.
  */
-import { createMazeWorld } from "./maze-world.js?v=20261223-areas-v1";
-import { createMazeBuilder, mazeFlicker, mazeGeometry } from "./maze-build.js?v=20261223-areas-v1";
-import { createMazeLightOcclusion, mazeLightData } from "./maze-light-occlusion.js?v=20261223-areas-v1";
+import { createMazeWorld } from "./maze-world.js?v=20261223-water-v1";
+import { createMazeBuilder, mazeFlicker, mazeGeometry } from "./maze-build.js?v=20261223-water-v1";
+import { SKIN } from "./maze-skins.js?v=20261223-water-v1";
+import { createMazeLightOcclusion, mazeLightData } from "./maze-light-occlusion.js?v=20261223-water-v1";
 
-import { createMazeBalloons } from "./maze-balloons.js?v=20261223-areas-v1";
-import { WILDS } from "./maze-wilds.js?v=20261223-areas-v1";
-import { createMazeShifts } from "./maze-shift.js?v=20261223-areas-v1";
+import { createMazeBalloons } from "./maze-balloons.js?v=20261223-water-v1";
+import { WILDS } from "./maze-wilds.js?v=20261223-water-v1";
+import { createMazeShifts } from "./maze-shift.js?v=20261223-water-v1";
 
 const BUILD_REACH = 58;     // metres: chunks nearer than this are built (the fog is solid at 62)
 const DROP_REACH = 84;      // and dropped again past this
@@ -66,6 +67,14 @@ export function createMazeStage(THREE, host) {
       dispose() {},
     };
   }
+
+  // What a floor sounds like underfoot, by its pattern (maze-skins.js); the rest is concrete.
+  const UNDERFOOT = new Map(Object.entries({
+    tile: "tile", checker: "tile", hex: "tile", grid: "tile", marble: "tile", candy: "tile", dots: "tile",
+    stripe: "carpet", damask: "carpet", carpet: "carpet", seventies: "carpet", pad: "carpet", foam: "carpet", organ: "carpet", cloud: "carpet",
+    planks: "wood", panel: "wood", books: "wood", drawers: "wood", brick: "stone", plates: "metal",
+    grass: "grass", hedge: "grass", sand: "sand", snow: "snow", ice: "ice",
+  }).map(([name, sound]) => [SKIN[name], sound]));
 
   // ── Chunks ───────────────────────────────────────────────────────────────────────────
   const keyOf = (cx, cz) => cx + "," + cz;
@@ -153,7 +162,7 @@ export function createMazeStage(THREE, host) {
   function startWorker() {
     if (worker !== null || typeof Worker === "undefined") return;
     try {
-      worker = new Worker(new URL("./maze-worker.js?v=20261223-areas-v1", import.meta.url), { type: "module" });
+      worker = new Worker(new URL("./maze-worker.js?v=20261223-water-v1", import.meta.url), { type: "module" });
       worker.onerror = (e) => { console.warn("[maze] no builder thread, building in the game's own:", e.message); worker.terminate(); worker = false; asked.clear(); shifts.cancel(); };
       worker.onmessage = ({ data }) => {
         if (!on || data.run !== run) return;
@@ -508,6 +517,8 @@ export function createMazeStage(THREE, host) {
 
   return {
     world, builder, occlusion, chunks, balloons, shifts, light, stream, wanted, gap, walk, settle, direct, roomy, spot, lost, play,
+    /** The kind of floor at (x, z), for footsteps. */
+    footstepAt(x, z) { return UNDERFOOT.get(world.roomAt(x, z)?.look?.floor?.[0]) || "concrete"; },
     /** The printed sheet's filtering follows the graphics level. */
     setAnisotropy(a) { const sheet = builder.prints?.texture; if (sheet) { sheet.anisotropy = a; sheet.needsUpdate = true; } },
     get lights() { return { points, spots }; },
@@ -523,7 +534,7 @@ export function createMazeStage(THREE, host) {
       // Things not in every room still have to be compiled before the first fight: one empty triangle of each.
       const g = new THREE.BufferGeometry(), blankOf = (n) => new THREE.BufferAttribute(new Float32Array(n * 3), n);
       g.setAttribute("position", blankOf(3)); g.setAttribute("normal", new THREE.BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), 3));
-      for (const [name, n] of [["uv", 2], ["color", 4], ["live", 1], ["wet", 4], ["pivot", 4], ["motion", 4], ["metres", 2], ["toneA", 4], ["toneB", 4], ["tone", 4]]) g.setAttribute(name, blankOf(n));
+      for (const [name, n] of [["uv", 2], ["color", 4], ["live", 1], ["pivot", 4], ["motion", 4], ["metres", 2], ["toneA", 4], ["toneB", 4], ["tone", 4]]) g.setAttribute(name, blankOf(n));
       // The colour has as many parts as in the real meshes (maze-build.js, `pack`): three compiles a shader for each.
       const lit = g.clone(); lit.setAttribute("color", blankOf(3));
       warm = new THREE.Group();

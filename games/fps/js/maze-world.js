@@ -15,12 +15,12 @@
  * Heights are in units of U = 0.3 m. One unit is a step the player walks up without jumping (STEP_UP is 0.32), so
  * floors one unit apart need no stairs; anything more gets a flight (up to 6 units a cell).
  */
-import { decorateRoom, planRoom, ROOM_TYPES, propParts } from "./maze-rooms.js?v=20261223-areas-v1";
-import { bendRoom, formBoxes, formFaces, landAt, roofAt } from "./maze-forms.js?v=20261223-areas-v1";
-import { LOOKS, SKIN } from "./maze-skins.js?v=20261223-areas-v1";
-import { areaFamily, fresh, makeRealm, partOf, some, strayLook } from "./maze-realms.js?v=20261223-areas-v1";
-import { VOCABULARY } from "./maze-compose.js?v=20261223-areas-v1";
-import { decay, dressWild, planWild, WILDS } from "./maze-wilds.js?v=20261223-areas-v1";
+import { decorateRoom, planRoom, ROOM_TYPES, propParts } from "./maze-rooms.js?v=20261223-water-v1";
+import { bendRoom, formBoxes, formFaces, landAt, roofAt } from "./maze-forms.js?v=20261223-water-v1";
+import { LOOKS, SKIN } from "./maze-skins.js?v=20261223-water-v1";
+import { areaFamily, familyPalette, fresh, makeRealm, partOf, some, strayLook } from "./maze-realms.js?v=20261223-water-v1";
+import { VOCABULARY } from "./maze-compose.js?v=20261223-water-v1";
+import { decay, dressWild, planWild, WILDS } from "./maze-wilds.js?v=20261223-water-v1";
 
 export const CHUNK = 52;
 export const N = 15;
@@ -115,27 +115,43 @@ export function createMazeWorld(THREE) {
     if (!q) { const r = makeRng(hash(seed, block, 3, salt)); starts.set(salt, q = { x: block * r.range(.3, .7), z: block * r.range(.3, .7) }); }
     return q;
   }
-  /** The area of the `block`-sized cutting that the point (x, z), in chunks, is in: { key, x, z: its middle, home }. */
-  function areaOf(x, z, block, salt) {
+  /**
+   * The block of a cutting (`block` chunks across) that the point (x, z), in chunks, is in: its place, whether it holds
+   * the start, and how it is cut: 0 whole, 1 in halves, 2 in quarters. The start's block is never cut.
+   */
+  function blockOf(x, z, block, salt) {
     const o = startOf(block, salt), gx = (x + o.x) / block, gz = (z + o.z) / block, p = Math.floor(gx), q = Math.floor(gz), home = !p && !q;
-    let u = gx - p, v = gz - q, w = 1, h = 1, i = 0, j = 0;
-    const r = makeRng(hash(seed, p, q, salt)), cut = home ? 0 : r();
-    if (cut > .88) {   // quarters, and now and then a quarter in four again
-      w = h = .5; i = u < .5 ? 0 : 1; j = v < .5 ? 0 : 1;
-      if (makeRng(hash(seed, p * 4 + i, q * 4 + j, salt ^ 0x5151))() < .2) { w = h = .25; i = Math.min(3, Math.floor(u * 4)); j = Math.min(3, Math.floor(v * 4)); }
-    }
-    else if (cut > .64) { if (r.chance(.5)) { w = .5; i = u < .5 ? 0 : 1; } else { h = .5; j = v < .5 ? 0 : 1; } }   // halves
-    return { key: p + "," + q + "," + w + "," + h + "," + i + "," + j, x: (p + (i + .5) * w) * block - o.x, z: (q + (j + .5) * h) * block - o.z, home };
+    const r = makeRng(hash(seed, p, q, salt)), cut = home ? 0 : r.weigh([[0, 62], [1, 24], [2, 14]]);
+    return { p, q, u: gx - p, v: gz - q, home, cut, r, o };
   }
   /**
-   * The theme area a point (in chunks) is in: { family, realm, x, z }. Plain concrete, the maze as it always was, is by
-   * far the most likely; any other one family is rare beside it. The start is always concrete.
+   * The piece of a block that (x, z) is in: { key, x, z: its middle, home, cut, sub: its own generator }. Halves are cut
+   * across the block's long way, quarters in four.
+   */
+  function areaOf(x, z, block, salt) {
+    const B = blockOf(x, z, block, salt), { p, q, u, v, r, o } = B;
+    let w = 1, h = 1, i = 0, j = 0;
+    if (B.cut === 2) { w = h = .5; i = u < .5 ? 0 : 1; j = v < .5 ? 0 : 1; }
+    else if (B.cut === 1) { if (r.chance(.5)) { w = .5; i = u < .5 ? 0 : 1; } else { h = .5; j = v < .5 ? 0 : 1; } }
+    return {
+      key: p + "," + q + "," + w + "," + h + "," + i + "," + j, x: (p + (i + .5) * w) * block - o.x, z: (q + (j + .5) * h) * block - o.z,
+      home: B.home, cut: B.cut, sub: makeRng(hash(seed, p * 4 + i, q * 4 + j, salt ^ 0x5151)),
+    };
+  }
+  /** The few families the other areas of this maze are made of (maze-realms.js `familyPalette`). */
+  let palette = null;
+  function otherFamilies() { return palette ||= familyPalette(makeRng(hash(seed, 0x9a1e, lore.level | 0, 0x3a58)), lore.level, lore.seen, 5); }
+  /**
+   * The theme area a point (in chunks) is in: { family, realm, x, z }. Plain concrete, the maze as it always was, is the
+   * major one: about six areas in ten, and any other family is one of a few that are common enough to find. Other areas
+   * are whole or halves, never quarters, so they are never squeezed. The start is always concrete.
    */
   function themeAt(x, z) {
     const A = areaOf(x, z, THEME, 0x3a57e); let T = themes.get(A.key);
     if (!T) {
-      const depth = depthAt(Math.hypot(A.x, A.z)), r = makeRng(hash(seed, Math.round(A.x * 4), Math.round(A.z * 4), 0x3a57f));
-      themes.set(A.key, T = { x: A.x, z: A.z, depth, family: A.home || r.chance(.55) ? "concrete" : areaFamily(r, depth, lore.seen), realm: null });
+      const depth = depthAt(Math.hypot(A.x, A.z)), r = A.sub;
+      const family = A.home || A.cut === 2 || !r.chance(.5) ? "concrete" : r.pick(otherFamilies());
+      themes.set(A.key, T = { x: A.x, z: A.z, depth, family, realm: null });
     }
     return T;
   }
@@ -1810,7 +1826,7 @@ export function createMazeWorld(THREE) {
     set eager(v) { eager = v; },
     get seed() { return seed; },
     /** Start another maze. `known`: { level, seen } from maze-journal.js; both threads must be given the same. */
-    setSeed(s, known) { seed = s >>> 0; lore = known || { level: 0, seen: {} }; shifts.clear(); realms.clear(); themes.clear(); lights.clear(); starts.clear(); chunks.clear(); borders.clear(); regions.clear(); lastKey = NaN; lastChunk = null; flowReady = false; flowKey = ""; },
+    setSeed(s, known) { seed = s >>> 0; lore = known || { level: 0, seen: {} }; palette = null; shifts.clear(); realms.clear(); themes.clear(); lights.clear(); starts.clear(); chunks.clear(); borders.clear(); regions.clear(); lastKey = NaN; lastChunk = null; flowReady = false; flowKey = ""; },
     chunk, has: (cx, cz) => chunks.has(keyOf(cx, cz)), solids, moves, pack, adopt, replace, setShifts, holes, changeable,
     shiftsOf: (cx, cz) => shifts.get(keyOf(cx, cz)) || [],
     /** Forget chunks nobody is near (they come back the same). */

@@ -11,7 +11,7 @@
  * `level` (how long somebody has played, and how far out they are: maze-journal.js), and what has been seen often comes
  * up less, so there is something left after months. Pure functions of their arguments: no Math.random, no clock.
  */
-import { LOOKS, SKIN as S } from "./maze-skins.js?v=20261223-areas-v1";
+import { LOOKS, SKIN as S } from "./maze-skins.js?v=20261223-water-v1";
 
 /** A colour from hue (0..360), saturation and lightness (0..1). */
 export function hsl(h, s, l) {
@@ -148,6 +148,15 @@ function plans(R, r, F, level, seen, vocabulary) {
  */
 export function partOf(E, r, level, seen, vocabulary) { const R = { ...E }; plans(R, r, FAMILIES[E.family] || UNNAMED, level, seen, vocabulary); return R; }
 /** A family other than plain concrete (and than `not`): for an area of its own, or for the odd room out. */
+/**
+ * The few families a maze's other areas are made of: `n` of them, drawn from those new enough, weighted by how little
+ * they have been met. Fewer kinds per maze means each one is common enough to find, and its areas are not split up.
+ */
+export function familyPalette(r, level, seen, n) {
+  const open = Object.keys(FAMILIES).filter((k) => k !== "concrete" && FAMILIES[k].min <= level + 6).map((k) => [k, fresh(seen["f:" + k])]);
+  if (level >= 8) open.push(["unnamed", 1.5]);
+  return some(r, open, n).map((k) => k);
+}
 export function areaFamily(r, level, seen, not) {
   const open = Object.keys(FAMILIES).filter((k) => k !== "concrete" && k !== not && FAMILIES[k].min <= level + 2).map((k) => [k, fresh(seen["f:" + k])]);
   if (level >= 8 && not !== "unnamed") open.push(["unnamed", 1.5]);

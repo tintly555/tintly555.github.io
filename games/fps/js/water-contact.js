@@ -21,7 +21,8 @@ export function wakeAt(actor, body, x, z, vy, t, sound) {
     const water = body || prev.body, px = entry ? x : prev.x, pz = entry ? z : prev.z;
     const power = Math.min(1.8, .32 + Math.abs(vy) * .085);
     water.splash(px, pz, power, t);
-    sound?.({ x: px, y: water.level(), z: pz }, Math.min(1.25, power + .15));
+    // Stepping from one pool into the one beside it is not another plunge.
+    if (!(entry && prev)) sound?.({ x: px, y: water.level(), z: pz }, Math.min(1.25, power + .15), entry);
     actor.waterContact = entry ? { body, x, z, distance: 0, side: 1 } : null;
     return;
   }
@@ -38,7 +39,7 @@ export function wakeAt(actor, body, x, z, vy, t, sound) {
 }
 
 // Heavy spent brass sinks. Lighter debris drifts back to the surface.
-export function wetObject(bodies, item, previousY, dt, floats) {
+export function wetObject(bodies, item, previousY, dt, floats, sound) {
   const p = item.mesh.position, v = item.vel;
   const body = waterAt(bodies, p.x, p.y, p.z);
   if (!body || p.y > body.level()) {
@@ -48,6 +49,7 @@ export function wetObject(bodies, item, previousY, dt, floats) {
   const level = body.level();
   if (previousY >= level && item.wet !== body) {
     body.splash(p.x, p.z, Math.min(.43, .08 + Math.abs(v.y) * .033));
+    sound?.({ x: p.x, y: level, z: p.z });
     item.wet = body;
   }
   const drag = Math.exp(-dt * (floats ? 10.5 : 8));

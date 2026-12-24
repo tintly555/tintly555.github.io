@@ -1,4 +1,6 @@
-/** Shared Web Audio scene for footsteps, creature voices, and distant gunfire. */
+/** Shared Web Audio scene for footsteps, water, creature voices, and distant gunfire. */
+import { renderFoley, isWaterSound } from "./foley.js?v=20261223-water-v1";
+
 export function createWorldAudio(context, destination, isObstructed) {
   const samples = new Map();
   const footsteps = new WeakMap();
@@ -11,7 +13,8 @@ export function createWorldAudio(context, destination, isObstructed) {
   const stepSurfaces = {
     Step: "boot", step: "boot", bootStep: "boot", metalStep: "metal", steelStep: "metal",
     concreteStep: "concrete", stoneStep: "stone", gravelStep: "gravel", woodStep: "wood",
-    grassStep: "grass", sandStep: "sand", waterStep: "water", iceStep: "ice", slickStep: "ice",
+    grassStep: "grass", sandStep: "sand", waterStep: "water", wadeStep: "wade", iceStep: "ice", slickStep: "ice",
+    tileStep: "tile", carpetStep: "carpet", snowStep: "snow",
   };
 
   function stepProfile(kind) {
@@ -28,23 +31,18 @@ export function createWorldAudio(context, destination, isObstructed) {
     const roar = kind === "bossRoar" || kind === "hellRoar";
     const hell = kind === "hellRoar";
     const shot = kind === "shot";
-    const entrySplash = kind === "waterEntry";
-    const profile = stepProfile(kind);
-    const heavy = kind === "zombieStep" || !!profile?.zombie;
-    const surface = profile?.surface || "boot";
-    const duration = roar ? (hell ? 2.18 : 1.79) : voice ? 0.95 : shot ? 0.34
-      : entrySplash ? 1.12 : profile ? (surface === "water" ? 0.4 : surface === "gravel" || surface === "sand" ? 0.32 : 0.29)
-        : kind === "zombieStep" ? 0.34 : 0.26;
     const rate = context.sampleRate;
+    const profile = stepProfile(kind);
+    if (profile || isWaterSound(kind)) {   // footsteps and water: foley.js
+      const take = renderFoley(profile ? profile.surface : kind, rate, { zombie: !!profile?.zombie });
+      const buffer = context.createBuffer(1, take.length, rate);
+      buffer.getChannelData(0).set(take);
+      return buffer;
+    }
+    const duration = roar ? (hell ? 2.18 : 1.79) : voice ? 0.95 : shot ? 0.34 : 0.26;
     const buffer = context.createBuffer(1, Math.ceil(rate * duration), rate);
     const data = buffer.getChannelData(0);
     const pitch = 1 + (Math.random() - 0.5) * 0.27;
-    const splashDrops = entrySplash
-      ? Array.from({ length: 5 }, (_, d) => 0.12 + d * 0.105 + Math.random() * 0.055)
-      : [];
-    const gravelHits = surface === "gravel"
-      ? Array.from({ length: 4 }, (_, pebble) => 0.025 + pebble * 0.047 + Math.random() * 0.025)
-      : [];
     let low = 0;
     let rasp = 0;
     let phase = 0;
@@ -86,74 +84,9 @@ export function createWorldAudio(context, destination, isObstructed) {
         const overtone = Math.sin(phase * 6 * Math.PI) * 0.17 + Math.sin(phase * 14 * Math.PI) * 0.07;
         const breath = Math.min(1, t * 12) * (1 - t / duration) ** 1.3;
         data[i] = ((throat * 0.31 + overtone) * (0.75 + 0.25 * Math.sin(81 * t)) + rasp * 0.69) * breath;
-      } else if (shot) {
+      } else {   // a shot
         data[i] = noise * 0.61 * Math.exp(-t * 68) + low * 1.05 * Math.exp(-t * 15)
           + Math.sin(t * 2 * Math.PI * 96 * pitch) * 0.27 * Math.exp(-t * 30);
-      } else if (entrySplash) {
-        // A rounded footfall impact followed by a broad splash, small droplets, and a soft gurgle.
-        const impact = Math.sin(2 * Math.PI * (68 + 14 * Math.sin(t * 9)) * t * pitch)
-          * Math.exp(-t * 8.5) * 0.34;
-        const splash = (rasp * 0.68 + noise * 0.32) * Math.exp(-t * 4.8)
-          * Math.min(1, t * 34);
-        const wash = low * Math.exp(-t * 2.6) * 0.42;
-        const burble = Math.sin(2 * Math.PI * (46 + 19 * Math.sin(t * 14)) * t * pitch)
-          * Math.exp(-Math.max(0, t - 0.12) * 5.4) * (t > 0.12 ? 0.09 : 0);
-        let droplets = 0;
-        for (let d = 0; d < 5; d++) {
-          const at = splashDrops[d];
-          const age = t - at;
-          if (age > 0) {
-            const envelope = Math.exp(-age * (21 + d * 2)) * Math.min(1, age * 75);
-            droplets += Math.sin(2 * Math.PI * (720 + d * 137) * age * pitch) * envelope * (0.045 - d * 0.004);
-          }
-        }
-        data[i] = impact + splash * 0.55 + wash + burble + droplets;
-      } else {
-        // Shared boot contact: heel, sole scuff, then toe release, each softly enveloped.
-        const heelEnv = Math.exp(-t * (heavy ? 30 : 35)) * Math.min(1, t * 85);
-        const thud = Math.sin(2 * Math.PI * (heavy ? 58 : 82) * pitch * t) * heelEnv;
-        const scuffEnv = Math.exp(-Math.abs(t - 0.035) * 28) * Math.min(1, Math.max(0, t) * 70);
-        const scuff = (rasp * 0.68 + noise * 0.12) * scuffEnv;
-        const toeT = t - 0.105;
-        const toeEnv = toeT > 0 ? Math.exp(-toeT * 29) * Math.min(1, toeT * 80) : 0;
-        const toe = (rasp * 0.43 + noise * 0.09
-          + Math.sin(2 * Math.PI * (heavy ? 76 : 108) * pitch * toeT) * 0.14) * toeEnv;
-        let detail = 0;
-        if (surface === "metal") {
-          detail = (Math.sin(2 * Math.PI * 360 * pitch * t) * 0.09
-            + Math.sin(2 * Math.PI * 690 * pitch * t) * 0.045) * Math.exp(-t * 13) * Math.min(1, t * 90);
-        } else if (surface === "stone" || surface === "concrete") {
-          detail = (noise * 0.085 + rasp * 0.12) * Math.exp(-t * 26) * Math.min(1, t * 95);
-        } else if (surface === "gravel") {
-          for (let pebble = 0; pebble < 4; pebble++) {
-            const at = gravelHits[pebble];
-            const age = t - at;
-            if (age > 0) detail += (noise * 0.52 + rasp * 0.28)
-              * Math.exp(-age * (34 + pebble * 4)) * Math.min(1, age * 90) * (0.13 - pebble * 0.018);
-          }
-        } else if (surface === "wood") {
-          detail = (Math.sin(2 * Math.PI * 145 * pitch * t) * 0.13
-            + Math.sin(2 * Math.PI * 232 * pitch * t) * 0.055) * Math.exp(-t * 18) * Math.min(1, t * 80);
-        } else if (surface === "grass") {
-          detail = (low * 0.15 + rasp * 0.28 + noise * 0.07)
-            * Math.exp(-t * 17) * Math.min(1, t * 65);
-        } else if (surface === "sand") {
-          detail = (low * 0.11 + rasp * 0.34 + noise * 0.08)
-            * Math.exp(-t * 12) * Math.min(1, t * 55);
-        } else if (surface === "water") {
-          detail = (rasp * 0.38 + noise * 0.14) * Math.exp(-t * 9) * Math.min(1, t * 50)
-            + Math.sin(2 * Math.PI * 510 * pitch * t) * 0.025 * Math.exp(-t * 16) * Math.min(1, t * 80);
-        } else if (surface === "ice") {
-          detail = (Math.sin(2 * Math.PI * 275 * pitch * t) * 0.045
-            + Math.sin(2 * Math.PI * 418 * pitch * t) * 0.022
-            + rasp * 0.09) * Math.exp(-t * 12) * Math.min(1, t * 80);
-        } else {
-          detail = (low * 0.15 + rasp * 0.16) * Math.exp(-t * 18) * Math.min(1, t * 70);
-        }
-        const materialWeight = surface === "grass" || surface === "sand" ? 0.62
-          : surface === "water" || surface === "ice" ? 0.58 : 1;
-        data[i] = (thud * (heavy ? 0.62 : 0.49) + scuff * (heavy ? 0.35 : 0.30)
-          + toe * 0.27 + detail) * materialWeight;
       }
       data[i] *= Math.min(1, t * 800, (duration - t) * 80);
     }
@@ -206,16 +139,22 @@ export function createWorldAudio(context, destination, isObstructed) {
   function play(kind, position, { local = false, volume = 1, echoOnly = false } = {}) {
     if (context.state !== "running" || activeVoices >= (local ? 18 : 14) || (echoOnly && room < 0.05)) return;
     const distance = Math.hypot(position.x - ear.x, position.y - ear.y, position.z - ear.z);
-    const range = kind === "bossRoar" || kind === "hellRoar" ? 65 : kind === "shot" ? 52 : kind === "zombieVoice" ? 30 : 21;
+    const range = kind === "bossRoar" || kind === "hellRoar" ? 65 : kind === "shot" ? 52 : kind === "waterHit" ? 40
+      : kind === "zombieVoice" || kind === "waterPlunge" ? 30 : 21;
     if (!Number.isFinite(distance) || (!local && distance >= range)) return;
     const blocked = !local && distance > 1.5 && isObstructed(ear, position);
-    // Footsteps keep several synthesized variants so consecutive steps don't repeat the same sample.
-    const isStep = kind === "zombieStep" || !!stepProfile(kind);
-    if (!samples.has(kind)) samples.set(kind, Array.from({ length: isStep || kind === "waterEntry" ? 4 : 1 }, () => makeSample(kind)));
+    // Footsteps and water keep several takes, made one at a time as they are first needed, and never play the same
+    // one twice running.
+    const isStep = !!stepProfile(kind), isFoley = isStep || isWaterSound(kind);
+    if (!samples.has(kind)) samples.set(kind, []);
     const variants = samples.get(kind);
+    let pick = Math.floor(Math.random() * variants.length);
+    if (variants.length < (isFoley ? 6 : 1)) pick = variants.push(makeSample(kind)) - 1;
+    else if (variants.length > 1 && pick === variants.last) pick = (pick + 1) % variants.length;
+    variants.last = pick;
     const source = context.createBufferSource();
-    source.buffer = variants[Math.floor(Math.random() * variants.length)];
-    source.playbackRate.value = 0.90 + Math.random() * 0.20;
+    source.buffer = variants[pick];
+    source.playbackRate.value = isFoley ? 0.93 + Math.random() * 0.14 : 0.90 + Math.random() * 0.20;
     const filter = context.createBiquadFilter();
     filter.type = "lowpass";
     filter.frequency.value = blocked ? 700 : 12500 / (1 + distance * 0.09);
@@ -238,7 +177,7 @@ export function createWorldAudio(context, destination, isObstructed) {
     let send;
     if (room > 0.05) {
       send = context.createGain();
-      const wetAmount = kind === "waterEntry" ? 0.105 : isStep ? 0.055 : 0.075;
+      const wetAmount = isWaterSound(kind) ? 0.12 : isStep ? 0.055 : 0.075;
       send.gain.value = room * (echoOnly ? 0.14 : blocked ? wetAmount * 0.72 : wetAmount);
       output.connect(send);
       send.connect(roomReverb());
