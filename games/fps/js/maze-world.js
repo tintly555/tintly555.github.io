@@ -15,12 +15,12 @@
  * Heights are in units of U = 0.3 m. One unit is a step the player walks up without jumping (STEP_UP is 0.32), so
  * floors one unit apart need no stairs; anything more gets a flight (up to 6 units a cell).
  */
-import { decorateRoom, planRoom, ROOM_TYPES, propParts } from "./maze-rooms.js?v=20261224-brickshade-v1";
-import { bendRoom, formBoxes, formFaces, landAt, roofAt } from "./maze-forms.js?v=20261224-brickshade-v1";
-import { LOOKS, SKIN } from "./maze-skins.js?v=20261224-brickshade-v1";
-import { areaFamily, familyPalette, fresh, makeRealm, partOf, some, strayLook } from "./maze-realms.js?v=20261224-brickshade-v1";
-import { VOCABULARY } from "./maze-compose.js?v=20261224-brickshade-v1";
-import { decay, dressWild, planWild, WILDS } from "./maze-wilds.js?v=20261224-brickshade-v1";
+import { decorateRoom, planRoom, ROOM_TYPES, propParts } from "./maze-rooms.js?v=20261224-concrete-v1";
+import { bendRoom, formBoxes, formFaces, landAt, roofAt } from "./maze-forms.js?v=20261224-concrete-v1";
+import { LOOKS, SKIN } from "./maze-skins.js?v=20261224-concrete-v1";
+import { FAMILIES, areaFamily, familyPalette, fresh, makeRealm, partOf, some, strayLook } from "./maze-realms.js?v=20261224-concrete-v1";
+import { VOCABULARY } from "./maze-compose.js?v=20261224-concrete-v1";
+import { decay, dressWild, planWild, WILDS } from "./maze-wilds.js?v=20261224-concrete-v1";
 
 export const CHUNK = 52;
 export const N = 15;
@@ -43,6 +43,8 @@ const GROUP = 4;
 export const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 export const OPP = [1, 0, 3, 2];
 const STEP = 0.35;
+/** The first of the sixteen light circuits that something moving switches on. */
+export const SENSORS = 240;
 const FAR = 1e3;
 
 export const at = (x, y) => y * N + x;
@@ -95,6 +97,8 @@ const DOORS = {
 const DOOR_ODDS = [["door", 13], ["framed", 12], ["double", 8], ["slit", 7], ["arch", 10], ["round", 6], ["wide", 9], ["low", 7],
   ["tall", 7], ["skew", 5], ["leaning", 5], ["gone", 12], ["broken", 8], ["diamond", 4], ["triangle", 5], ["keyhole", 4], ["trapeze", 4], ["flare", 4],
   ["onion", 4], ["hexagon", 4], ["mouse", 4], ["wavy", 3], ["stepped", 4]];
+/** Room kinds that are crossed in a way of their own, and the level each is first met at (maze-rooms.js). */
+const FEATS = [["divide", 0], ["sensor", 0], ["duplex", 0], ["travelator", 0], ["trenches", 1], ["airlock", 1], ["hoist", 1], ["windshaft", 2], ["causeway", 2], ["pistons", 3], ["sunken", 0], ["ballpit", 1], ["slidepool", 1]];
 /** Openings a border may have: they fit under 2.4 m. */
 const BORDER_ODDS = DOOR_ODDS.filter(([k]) => !["diamond", "triangle", "keyhole", "onion", "hexagon", "stepped", "trapeze", "flare", "wavy"].includes(k));
 
@@ -298,7 +302,7 @@ export function createMazeWorld(THREE) {
       const clear = (x, z, w, h) => !(x <= 0 && z <= 0 && x + w > 0 && z + h > 0) && list.every((q) => x >= q.x + q.w || q.x >= x + w || z >= q.z + q.h || q.z >= z + h);
       const add = (kind, w, h, lo, hi, echo) => { for (let t = 0; t < 14; t++) { const x = bx * BLOCK + r.int(lo, hi - w), z = bz * BLOCK + r.int(lo, hi - h); if (clear(x, z, w, h) && (echo || pieceAt(x + w / 2, z + h / 2).old)) { list.push({ kind, x, z, w, h, echo, seed: hash(seed, x, z, 0x77aa1 + w * 31 + h) }); return; } } };
       const depth = depthAt(far), kinds = Object.keys(WILDS).filter((k) => (WILDS[k].min || 0) <= depth);
-      if (r.chance(.45)) for (const kind of some(r, kinds.map((k) => [k, fresh(lore.seen["w:" + k])]), 1)) { const [w, h] = r.pick(WILDS[kind].size); add(kind, w, h, 0, BLOCK, 0); }
+      if (r.chance(.45)) for (const kind of some(r, kinds.map((k) => [k, fresh(lore.seen["w:" + k]) * (WILDS[k].odds || 1)]), 1)) { const [w, h] = r.pick(WILDS[kind].size); add(kind, w, h, 0, BLOCK, 0); }
       if (r.chance(.15)) { const long = r.pick([2, 3, 3]); if (r.chance(.5)) add("echo", long, 1, 1, BLOCK - 1, 1); else add("echo", 1, long, 1, BLOCK - 1, 1); }
       regions.set(key, list);
       if (regions.size > 200) regions.delete(regions.keys().next().value);
@@ -405,7 +409,7 @@ export function createMazeWorld(THREE) {
   function attemptChunk(cx, cz, sides, r, attempt) {
     const NN = N * N, plain = attempt < 0, g = blankChunk(cx, cz, sides, r);
     const echo = regionAt(cx, cz), R = echo ? realmAt(echo.x, echo.z) : realmAt(cx, cz);
-    g.plain = plain; g.far = Math.hypot(cx, cz); g.realm = R; g.depth = R.level; g.still = echo ? 1 : 0;
+    g.plain = plain; g.far = Math.hypot(cx, cz); g.realm = R; g.depth = R.level; g.still = echo ? 1 : 0; if (R.rot) g.rot = { seed: R.seed, amount: R.rot };   // what grows on its walls (maze-skins.js, `spread`)
     g.tunnel = plain ? null : tunnelAt(cx, cz);
     layRooms(g, r, plain);
     if (!plain) pickStray(g, r);
@@ -581,7 +585,7 @@ export function createMazeWorld(THREE) {
     const W = Math.min(room.w, room.h), L = Math.max(room.w, room.h), out = [], rim = room.x > 0 && room.y > 0 && room.x + room.w < N && room.y + room.h < N;
     const fits = (q) => (W >= q.w[0] && W <= q.w[1] && L >= q.h[0] && L <= q.h[1]) || (L >= q.w[0] && L <= q.w[1] && W >= q.h[0] && W <= q.h[1]);
     for (const [name, spec] of Object.entries(ROOM_TYPES)) {
-      if (!spec.w || spec.climbs || name === "den" || name === "crawlway" || spec.inner && !rim || !fits(spec)) continue;
+      if (!spec.w || spec.climbs || name === "den" || name === "crawlway" || spec.inner && !rim || spec.once && g.rooms.some((q) => q !== room && q.type === name) || !fits(spec)) continue;
       const k = any ? (spec.again ? 1.5 : spec.odd ? 2 : 1) * fresh(lore.seen["t:" + name]) : spec.again ? 3 : R.types[name] || 0;
       if (k) out.push([name, k]);
     }
@@ -639,7 +643,7 @@ export function createMazeWorld(THREE) {
   /** A realm under water has it where it would stay: in flat rooms from which every way out leads up, or to more of it. */
   function floodRooms(g, r) {
     const R = g.realm, { flood } = R; if (!flood && !R.wet) return;
-    const up = Math.ceil((flood || .15) / U), wet = new Set(g.rooms.filter((q) => !q.den && !q.tunnel && !q.stray && !q.land && !q.wild && (flood || r.chance(R.wet)) && q.cells.every((i) => g.level[i] === g.level[q.cells[0]] && g.dir[i] < 0 && !g.pit[i])));
+    const up = Math.ceil((flood || .15) / U), wet = new Set(g.rooms.filter((q) => !q.den && !q.tunnel && !ROOM_TYPES[q.type]?.dry && !q.stray && !q.land && !q.wild && (flood || r.chance(R.wet)) && q.cells.every((i) => g.level[i] === g.level[q.cells[0]] && g.dir[i] < 0 && !g.pit[i])));
     for (let moved = true; moved;) {
       moved = false;
       for (const q of wet) for (const w of waysOf(g, q)) {
@@ -663,7 +667,7 @@ export function createMazeWorld(THREE) {
     for (const w of g.water) {
       if (!w.cells.length) continue;
       const own = g.rooms[g.room[w.cells[0]]];
-      if (own.land || own.type === "dropper") { keep.push(w); continue; }   // a bowl, or the bottom of a shaft
+      if (own.land || own.hole) { keep.push(w); continue; }   // a bowl, or the bottom of a shaft
       const cells = new Set(w.cells), queue = [...cells], most = cells.size * 2 + 8, under = w.y - .02;
       let lost = false;
       for (let q = 0; q < queue.length && !lost; q++) {
@@ -671,7 +675,7 @@ export function createMazeWorld(THREE) {
         for (let s = 0; s < 4 && !lost; s++) {
           const e = g.edge(i, s), j = g.next(i, s);
           if (j < 0) { const p = g.portalAt(i, s); if (p && p.level * U < under && Math.min(...sill(g, i, s)) < under) lost = true; continue; }
-          if (cells.has(j) || e.wall && !(e.door && e.door.lo < under) && !(e.top < under)) continue;
+          if (cells.has(j) || e.wall && !(e.door && (e.door.lo ?? e.door.level * U) < under) && !(e.top < under)) continue;   // a new inner door has no `lo` yet
           if (Math.min(...sill(g, i, s)) >= under || Math.min(...sill(g, j, OPP[s])) >= under) continue;   // a step face holds it
           const other = held.get(j);
           if (other !== undefined && Math.abs(other - w.y) < .02) continue;
@@ -874,7 +878,7 @@ export function createMazeWorld(THREE) {
       for (let t = 0; t < tries && made < limit; t++) {
         const type = r.weigh(list);
         const spec = ROOM_TYPES[type];
-        if (used.has(type) && !spec.again && r.chance(0.85)) continue;
+        if (used.has(type) && !spec.again && r.chance(0.85) || spec.once && g.rooms.some((q) => q.type === type)) continue;
         let w = r.int(...spec.w), h = r.int(...spec.h);
         if (r.chance(0.5)) [w, h] = [h, w];
         const rim = spec.inner ? 1 : 0, x = r.int(rim, N - w - rim), y = r.int(rim, N - h - rim);
@@ -891,7 +895,11 @@ export function createMazeWorld(THREE) {
     big.push(["made", Math.max(1.5, sum(big) * more)]); const m = Math.max(1.5, sum(mid) * more); mid.push(["madesmall", m * .6], ["madelong", m * .5]);
     if (R.level >= 1) mid.push(["den", m * .05], ["crawlway", m * .05]);
     // Something that goes a long way up or down: every other chunk or so has one.
-    if (r.chance(.6)) place([["longstair", 3], ["descent", 3], ["stairwell", 3], ["tower", 1], ["climb", 1], ["well", 1], ["stairhall", 1], ["chasm", 1]], 40, 1);
+    if (r.chance(.6)) place([["longstair", 3], ["descent", 3], ["stairwell", 3], ["tower", 1], ["climb", 1], ["well", 1], ["stairhall", 1], ["chasm", 1], ["queuestair", 2.5]], 40, 1);
+    // A place that is not the old theme has one of the rooms it is known by in most chunks.
+    if (R.family !== "concrete" && r.chance(.7)) place(big.filter(([name]) => FAMILIES[R.family]?.own.includes(name)), 40, 1);
+    // And something with its own way through, or that works by itself: about as often. What has been met least comes first.
+    if (r.chance(.6)) place(FEATS.filter((q) => q[1] <= R.level).map(([name]) => [name, fresh(lore.seen["t:" + name])]), 40, 1);
     used.clear();
     // Now and then one enormous room takes most of the chunk.
     const vast = big.filter(([name]) => ROOM_TYPES[name].vast);
@@ -906,7 +914,7 @@ export function createMazeWorld(THREE) {
       if (g.room[i] >= 0) continue;
       for (let t = 0; t < 16; t++) {
         const type = r.weigh(mid), spec = ROOM_TYPES[type];
-        if (used.has(type) && !spec.again && r.chance(0.8)) continue;
+        if (used.has(type) && !spec.again && r.chance(0.8) || spec.once && g.rooms.some((q) => q.type === type)) continue;
         let w = r.int(...spec.w), h = r.int(...spec.h);
         if (r.chance(0.5)) [w, h] = [h, w];
         const x = cx - r.pick([0, 0, w - 1]), y = cy - r.pick([0, 0, h - 1]);
@@ -1063,6 +1071,9 @@ export function createMazeWorld(THREE) {
   /** Height of a cell's floor as a neighbouring zone meets it (a deck when `layer` is 1). */
   const levelOf = (g, i, layer) => (layer ? g.deck[i] : g.level[i]);
 
+  /** Does the flight in cell i come out over its side s at this height? */
+  const arrives = (g, i, s, level) => g.claim[i] === 1 && g.dir[i] === s && g.level[i] + g.rise[i] === level;
+
   /** Join two zones across one of the edges they share (`only`: one of those it allows), with a door and, if they differ in height, stairs. */
   function link(g, r, a, b, kinds, only) {
     const pairs = [];
@@ -1070,6 +1081,8 @@ export function createMazeWorld(THREE) {
       const j = g.next(i, s);
       if (j >= 0 && (b.layer ? g.deckZone[j] : g.zone[j]) === b.id && (!only || only(i, j, s))) pairs.push([i, j, s]);
     }
+    // Stairs the room was planned with may lead from one to the other already.
+    if (a.room === b.room && pairs.some(([i, j, s]) => !g.edge(i, s).wall && (!a.layer && arrives(g, i, s, levelOf(g, j, b.layer)) || !b.layer && arrives(g, j, OPP[s], levelOf(g, i, a.layer))))) return true;
     r.shuffle(pairs);
     for (const [i, j, s] of pairs) {
       const e = g.edge(i, s);
@@ -1226,7 +1239,8 @@ export function createMazeWorld(THREE) {
         const e = g.edge(i, s), j = g.next(i, s);
         if (j < 0 || e.wall || g.dir[i] >= 0 || g.dir[j] >= 0) return false;
         e.wall = true; e.inside = true; e.top = top;
-        if (door) e.door = { kind: door, level: Math.max(g.level[i], g.level[g.next(i, s)]), off: r() };
+        const level = Math.max(g.level[i], g.level[j]);
+        if (door) e.door = typeof door === "object" ? { level, off: .5, ...door } : { kind: door, level, off: r() };
         return true;
       },
       /** Stand several walls with `make`; they go again if the room would then fall apart. */
@@ -1238,6 +1252,21 @@ export function createMazeWorld(THREE) {
         g.columns.set(cols); [room.forms, room.shapeBoxes, g.placed] = shapes; barRoom(g, room); return false;
       },
       column: (i, half) => { g.columns[i] = half; },
+      /** Give a cell to something that moves: nobody's way leads over it. Not if the room would then fall apart. */
+      block: (room, i) => {
+        if (g.bar[i] || g.dir[i] >= 0 || g.claim[i] === 1 || g.pit[i] || g.deck[i] > -900) return false;
+        for (let s = 0; s < 4; s++) { const j = g.next(i, s); if (j < 0 || g.room[j] !== room.id || g.edge(i, s).wall || g.dir[j] >= 0) return false; }
+        const before = partsOf(g, room); g.bar[i] = 15;
+        if (partsOf(g, room) > before) { g.bar[i] = 0; return false; }
+        g.busy[i] = 1; return true;
+      },
+      /** A moving walkway over these cells, in the order it runs, toward `side`. The room must be whole without it. */
+      belt: (room, cells, side) => {
+        if (cells.some((i) => g.bar[i])) return false;
+        const before = partsOf(g, room); for (const i of cells) g.bar[i] = 15;
+        const whole = partsOf(g, room) <= before; for (const i of cells) { g.bar[i] = whole ? 15 & ~(1 << side | 1 << OPP[side]) : 0; if (whole) g.busy[i] = 1; }
+        return whole;
+      },
       lamp: (kind, i, o = {}) => { g.lamps.push({ kind, i, ...o }); },
       prop: (kind, x, y, z, yaw = 0, o = {}) => { g.props.push({ kind, x, y, z, yaw, ...o }); },
       /** Add shapes to a room with `make`; they are taken away again if bodies could then no longer get about. */
@@ -1431,23 +1460,28 @@ export function createMazeWorld(THREE) {
   }
 
   /**
-   * Which switch each room is on: 0 lit as ever, 1 dark, 2..128 and 129..255 the unstable circuits of the two kinds
-   * (maze-stage.js works them). A room goes by where its middle is; a wild place has one circuit all over.
+   * Which switch each room is on: 0 lit as ever, 1 dark, 2..128 and 129..239 the unstable circuits of the two kinds
+   * (maze-stage.js works them). A room goes by where its middle is; a wild place has one circuit all over. From 240 up
+   * are the ones that something moving switches on (`room.sections`: up to four parts of a room, each on its own); a
+   * chunk has four, and the chunks beside it have others.
    */
   function circuits(g) {
     for (const room of g.rooms) {
       // A tunnel is lit the same at both ends.
       const t = room.tunnel, mode = t ? t.mode : lightAt(g.ox + (room.x + room.w / 2) * CELL, g.oz + (room.y + room.h / 2) * CELL);
       const h = t ? t.seed >>> 4 : room.wild ? hash(seed, Math.floor(g.cx / BLOCK), Math.floor(g.cz / BLOCK), 0xc1c0) : hash(seed, g.cx * 512 + room.id, g.cz, 0xc1c1);
-      room.code = mode === 0 ? 0 : mode === 3 ? 1 : (mode === 1 ? 2 : 129) + h % 127;
+      room.code = mode === 0 ? 0 : mode === 3 ? 1 : mode === 1 ? 2 + h % 127 : 129 + h % 111;
+      if (room.sections) { const own = SENSORS + ((g.cx & 1) + (g.cz & 1) * 2) * 4; room.code = own; room.sense = {}; for (const i of room.cells) room.sense[i] = own + (room.sections[i] || 0) % 4; }
     }
   }
+  /** The circuit of one cell. */
+  const codeOf = (c, i) => { const room = c.rooms[c.room[i]]; return room ? room.sense?.[i] ?? room.code ?? 0 : 0; };
   /** In the dark these still show: a set with no signal, a candle. */
   const STILL_LIT = new Set(["candle", "tv", "tvs", "screen"]);
   /** Lamps hang from the ceiling of the finished room. */
   function finishLamps(g) {
     circuits(g);
-    for (const l of g.lamps) l.code = g.rooms[g.room[l.i]]?.code || 0;
+    for (const l of g.lamps) l.code = codeOf(g, l.i);
     g.lamps = g.lamps.filter((l) => l.code !== 1 || l.kind !== "glow" || STILL_LIT.has(l.of));
     for (const l of g.lamps) {
       if (l.at) { [l.x, l.y, l.z] = l.at; continue; }
@@ -1672,7 +1706,7 @@ export function createMazeWorld(THREE) {
   function pack(c) {
     const out = { sent: true };
     for (const k of ["cx", "cz", "ox", "oz", "room", "level", "rise", "dir", "steps", "ceil", "deck", "deckNav", "columns", "west", "north", "lamps", "props", "water", "busy", "bar", "pit", "den", "boxes", "from", "list", "tris", "triFrom", "triList", "moves", "attempt", "wild", "echo", "changed", "tunnel"]) out[k] = c[k];
-    out.rooms = c.rooms.map(({ id, type, x, y, w, h, cells, tall, base, wild, land, roof, forms, look, light, tint, den, walled, turns, marks, code, tunnel }) => ({ id, type, x, y, w, h, cells, tall, base, wild, land, roof, forms, look, light, tint, den, walled, turns, marks, code, tunnel }));
+    out.rooms = c.rooms.map(({ id, type, x, y, w, h, cells, tall, base, wild, land, roof, forms, look, light, tint, den, walled, turns, marks, code, sense, tunnel }) => ({ id, type, x, y, w, h, cells, tall, base, wild, land, roof, forms, look, light, tint, den, walled, turns, marks, code, sense, tunnel }));
     return out;
   }
   /** Take in a chunk that another thread made. */
@@ -1702,6 +1736,7 @@ export function createMazeWorld(THREE) {
   /** World boxes of a prop's solid parts. A quarter turn is exact; any other angle takes the box round the turned part. */
   function propBoxes(p) {
     const out = [], c = Math.cos(p.yaw), s = Math.sin(p.yaw), k = p.scale || 1;
+    if (p.live) return out;   // it moves: maze-live.js has its boxes
     for (const q of propParts(p)) {
       if (q.ghost) continue;
       const hx = q.w / 2 * k, hy = q.h / 2 * k, hz = q.d / 2 * k;
@@ -1738,7 +1773,7 @@ export function createMazeWorld(THREE) {
     const { c } = locate(x, z);
     if (!c.soft) {
       c.soft = [];
-      for (const p of c.props) { if (p.kind === "balloon" || p.lie !== undefined) continue; const k = p.scale || 1, cs = Math.cos(p.yaw), sn = Math.sin(p.yaw); for (const q of propParts(p)) if (q.ghost && q.s !== "quad" && Math.min(q.w, q.h) > .14) c.soft.push([p.x + (q.x * cs + q.z * sn) * k, p.y + (p.flip ? -q.y : q.y) * k, p.z + (q.z * cs - q.x * sn) * k, Math.max(q.w, Math.min(q.h, .6)) / 2 * k]); }
+      for (const p of c.props) { if (p.kind === "balloon" || p.live || p.lie !== undefined) continue; const k = p.scale || 1, cs = Math.cos(p.yaw), sn = Math.sin(p.yaw); for (const q of propParts(p)) if (q.ghost && q.s !== "quad" && Math.min(q.w, q.h) > .14) c.soft.push([p.x + (q.x * cs + q.z * sn) * k, p.y + (p.flip ? -q.y : q.y) * k, p.z + (q.z * cs - q.x * sn) * k, Math.max(q.w, Math.min(q.h, .6)) / 2 * k]); }
     }
     for (const [sx, sy, sz, r] of c.soft) {
       const ax = sx - x, ay = sy - y, az = sz - z, t = ax * dx + ay * dy + az * dz;
@@ -1757,6 +1792,8 @@ export function createMazeWorld(THREE) {
     return found;
   };
   const found = { c: null, i: 0 };
+  /** What moves in the maze (maze-live.js): { each(x, z, cb), top(x, z, y), list }. Only the game's own thread has any. */
+  let movers = null;
 
   /** Height of the floor (not a deck) at a point; flights go up tread by tread. */
   function heightAt(x, z) {
@@ -1769,9 +1806,8 @@ export function createMazeWorld(THREE) {
   function ceilingAt(x, z) { const { c, i } = locate(x, z), { roof } = c.rooms[c.room[i]]; return roof ? roofAt(roof, x, z) : c.ceil[i]; }
   /** The surface under a body whose feet are at `y`: the deck if it is up there, else the floor. */
   function supportAt(x, z, y) {
-    const { c, i } = locate(x, z);
-    if (c.deck[i] > -900 && y >= c.deck[i] * U - 0.45) return c.deck[i] * U;
-    return heightAt(x, z);
+    const { c, i } = locate(x, z), floor = c.deck[i] > -900 && y >= c.deck[i] * U - 0.45 ? c.deck[i] * U : heightAt(x, z);
+    return movers ? Math.max(floor, movers.top(x, z, y)) : floor;
   }
   /** Calls cb once with every solid box in the 3 x 3 cells round (x, z). */
   let stamp = 0;
@@ -1790,11 +1826,12 @@ export function createMazeWorld(THREE) {
         }
       }
     }
+    movers?.each(x, z, cb);
   }
 
   /** How far up a ramp a point is, 0 to 1. */
   const rampT = (c, i, x, z) => { const u = (x - c.ox) / CELL - i % N, v = (z - c.oz) / CELL - ((i / N) | 0), d = c.dir[i]; return d === 0 ? u : d === 1 ? 1 - u : d === 2 ? v : 1 - v; };
-  const hit = { t: 0, nx: 0, ny: 0, nz: 0 };
+  const hit = { t: 0, nx: 0, ny: 0, nz: 0, mesh: null };   // mesh: the moving thing it is, if it is one
   /**
    * First solid thing along a ray, within `far` metres: walls, floors, ceilings, stairs, decks and furniture. Walks the
    * cells the ray passes and tests only what stands in them. Returns `hit` (reused) or null.
@@ -1805,7 +1842,7 @@ export function createMazeWorld(THREE) {
     const ix = 1 / (Math.abs(dx) > 1e-9 ? dx : 1e-9 * sx), iy = 1 / (Math.abs(dy) > 1e-9 ? dy : 1e-9), iz = 1 / (Math.abs(dz) > 1e-9 ? dz : 1e-9 * sz);
     let tx = ((dx > 0 ? GX + 1 : GX) * CELL - ox) * ix, tz = ((dz > 0 ? GZ + 1 : GZ) * CELL - oz) * iz;
     const stepX = CELL * Math.abs(ix), stepZ = CELL * Math.abs(iz);
-    let best = far, axis = -1;
+    let best = far, axis = -1, who = null;
     const test = (list) => {
       for (let k = 0; k < list.length; k++) {
         const { min, max } = list[k];
@@ -1819,7 +1856,7 @@ export function createMazeWorld(THREE) {
         if (c > d) { const q = c; c = d; d = q; }
         if (c > a) { a = c; ax = 2; }
         if (d < b) b = d;
-        if (a <= b && a >= near && a < best) { best = a; axis = ax; }
+        if (a <= b && a >= near && a < best) { best = a; axis = ax; who = list[k]; }
       }
     };
     for (let guard = 0; guard < 200; guard++) {
@@ -1864,6 +1901,13 @@ export function createMazeWorld(THREE) {
       t0 = t1;
       if (tx < tz) { GX += sx; tx += stepX; } else { GZ += sz; tz += stepZ; }
     }
+    who = null;
+    if (movers) for (const m of movers.list) {
+      if (!m.rays) continue;
+      const ax = m.x - ox, az = m.z - oz, flat = dx * dx + dz * dz, t = flat > 1e-9 ? Math.max(0, Math.min(best, (ax * dx + az * dz) / flat)) : 0;
+      if ((ax - dx * t) ** 2 + (az - dz * t) ** 2 < m.round * m.round) test(m.rays);
+    }
+    hit.mesh = who?.mesh || null;
     if (axis < 0) return null;
     hit.t = best; if (axis === 3) return hit;
     hit.nx = axis === 0 ? -sx : 0; hit.ny = axis === 1 ? (dy > 0 ? -1 : 1) : 0; hit.nz = axis === 2 ? -sz : 0;
@@ -1907,6 +1951,13 @@ export function createMazeWorld(THREE) {
         out[(i + layer * N * N) * 4 + s] = best;
       }
     }
+    // A moving walkway only takes them the way it goes, and whoever has been carried up by a block may step off it.
+    for (const { live, cell } of c.props) if (live?.how === "rise" || live?.how === "fan") {
+      for (let s = 0; s < 4; s++) { const j = c.next(cell, s); if (j >= 0 && c.level[j] === c.level[cell] && c.bar[j] !== 15) out[cell * 4 + s] = 0; }
+    } else if (live?.how === "belt") {
+      for (const i of live.cells) out[i * 4 + OPP[live.side]] = -1;
+      const past = c.next(live.cells[live.cells.length - 1], live.side); if (past >= 0) out[past * 4 + OPP[live.side]] = -1;
+    }
     return c.moves = out;
   }
 
@@ -1922,7 +1973,7 @@ export function createMazeWorld(THREE) {
     let key = "";
     for (const p of goals) {
       const { c, i } = locate(p.x, p.z);
-      key += c.cx + "," + c.cz + "," + i + "," + layerAt(c, i, p.y) + ";";
+      key += c.cx + "," + c.cz + "," + i + "," + layerAt(c, i, p.y) + (c.bar[i] === 15 ? "," + Math.round(p.y) : "") + ";";
     }
     key += chunks.size;
     if (key === flowKey && flowReady) return;
@@ -1943,6 +1994,8 @@ export function createMazeWorld(THREE) {
         const a = x + SIDES[s][0], b = z + SIDES[s][1]; if (a < 0 || b < 0 || a >= FLOW || b >= FLOW) continue;
         const h = flowChunks[((b / N) | 0) * 5 + ((a / N) | 0)], j = at(a % N, b % N), q = b * FLOW + a;
         if (h && h.bar[j] !== 15 && !h.den[j] && Math.abs(h.level[j] - c.level[i]) <= 1 && flowDist[q] > 1) { flowDist[q] = 1; flowSide[q] = OPP[s]; queue[tail++] = q; }
+        // Up on something that has risen to a gallery: from there too.
+        if (h && h.deckNav[j] && Math.abs(h.deck[j] * U - p.y) < 1.2 && flowDist[q + F2] > 1) { flowDist[q + F2] = 1; flowSide[q + F2] = OPP[s]; queue[tail++] = q + F2; }
       }
     }
     // Backwards from the goals: a neighbour is on the way if it can move to this cell.
@@ -2051,7 +2104,7 @@ export function createMazeWorld(THREE) {
       }
     }
     out[o + 10] = h.deck[j] > -900 ? h.deck[j] * U : FAR;
-    out[o + 11] = h.rooms[h.room[j]]?.code || 0;
+    out[o + 11] = codeOf(h, j);
   }
 
   return {
@@ -2073,7 +2126,10 @@ export function createMazeWorld(THREE) {
     cellAt, edgeOf, piecesOf, settle, settled, cornerSpans, shapeColumns, sill, tread, propBoxes,
     /** The room at a point: { type, tall, cells }. */
     roomAt(x, z) { const { c, i } = locate(x, z); return c.rooms[c.room[i]]; },
+    /** The surfaces at a point: its square's own (`looks`, in the big places) or its room's. */
+    lookAt(x, z) { const { c, i } = locate(x, z); return c.looks?.[i] || c.rooms[c.room[i]].look || null; },
     flowChanged() { flowReady = false; },
+    codeOf, SENSORS, setMovers(m) { movers = m; },
     decide, settleThemes, themeKey: (mx, mz) => areaAt(mx / CHUNK, mz / CHUNK).key,
     /** Every word there has been on the pieces, as [key, 1 the old theme | 0]. */
     themeWord: () => [...said],

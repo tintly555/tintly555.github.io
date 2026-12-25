@@ -3,7 +3,7 @@
  * canvas at load. One sheet means one texture for every piece of furniture, so a chunk's props stay a single draw.
  * `rect(name)` gives a picture's place as [u0, v0, u1, v1]; "white" is a blank patch for everything not printed.
  */
-const W = 1536, H = 1024;
+const W = 1536, H = 1216;
 
 export function createMazePrints(THREE, anisotropy = 4) {
   const canvas = document.createElement("canvas");
@@ -69,6 +69,26 @@ export function createMazePrints(THREE, anisotropy = 4) {
   put("game", 120, 100, (w, h) => { fill("#050814", w, h); g.fillStyle = "#4a7fd0"; for (let k = 0; k < 9; k++) g.fillRect(8 + k * 12, 70 + (k % 3) * 8, 10, 5); g.strokeStyle = "#c4642e"; g.lineWidth = 3; g.strokeRect(20, 14, 80, 44); g.strokeRect(34, 22, 52, 28); g.fillStyle = "#ffe9a8"; g.fillRect(57, 32, 6, 9); });
   for (const [k, s] of ["1", "2", "3", "4", "6", "5", "7", "∞"].entries()) put("hop" + k, 70, 70, (w, h) => { fill("#3b3c3a", w, h); g.strokeStyle = "#b9b6a8"; g.lineWidth = 5; g.strokeRect(2, 2, w - 4, h - 4); text(s, w / 2, h / 2 + 2, 40, "#b9b6a8"); });
   for (const [k, s] of ["A", "O", "U", "T"].entries()) put("abc" + k, 60, 60, (w, h) => { fill("#b39c70", w, h); text(s, w / 2, h / 2 + 2, 44, ["#7d2e28", "#2e4a7d", "#3f6b45", "#8a6a2e"][k], "Georgia, serif"); });
+
+  // Airports, hospitals, rides: signs for people who are not coming.
+  put("flights", 300, 131, (w, h) => { fill("#0b0d10", w, h); text("DEPARTURES", w / 2, 13, 16, "#d9b23a"); const at = ["03:07", "03:07", "03:08", "--:--", "03:07", "13:60", "03:07"], to = ["HOME", "NOWHERE", "HOME", "", "UPSTAIRS", "YESTERDAY", "HOME"], on = ["DELAYED", "DELAYED", "BOARDING", "", "CLOSED", "WAIT", "DELAYED"]; for (let k = 0; k < 7; k++) { const y = 32 + k * 14.5; text(at[k], 34, y, 12, "#d8d2bc", "Courier New, monospace"); text(to[k], 124, y, 12, "#d8d2bc", "Courier New, monospace"); text(on[k], 246, y, 12, k === 2 ? "#6fd08a" : "#d07a3a", "Courier New, monospace"); } });
+  for (const [k, s] of ["GATE 7 →", "← GATE 0", "GATES 1 – ∞"].entries()) put("gate" + k, 190, 60, (w, h) => { fill("#d6aa22", w, h); text(s, w / 2, h / 2 + 2, 30, "#17150f", undefined, 700, w - 16); });
+  put("score", 240, 90, (w, h) => { fill("#12281a", w, h); text("HOME", 40, 34, 17, "#d8d4bc"); text("GUEST", 40, 66, 17, "#d8d4bc"); for (let k = 0; k < 9; k++) { text(String(k + 1), 84 + k * 14, 12, 10, "#b8b49c"); text("0", 84 + k * 14, 34, 14, "#e8d88a", "Courier New, monospace"); text(k < 8 ? "0" : "?", 84 + k * 14, 66, 14, "#e8d88a", "Courier New, monospace"); } text("0", 222, 34, 20, "#e8d88a"); text("1", 222, 66, 20, "#e8d88a"); age(w, h, .3); });
+  for (const [k, s] of [["45", "MINUTES"], ["∞", "MINUTES"]].entries()) put("wait" + k, 126, 90, (w, h) => { fill("#e0d8c0", w, h); text("WAIT FROM HERE", w / 2, 13, 12, "#5e1f1a"); text(s[0], w / 2, 46, 40, "#5e1f1a"); text(s[1], w / 2, 77, 14, "#5e1f1a"); age(w, h, .4); });
+  for (const [k, s] of ["CLOUD CHASER", "THE LONG WAY UP"].entries()) put("ride" + k, 260, 60, (w, h) => { fill(k ? "#3a1c4a" : "#1c3a5e", w, h); text(s, w / 2, h / 2 + 2, 30, "#f0c84a", "Georgia, serif", 700, w - 20); });
+  for (const [k, s] of ["← WARDS 1 – 40", "WARD 7 →", "X-RAY  ↑  EXIT"].entries()) put("ward" + k, 240, 45, (w, h) => { fill("#274e58", w, h); text(s, w / 2, h / 2 + 2, 23, "#dfe8e2", undefined, 700, w - 16); });
+  put("wet", 48, 90, (w, h) => { fill("#d2a92c", w, h); text("CAUTION", w / 2, 12, 9, "#17150f"); g.strokeStyle = "#17150f"; g.lineWidth = 5; g.lineCap = "round"; g.beginPath(); g.moveTo(17, 40); g.lineTo(27, 54); g.lineTo(38, 60); g.moveTo(27, 54); g.lineTo(18, 66); g.moveTo(20, 44); g.lineTo(34, 40); g.stroke(); g.fillStyle = "#17150f"; g.beginPath(); g.arc(14, 32, 5, 0, 7); g.fill(); text("WET FLOOR", w / 2, 80, 8, "#17150f"); });
+  // What the children drew. The last one drew what was behind the teacher.
+  for (let k = 0; k < 4; k++) put("kid" + k, 126, 90, (w, h) => {
+    fill("#d9d4c2", w, h); g.lineCap = "round"; const line = (c, ...p) => { g.strokeStyle = c; g.lineWidth = 2.6; g.beginPath(); p.forEach(([x, y], n) => (n ? g.lineTo(x + rnd() * 2, y + rnd() * 2) : g.moveTo(x, y))); g.stroke(); }, ring = (c, x, y, q) => { g.strokeStyle = c; g.lineWidth = 2.6; g.beginPath(); g.arc(x, y, q, 0, 6.4); g.stroke(); };
+    const man = (c, x, y, s) => { ring(c, x, y - 14 * s, 5 * s); line(c, [x, y - 9 * s], [x, y + 6 * s]); line(c, [x - 7 * s, y - 3 * s], [x + 7 * s, y - 4 * s]); line(c, [x - 5 * s, y + 18 * s], [x, y + 6 * s], [x + 5 * s, y + 18 * s]); };
+    if (k < 3) { ring("#c9941f", 106, 16, 8); for (let q = 0; q < 8; q++) line("#c9941f", [106 + Math.cos(q * .785) * 11, 16 + Math.sin(q * .785) * 11], [106 + Math.cos(q * .785) * 17, 16 + Math.sin(q * .785) * 17]); for (let q = 0; q < 22; q++) line("#3f8f4a", [4 + q * 5.6, 86], [6 + q * 5.6, 79]); }
+    if (k === 0) { line("#b8362c", [24, 78], [24, 48], [62, 48], [62, 78], [24, 78]); line("#b8362c", [20, 48], [43, 28], [66, 48]); line("#5a3a24", [38, 78], [38, 62], [48, 62], [48, 78]); man("#2f5fa8", 88, 60, 1); }
+    if (k === 1) { man("#2f5fa8", 26, 62, .8); man("#b8362c", 50, 60, 1); man("#3f8f4a", 72, 64, .6); man("#23211f", 104, 48, 1.7); }
+    if (k === 2) for (const [q, c] of ["#b8362c", "#cf6a2a", "#c9941f", "#3f8f4a", "#2f5fa8"].entries()) { g.strokeStyle = c; g.lineWidth = 4; g.beginPath(); g.arc(54, 80, 46 - q * 6, 3.2, 6.2); g.stroke(); }
+    if (k === 3) { for (let q = 0; q < 34; q++) line("#1b1917", [20 + rnd() * 86, 8 + rnd() * 66], [20 + rnd() * 86, 8 + rnd() * 66]); for (const x of [52, 72]) { g.fillStyle = "#d9d4c2"; g.beginPath(); g.arc(x, 38, 5, 0, 7); g.fill(); } man("#2f5fa8", 14, 72, .5); }
+    age(w, h, .3);
+  });
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;

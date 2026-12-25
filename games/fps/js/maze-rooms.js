@@ -1,7 +1,7 @@
 /**
  * The rooms of the Zombie Arena maze: what each kind looks like and what stands in it. maze-world.js lays them out.
  *
- * A kind has a size range in cells (3.47 m each), odds, `plan` (floor heights in 0.3 m units relative to the room,
+ * A kind has a size range in cells (3.47 m each), odds (`once`: never two in a chunk), `plan` (floor heights in 0.3 m units relative to the room,
  * second floors, flights, ceiling) and `dress` (walls inside the room, lamps, furniture). Everything is drawn from the
  * chunk's own random numbers, so a room is the same for every player and every visit. What a kind asks for ("a chair") is
  * what its realm has for that use (`Dress.own`, maze-realms.js), except in the odd room that belongs somewhere else.
@@ -9,10 +9,11 @@
  * Rules that keep it playable: nothing solid stands on the lines bodies walk (`Dress.fits` checks each piece against
  * them), nothing hangs lower than a head, and maze-world.js throws away any chunk where a floor cannot be walked to.
  */
-import { PROP_KINDS, propParts } from "./maze-props.js?v=20261224-brickshade-v1";
-import { PLANTS, addScreen, makeCorners, makeLand, makeRoof, makeWalls, plant } from "./maze-forms.js?v=20261224-brickshade-v1";
-import { MADE, USE, USES } from "./maze-realms.js?v=20261224-brickshade-v1";
-import { bendMade, dressMade, planMade } from "./maze-compose.js?v=20261224-brickshade-v1";
+import { PROP_KINDS, propParts } from "./maze-props.js?v=20261224-concrete-v1";
+import { PLANTS, addScreen, makeCorners, makeLand, makeRoof, makeWalls, plant } from "./maze-forms.js?v=20261224-concrete-v1";
+import { MADE, USE, USES } from "./maze-realms.js?v=20261224-concrete-v1";
+import { bendMade, dressMade, planMade } from "./maze-compose.js?v=20261224-concrete-v1";
+import { ROOMS, holes } from "./maze-places.js?v=20261224-concrete-v1";
 export { propParts };
 
 const N = 15, CELL = 52 / N, HW = 0.21, U = 0.3;
@@ -508,6 +509,224 @@ export const ROOM_TYPES = {
     },
     dress(d) { const { r, room, g, a } = d, low = room.cells.filter((i) => g.level[i] === room.base + room.low && g.dir[i] < 0); if (r.chance(.6)) a.water(low, (room.base + room.low) * U + .3, 0x2f8f98, .35); else d.centre(r.pick(["bigflower", "tv", "bust", "door"]), d.middle()); d.lampGrid("roof", 4, .8, { drop: 1 }); d.lampGrid("area", 4, .6); d.scatter(["bust", "plant", "dchair", "lounger"], 7); d.sconces(3); },
   },
+  // ── Rooms with a way through of their own ─────────────────────────────────────────────
+  causeway: {   // a path without rails, winding over deep water. Off it, you swim, and the way up is a ladder
+    odds: 6, big: 1, inner: 1, dry: 1, w: [5, 6], h: [8, 11],
+    plan(g, room, r) {
+      const f = frame(room), deep = r.int(26, 32), path = new Set(), last = f.L - 2; let b = r.int(0, f.W - 1), way = r.chance(.5) ? 1 : -1;
+      const go = (a, q) => path.add(f.cell(a, q));
+      for (let q = 0; q < f.W; q++) { go(0, q); go(f.L - 1, q); }
+      for (let a = 1; a <= last; a++) {
+        go(a, b); if (a % 2 || a === last) continue;
+        // Every other row it goes across, as far as it can, so that two stretches never lie side by side.
+        const to = way > 0 ? r.int(Math.min(f.W - 1, b + 2), f.W - 1) : r.int(0, Math.max(0, b - 2)); way = -way;
+        for (let q = Math.min(b, to); q <= Math.max(b, to); q++) go(a, q); b = to;
+      }
+      const pit = room.cells.filter((i) => !path.has(i));
+      room.tall = r.range(4.8, 7.5); room.calm = 1; room.hole = { deep, pit };
+      for (const i of pit) { g.pit[i] = 1; g.rel[i] = -deep; }
+    },
+    bend() {},
+    dress(d) {
+      const { r, room, g, a } = d, { deep, pit } = room.hole, foot = (room.base - deep) * U, edge = [];
+      a.water(pit, foot + deep * U - r.range(2.6, 3.4), 0x2f8f98, .5);
+      for (const i of pit) for (let s = 0; s < 4; s++) { const j = g.next(i, s); if (j >= 0 && g.room[j] === room.id && !g.pit[j]) edge.push([i, s]); }
+      // Ways up, none of them near another.
+      const up = []; for (const [i, s] of r.shuffle(edge)) if (up.length < 5 && !up.some((j) => Math.abs(i % N - j % N) + Math.abs(((i / N) | 0) - ((j / N) | 0)) < 3)) { up.push(i); d.inHole(i, s, "rungs", foot + .6, CELL / 2, { high: deep * U - .5, over: 1 }); }
+      d.lampGrid("roof", 3, .75); d.sconces(3);
+      const f = frame(room); d.end(r.pick(["door", "chair", "plant", "boxes"])); d.flat("stripes", f.cell(0, f.W >> 1), f.turned ? 0 : Math.PI / 2, { len: CELL * .9 });
+    },
+  },
+  trenches: {   // lanes cut into the floor, over your head: run along them, or over them by the bridges
+    odds: 6, big: 1, dry: 1, w: [5, 7], h: [7, 9],
+    plan(g, room, r) {
+      const f = frame(room), deep = 9; room.tall = r.range(4.2, 5.6); room.calm = 1;
+      // Across and along: lane, a block of one or two, lane, and so on to a lane again.
+      const cut = (n) => { const out = [1]; while (out.length < n) { const left = n - out.length, wide = left === 3 ? 2 : left === 2 ? 1 : left === 4 ? 1 : r.int(1, 2); for (let k = 0; k < wide; k++) out.push(0); out.push(1); } return out; };
+      const A = cut(f.L - 2), B = cut(f.W - 2), low = new Set(), flat = (a, b) => a === 0 || b === 0 || a === f.L - 1 || b === f.W - 1 || !A[a - 1] && !B[b - 1];
+      for (const i of room.cells) if (!flat(f.a(i), f.b(i))) { low.add(i); g.rel[i] = -deep; }
+      // Stairs down at either end, in a lane that runs on from them.
+      const lanes = []; B.forEach((q, b) => { if (q) lanes.push(b + 1); });
+      const first = r.pick(lanes), second = r.pick(lanes.filter((b) => b !== first)), steps = new Set();
+      for (const [b, a, way, side] of [[first, 0, 1, f.back], [second, f.L - 1, -1, f.fore]]) {
+        const one = f.cell(a + way, b), two = f.cell(a + 2 * way, b);
+        g.rel[one] = -4; stairs(g, one, side, 4); g.rel[two] = -deep; stairs(g, two, side, 5);
+        g.claim[f.cell(a, b)] = 2; g.claim[f.cell(a + 3 * way, b)] = 2; steps.add(one); steps.add(two); steps.add(f.cell(a + 3 * way, b));
+      }
+      const parts = [], seen = new Set();
+      for (const i of room.cells) {
+        if (low.has(i) || seen.has(i)) continue;
+        const cells = [i]; seen.add(i);
+        for (let q = 0; q < cells.length; q++) for (let s = 0; s < 4; s++) { const j = g.next(cells[q], s); if (j >= 0 && g.room[j] === room.id && !low.has(j) && !seen.has(j)) { seen.add(j); cells.push(j); } }
+        g.addZone(room, cells); parts.push(new Set(cells));
+      }
+      g.addZone(room, [...low]);
+      // Bridges until every block can be got to, and a few more.
+      const own = parts.map((_, k) => k), find = (k) => (own[k] === k ? k : own[k] = find(own[k])), partOf = (i) => parts.findIndex((q) => q.has(i)); let more = r.int(1, 3);
+      for (const i of r.shuffle([...low])) {
+        if (steps.has(i)) continue;
+        for (const s of [0, 2]) {
+          const p = g.next(i, s), q = g.next(i, s + 1); if (p < 0 || q < 0 || g.room[p] !== room.id || g.room[q] !== room.id || low.has(p) || low.has(q)) continue;
+          const x = find(partOf(p)), y = find(partOf(q)); if (x === y && more-- <= 0) break;
+          own[x] = y; g.addZone(room, [i], 1, 0); break;
+        }
+      }
+    },
+    bend() {},
+    dress(d) { const { r } = d; d.rails(.35); d.lampGrid("roof", 3, .7); d.scatter(["boxes", "barrel", "chair", "cone"], 5); d.sconces(2); },
+  },
+  duplex: {   // two whole floors in one room, with holes from one to the other
+    odds: 6, big: 1, dry: 1, w: [5, 7], h: [6, 9],
+    plan(g, room, r) {
+      const f = frame(room), lift = 10, open = new Set(), hand = r.chance(.5); room.tall = lift * U + r.range(2.7, 3.4); room.calm = 1; const { tall } = room; room.tallAt = () => tall;
+      // Two flights, at opposite corners and the other way about: up the one and down the other is a round trip.
+      const L = f.L - 1, W = f.W - 1;
+      for (const [a0, b, way, side] of [[1, hand ? 1 : W - 1, 1, f.fore], [L - 1, hand ? W - 1 : 1, -1, f.back]]) {
+        for (let k = 0; k < 2; k++) { const i = f.cell(a0 + k * way, b); g.rel[i] = k * 5; stairs(g, i, side, 5); open.add(i); }
+        g.claim[f.cell(a0 - way, b)] = 2; g.claim[f.cell(a0 + 2 * way, b)] = 2;
+      }
+      // And one or two holes to look, shoot and jump through.
+      for (let n = r.int(1, 2), t = 0; n && t < 12; t++) {
+        const w = r.int(1, 2), h = r.int(1, 2), a = r.int(1, f.L - 1 - w), b = r.int(1, f.W - 1 - h), cells = []; for (let q = 0; q < w; q++) for (let k = 0; k < h; k++) cells.push(f.cell(a + q, b + k));
+        if (cells.some((i) => [i, 0, 1, 2, 3].some((s, k) => open.has(k ? g.next(i, s) : i)))) continue;
+        for (const i of cells) open.add(i); n--;
+      }
+      const up = room.cells.filter((i) => !open.has(i)); g.addZone(room, room.cells); g.addZone(room, up, 1, lift); room.exits = up.filter((i) => ringOf(room, i) === 0);
+    },
+    bend() {},
+    dress(d) {
+      const { r, room, g } = d; d.rails(.8);
+      const cells = r.shuffle(room.cells.slice()); for (const i of cells) d.lamp("roof", i, g.deckNav[i] && r.chance(.5) ? { on: "deck" } : {});
+      d.scatter(["table", "chair", "boxes", "shelf"], 5); d.wallLine(r.pick(["shelf", "bench", "cabinet"]), 3); d.upstairs(["shelf", "cabinet", "chair", "plant", "boxes"], 6);
+    },
+  },
+  divide: {   // cut in two lengthwise by a wall with sills you can jump over. What cannot jump has to go round
+    odds: 7, big: 1, w: [4, 6], h: [7, 10],
+    plan(g, room, r) {
+      const f = frame(room), b = r.int(0, f.W - 2), tall = r.range(4.2, 5.2); room.tall = tall; room.tallAt = () => tall; room.calm = 1; room.line = b;
+      for (const i of room.cells) if (f.b(i) === b || f.b(i) === b + 1) g.claim[i] = 2;   // no stairs where the wall goes
+    },
+    bend() {},
+    dress(d) {
+      const { r, room, a } = d, f = frame(room), cuts = [], level = (q, b) => d.g.dir[f.cell(q, b)] < 0 && d.g.dir[f.cell(q, b + 1)] < 0; let end = r.chance(.5) ? 0 : f.L - 1, last = -9;
+      // Along a line that no stairs cross; where there is room for two, their doors are at opposite ends.
+      for (const b of [room.line, ...r.shuffle(Array.from({ length: f.W - 1 }, (_, k) => k))]) {
+        if (Math.abs(b - last) < 2 || cuts.length && f.W < 6 || last >= 0 && cuts.length > f.L) continue;
+        let ok = true; for (let q = 0; q < f.L; q++) ok &&= level(q, b); if (!ok) continue;
+        for (const to of [end, f.L - 1 - end]) {
+          const made = []; if (!a.walls(room, () => { for (let q = 0; q < f.L; q++) if (a.partition(f.cell(q, b), f.right, { door: q === to ? "wide" : null }) && q !== to) made.push(f.cell(q, b)); })) continue;
+          cuts.push(...made); last = b; end = f.L - 1 - to; break;
+        }
+      }
+      for (const i of cuts) { const y = a.floorAt(i); a.cut(i, f.right, .42, CELL - .42, y + .84, y + 3.1, "window"); }
+      d.lampGrid("roof", 3, .7); d.wallLine(r.pick(["shelf", "bench", "cabinet"]), 3); d.scatter(["boxes", "chair", "bin"], 3);
+    },
+  },
+  // ── Rooms that work by themselves (maze-live.js) ──────────────────────────────────────
+  sensor: {   // black, until something moves in it. You see where they are by the lights that come on
+    odds: 7, once: 1, w: [1, 2], h: [6, 10],
+    plan(g, room, r) { room.tall = r.pick([2.7, 3, 3.3]); room.calm = 1; },
+    bend() {},
+    dress(d) {
+      const { r, room, g, a } = d, f = frame(room), n = Math.ceil(f.L / 4), part = (i) => Math.floor(f.a(i) / n), use = g.lampUse;
+      if (!g.rooms.some((q) => q !== room && q.sections)) { room.sections = {}; for (const i of room.cells) room.sections[i] = part(i); }
+      a.walls(room, () => { for (const i of room.cells) if (f.a(i) < f.L - 1 && part(i) !== part(f.cell(f.a(i) + 1, f.b(i)))) a.partition(i, f.fore, { door: "wide" }); });
+      for (let k = 0; k * n < f.L; k++) {
+        const i = f.cell(Math.min(f.L - 1, k * n + (n >> 1)), f.W >> 1); if (use.roof >= MAX.roof) break;
+        use.roof++; a.lamp("roof", i, { ...d.shine(), flick: 0 });
+      }
+      d.wallLine(r.pick(["shelf", "lockers", "cabinet"]), 4); d.scatter(["boxes", "bin", "chair"], 3);
+    },
+  },
+  windshaft: {   // a fan in the floor that carries you to the gallery. The dead take the stairs
+    odds: 6, big: 1, dry: 1, w: [4, 6], h: [6, 8],
+    plan(g, room, r) {
+      const f = frame(room), lift = r.pick([11, 12, 15, 17]); room.tall = lift * U + 4.2; room.calm = 1; const { tall } = room; room.tallAt = () => tall;
+      const cells = room.cells.filter((i) => f.b(i) === 0), k = r.int(1, f.L - 2); g.addZone(room, cells, 1, lift); room.exits = cells;
+      for (const i of room.cells) if (f.b(i) < 3 && Math.abs(f.a(i) - k) < 2 && (f.b(i) === 1 || f.a(i) === k)) g.claim[i] = 2;   // no stairs across the machine's place
+    },
+    bend() {},
+    dress(d) {
+      const { r, room, g, a } = d, f = frame(room);
+      const i = d.machine(room.cells.filter((c) => f.b(c) === 1));
+      if (i >= 0) {
+        const x = a.x(i), z = a.z(i), y = a.floorAt(i), to = g.deck[f.cell(f.a(i), 0)] * U + .85;
+        d.raw("fanbed", x, y, z, 0, { cell: i }); d.raw("ribbons", x, y + .3, z, 0, { cell: i }); d.raw("blades", x, y, z, 0, { cell: i, live: { how: "fan", to, half: 1.3 } });
+      }
+      d.rails(.95); d.lampGrid("roof", 3, .7); d.wallLine(r.pick(["shelf", "bench", "lockers"]), 3); d.scatter(["barrel", "boxes", "cone"], 3); d.sconces(1);
+    },
+  },
+  travelator: {   // walkways that move, one of them the wrong way
+    odds: 6, big: 1, dry: 1, w: [3, 5], h: [8, 12],
+    plan(g, room, r) { const f = frame(room); room.tall = r.pick([3.3, 4.5, 5.4]); room.calm = 1; for (const i of room.cells) if (f.a(i) > 0 && f.a(i) < f.L - 1) g.claim[i] = 2; },
+    bend() {},
+    dress(d) {
+      const { r, room, a } = d, f = frame(room), rows = f.W === 3 ? [1] : f.W === 4 ? [1, 2] : [1, 3]; let way = r.chance(.5);
+      for (const b of rows) {
+        // The longest clear stretch of this row, with floor to step off at on either end.
+        let best = [], run = []; for (let q = 1; q < f.L - 1; q++) { const i = f.cell(q, b); if (d.clear(i)) { run.push(i); if (run.length > best.length) best = run; } else run = []; }
+        if (best.length > 6) best = best.slice(0, 6); if (best.length < 3) continue;
+        const side = way ? f.fore : f.back, cells = way ? best : best.slice().reverse(); if (!a.belt(room, cells, side)) continue; way = !way;
+        const len = cells.length * CELL, m = cells[0], q = cells[cells.length - 1], x = (a.x(m) + a.x(q)) / 2, z = (a.z(m) + a.z(q)) / 2, y = a.floorAt(m), yaw = f.turned ? 0 : Math.PI / 2, v = r.int(0, 3), hx = f.turned ? len / 2 : 1.5, hz = f.turned ? 1.5 : len / 2;
+        d.boxes.push([x - hx, y - .1, z - hz, x + hx, y + 2.2, z + hz]);
+        d.raw("walkway", x, y, z, yaw, { len, v, cell: m }); d.raw("treads", x, y, z, yaw, { len: len - .68, v, cell: m, live: { how: "belt", side, cells, speed: 4.2, half: len / 2 - .5 } });
+      }
+      d.lampGrid(r.pick(["roof", "area"]), 3, .8); d.wallLine(r.pick(["bench", "plant", "bin"]), 3); d.walls("notice", 2, { up: 1.6 }); d.walls("exit", 1, { up: 2.35 });
+    },
+  },
+  hoist: {   // a lifting table that goes up to a gallery and down again, whoever is on it
+    odds: 6, big: 1, dry: 1, w: [4, 6], h: [5, 8],
+    plan(g, room, r) {
+      const f = frame(room), lift = r.pick([10, 11, 12]); room.tall = lift * U + r.range(3.3, 4.5); room.calm = 1; const { tall } = room; room.tallAt = () => tall;
+      const cells = room.cells.filter((i) => f.b(i) === 0), k = r.int(1, f.L - 2); g.addZone(room, cells, 1, lift); room.exits = cells;
+      for (const i of room.cells) if (f.b(i) < 3 && Math.abs(f.a(i) - k) < 2 && (f.b(i) === 1 || f.a(i) === k)) g.claim[i] = 2;   // no stairs across the machine's place
+    },
+    bend() {},
+    dress(d) {
+      const { r, room, g, a } = d, f = frame(room), i = d.machine(room.cells.filter((c) => f.b(c) === 1));
+      if (i >= 0) {
+        const x = a.x(i), z = a.z(i), y = a.floorAt(i), rise = (g.deck[f.cell(f.a(i), 0)] - g.level[i]) * U, o = { len: 3.1, cell: i }, over = f.turned ? [0, -.16] : [-.16, 0];
+        // Close up against the gallery's edge.
+        d.raw("pitframe", x + over[0], y, z + over[1], 0, o); d.raw("hoist", x + over[0], y, z + over[1], 0, { ...o, high: rise, v: r.int(0, 3), live: { how: "rise", rise, at: r() * 60, times: [4.5, 3, 4.5, 3] } });
+      }
+      d.rails(.95); d.lampGrid("roof", 3, .7); d.wallLine("shelf", 3); d.scatter(["boxes", "barrel", "cone"], 5); d.sconces(1);
+    },
+  },
+  pistons: {   // blocks of floor that come up and go down again, each in its own time
+    odds: 6, big: 1, dry: 1, w: [5, 7], h: [5, 8],
+    plan(g, room, r) {
+      const f = frame(room), odd = r.int(0, 1), tall = r.range(5.4, 7); room.tall = tall; room.tallAt = () => tall; room.calm = 1; room.odd4 = odd;
+      for (const i of room.cells) if (ringOf(room, i) && (f.a(i) + f.b(i)) % 2 === odd) g.claim[i] = 2;   // no stairs across them
+    },
+    bend() {},
+    dress(d) {
+      const { r, room, a } = d, f = frame(room), odd = room.odd4, wave = r.chance(.5), v = r.int(0, 2), len = r.pick([2.3, 2.5]); let made = 0;
+      for (const i of r.shuffle(room.cells.slice())) {
+        if (made >= 9 || (f.a(i) + f.b(i)) % 2 !== odd || d.machine([i], .2) < 0) continue; made++;
+        const x = a.x(i), z = a.z(i), y = a.floorAt(i), rise = r.pick([1.5, 1.8, 2.1]);
+        d.raw("pitframe", x, y, z, 0, { len, cell: i }); d.raw("piston", x, y, z, 0, { len, high: rise, v, cell: i, live: { how: "rise", rise, at: wave ? f.a(i) * 1.1 : r() * 60, times: [3.8, 2.6, 4.2, 2.6] } });
+      }
+      d.lampGrid("roof", 3, .7, { drop: 1 }); d.sconces(2); d.wallLine(r.pick(["shelf", "bench", "lockers"]), 3);
+    },
+  },
+  airlock: {   // gates that open one after another, never two at once
+    odds: 7, once: 1, w: [2, 3], h: [6, 9],
+    plan(g, room, r) { const f = frame(room); room.tall = r.pick([3, 3.3, 4.5]); room.calm = 1; for (const i of room.cells) if (f.a(i) > 0 && f.a(i) < f.L - 1) g.claim[i] = 2; },
+    bend() {},
+    dress(d) {
+      const { r, room, a } = d, f = frame(room), n = f.L >= 8 ? r.int(2, 3) : 2, gates = [], wide = 1.68, u0 = CELL / 2 - wide / 2, at = r() * 60;
+      for (let k = 1; k <= n; k++) {
+        const q = Math.round(k * f.L / (n + 1)) - 1, b = r.int(0, f.W - 1), i = f.cell(q, b), lo = a.floorAt(i); let ok = 1;
+        const stood = a.walls(room, () => { for (let c = 0; c < f.W; c++) if (!a.partition(f.cell(q, c), f.fore, { door: c === b ? { kind: "gate", lo, hi: lo + 2.3, u0, u1: u0 + wide } : null })) ok = 0; });
+        if (stood && ok) gates.push(i);
+      }
+      gates.forEach((i, k) => {
+        const [dx, dz] = DIRS[f.fore], x = a.x(i) + dx * CELL / 2, z = a.z(i) + dz * CELL / 2, y = a.floorAt(i), v = r.int(0, 2), period = Math.max(2, gates.length) * 4.4;
+        for (const m of [-1, 1]) d.raw("gate", x, y, z, f.turned ? Math.PI / 2 : 0, { len: wide / 2, high: 2.28, v, cell: i, live: { how: "gate", m, wide, at: at + k * 4.4, period, open: 3.1 } });
+      });
+      d.line("roof", 2); d.wallLine(r.pick(["bench", "lockers", "cabinet"]), 3); d.walls("notice", 2, { up: 1.6 }); d.walls("exit", 1, { up: 2.35 });
+    },
+  },
   // ── Enormous rooms ────────────────────────────────────────────────────────────────────
   cathedral: {
     odds: 6, big: 1, vast: 1, w: [7, 10], h: [9, 13],
@@ -717,7 +936,7 @@ export function decorateRoom(g, room, r, a) {
   d.light();
 }
 /** Room kinds whose furniture is what they are about: it stays, whatever the realm would have instead. */
-const KEEP = new Set(["longstair", "descent", "stairwell", "nowhere", "doorfield", "giants", "chessroom", "toybox", "fairroom", "garage", "statues", "pendulum", "street", "playground", "party", "machines", "arcade", "ward", "bath", "kitchen", "bedroom", "nursery", "lifts", "meadow", "pond", "chapel", "doors", "screens"]);
+const KEEP = new Set(["longstair", "descent", "stairwell", "nowhere", "doorfield", "giants", "chessroom", "toybox", "fairroom", "garage", "statues", "pendulum", "street", "playground", "party", "machines", "arcade", "ward", "bath", "kitchen", "bedroom", "nursery", "lifts", "causeway", "travelator", "airlock", "meadow", "pond", "chapel", "doors", "screens", "queuestair", "ballpit", "slidepool", "gatelounge", "sunken"]);
 /** Uses that a realm's rule about size, colour and direction goes for. */
 const LOOSE = new Set(["seat", "table", "bed", "store", "small", "screen"]);
 
@@ -778,6 +997,38 @@ export class Dress {
     return out;
   }
   column(i, half) { this.a.column(i, half); }
+
+  // ── Machinery ──
+  /** Is this cell bare floor with bare floor of the same room on all four sides? */
+  clear(i) {
+    const { g, room } = this; if (!this.free(i) || g.deck[i] > -900 || g.claim[i] === 1) return false;
+    return [0, 1, 2, 3].every((s) => { const j = g.next(i, s); return j >= 0 && g.room[j] === room.id && !g.edge(i, s).wall && g.level[j] === g.level[i] && g.dir[j] < 0 && !g.pit[j]; });
+  }
+  /** One of these cells for something that moves, with nobody's way over it and nothing else in it; -1 if none will do. */
+  machine(list, room = 0) {
+    const { g, a, r } = this;
+    for (const i of r.shuffle(list.slice())) {
+      if (!this.clear(i) || !a.block(this.room, i)) continue;
+      const x = a.x(i), z = a.z(i), h = CELL / 2 - room, y = a.floorAt(i); this.boxes.push([x - h, y - .1, z - h, x + h, g.ceil[i], z + h]);
+      // Its gallery has no rail on that side.
+      (this.room.open ||= []).push(i); return i;
+    }
+    return -1;
+  }
+  /** Something flat on side s of a hole's cell, `u` metres along the wall there, at height y. */
+  inHole(i, s, kind, y, u, o = {}) {
+    const { g } = this, x0 = g.ox + (i % N) * CELL, z0 = g.oz + ((i / N) | 0) * CELL, off = HW + .004;
+    this.raw(kind, s === 0 ? x0 + CELL - off : s === 1 ? x0 + off : x0 + u, y, s === 2 ? z0 + CELL - off : s === 3 ? z0 + off : z0 + u, INWARD[s], { cell: i, ...o });
+  }
+  /** Things against the walls of an upper floor. */
+  upstairs(kinds, n) {
+    const { g, a, r } = this; let made = 0; if (this.mute) return;
+    for (const [i, s] of r.shuffle(this.sides())) {
+      if (made >= n) return; if (!g.deckNav[i]) continue;
+      const kind = this.own(r.pick(kinds)), v = this.build(kind, r.int(0, 11)), [x, z] = this.at(i, s, CELL * r.pick([.3, .5, .7]), backOf(kind, { v }) * this.size(kind, a.x(i), a.z(i)) + .024);
+      if (!FLAT.has(kind) && this.put(kind, i, x, z, INWARD[s], { v, up: g.deck[i] * U - a.floorAt(i) + .002 })) made++;
+    }
+  }
 
   // ── Lamps ──
   lamp(kind, i, o = {}) {
@@ -1026,7 +1277,7 @@ export class Dress {
       if (!g.deckNav[i]) continue;
       for (let s = 0; s < 4; s++) {
         const j = g.next(i, s), e = g.edge(i, s);
-        if (j < 0 || !e || e.wall || g.room[j] !== room.id || g.deckNav[j]) continue;
+        if (j < 0 || !e || e.wall || g.room[j] !== room.id || g.deckNav[j] || room.open?.includes(j)) continue;
         const top = (g.level[j] + g.rise[j]) * U; if (top > g.deck[i] * U - .5 || !r.chance(p)) continue;
         e.rail = true;
         const [dx, dz] = DIRS[s]; a.prop("rail", a.x(i) + dx * (CELL / 2 - .06), g.deck[i] * U, a.z(i) + dz * (CELL / 2 - .06), s < 2 ? Math.PI / 2 : 0, { len: CELL - (r.chance(.12) ? 1.4 : .02), cell: i });
@@ -1064,6 +1315,7 @@ export class Dress {
         else if (o.hang) this.hang(kind, this.any(), r.range(3, 4)); else if (o.loose || kind === "tv") this.scatter([kind], n);
         else this.walls(kind, Math.min(n, 1 + (room.cells.length >> 1)), { v: o.v, up: kind === "fdoor" ? 0 : null });
       }
+      if (R.mouths && room.cells.length > 5 && r.chance(.45)) holes(this, r.int(1, 2), R.mouths);
       return;
     }
     if (r.chance(.16)) this.walls("fdoor", 1, { up: r.pick([1.1, 1.9, .5]) });
@@ -1077,12 +1329,15 @@ export class Dress {
   }
 }
 
+/** Kinds of public places (maze-places.js). */
+Object.assign(ROOM_TYPES, ROOMS);
+
 /** Kinds whose origin is on the wall, with what they need behind them already in it. */
-const FLAT = new Set(["fdoor", "lift", "shutter", "clock", "exit", "notice", "picture", "skywin", "radiator", "rungs", "curtain", "gclock", "sink", "mwall"]);
+const FLAT = new Set(["fdoor", "lift", "shutter", "clock", "exit", "notice", "picture", "skywin", "radiator", "rungs", "curtain", "gclock", "sink", "mwall", "drawing"]);
 /** Furniture in one chunk, at most: what is drawn costs, however good the idea. */
 const MOST = 430;
 /** Where things that hang are hung, when nobody says otherwise. */
-const HANGS = { clock: 2.1, exit: 2.35, notice: 1.6, picture: 1.7, skywin: 1.8, mwall: 1.7, fdoor: 0 };
+const HANGS = { clock: 2.1, exit: 2.35, notice: 1.6, picture: 1.7, skywin: 1.8, mwall: 1.7, drawing: 1.35, fdoor: 0 };
 /** Kinds that look wrong at an odd angle to the walls. */
 const NEAT = new Set(["shelf", "lockers", "vending", "fridge", "cabinet", "table", "bed", "desk", "sofa", "piano", "tub", "booth", "bench", "pew", "tv", "tvs", "arcade", "cake", "mtable", "mstore", "mmachine", "mscreen"]);
 const KINDS = new Set(PROP_KINDS);

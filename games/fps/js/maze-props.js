@@ -9,7 +9,9 @@
  *   mv:    [kind, x, y, z, amount, speed]: moves by itself about that point: 1 swings forward and back, 2 turns about the
  *          upright, 3 bobs, 4 turns like a wheel, 5 swings sideways (drawing only; its box, if it has one, stays)
  */
-import { hsl } from "./maze-realms.js?v=20261224-brickshade-v1";
+import { hsl } from "./maze-realms.js?v=20261224-concrete-v1";
+import { THINGS } from "./maze-things.js?v=20261224-concrete-v1";
+export { mouthsOf } from "./maze-things.js?v=20261224-concrete-v1";
 
 const cache = new Map();
 
@@ -310,6 +312,64 @@ const PROPS = {
     box(0, .2, .17, .5, .4, .3, c); box(0, .95, .17, .38, 1.1, .24, c); box(0, 1.76, .17, .5, .52, .3, c); box(0, 2.06, .17, .56, .08, .34, c);
     quad(0, 1.76, .323, .38, .38, "clock" + (v % 3)); box(0, .95, .292, .22, .9, .008, 0x0e0c0a, G); cyl(0, .72, .3, .12, .012, .12, 0x8f7434, { rx: Math.PI / 2, ghost: true }); box(0, 1.02, .3, .012, .5, .006, 0x8f7434, G);
   },
+  // ── Machinery (maze-live.js moves the first of each kind; the frames beside them stand still) ──
+  /** One leaf of a barred gate, its foot at the origin: `len` wide, `high` high. */
+  gate(box, cyl, ball, quad, v, len, high) {
+    const c = [0x3b4144, 0x4a4238, 0x2f3638][v % 3], n = Math.max(3, Math.round(len / .14));
+    for (const a of [-1, 1]) box(a * (len / 2 - .025), high / 2, 0, .05, high, .05, c);
+    for (const y of [.03, high * .48, high - .03]) box(0, y, 0, len - .1, .06, .044, c);
+    for (let k = 1; k < n; k++) cyl(-len / 2 + k / n * len, high / 2, 0, .024, high - .1, .024, c);
+    box(0, high * .48, 0, .2, .16, .07, 0x24282a, G);
+  },
+  /** A block that comes up out of the floor. Its top is at the origin; `len` across, `high` as far as it rises. */
+  piston(box, cyl, ball, quad, v, len, high) {
+    const c = [0x5a6062, 0x6a6558, 0x55504a][v % 3], w = len - .07, n = Math.max(1, Math.round(high / .62));
+    box(0, -high / 2 - .1, 0, w, high + .1, w, c); box(0, -.07, 0, len, .14, len, 0x3c4245);
+    // Joints all the way up, and the edge that says mind your feet.
+    for (let k = 1; k <= n; k++) for (const [x, z, a, b] of [[0, w / 2, w, .024], [0, -w / 2, w, .024], [w / 2, 0, .024, w], [-w / 2, 0, .024, w]]) box(x, -k / (n + .5) * high - .06, z, a, .05, b, 0x2c3134, G);
+    for (let k = 0; k < 7; k++) { const u = (k - 3) / 7 * len; for (const a of [-1, 1]) { box(u, -.07, a * (len / 2 + .003), len / 14, .1, .006, 0xa8842c, G); box(a * (len / 2 + .003), -.07, u, .006, .1, len / 14, 0xa8842c, G); } }
+    for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) cyl(a * len * .36, .002, b * len * .36, .05, .008, .05, 0x24282a, G);
+  },
+  /** A lifting table: a plate on a folded skirt. The same measures as the piston's. */
+  hoist(box, cyl, ball, quad, v, len, high) {
+    const w = len - .3, n = Math.round(high / .24), c = v % 2 ? 0x4b5254 : 0x5a5a4c;
+    box(0, -.09, 0, len, .18, len, c); box(0, -high / 2 - .14, 0, w, high, w, 0x1f2224);
+    for (let k = 0; k < n; k++) box(0, -.3 - k * .24, 0, w + .1, .1, w + .1, k % 2 ? 0x2a2e30 : 0x25282a, G);
+    for (let k = 0; k < 9; k++) { const u = (k - 4) / 9 * len; for (const a of [-1, 1]) { box(u, -.09, a * (len / 2 + .003), len / 18, .13, .006, 0xb08a2a, G); box(a * (len / 2 + .003), -.09, u, .006, .13, len / 18, 0xb08a2a, G); } }
+    for (let k = 0; k < 11; k++) box(0, .003, (k - 5) / 11 * (len - .2), len - .3, .008, .05, 0x353b3d, G);
+  },
+  /** The steel edge of the hole they come out of. */
+  pitframe(box, cyl, ball, quad, v, len) {
+    for (const a of [-1, 1]) { box(a * (len / 2 + .08), .007, 0, .12, .014, len + .28, 0x34393b, G); box(0, .007, a * (len / 2 + .08), len + .04, .014, .12, 0x34393b, G); }
+  },
+  /** A moving walkway, along x: what stands still of it. */
+  walkway(box, cyl, ball, quad, v, len) {
+    const run = len - .5;
+    box(0, .012, 0, len, .024, 2.44, 0x17191a);
+    for (const a of [-1, 1]) {
+      box(a * (len / 2 - .27), .034, 0, .54, .02, 2.42, 0x7c8080); for (let k = 0; k < 12; k++) box(a * (len / 2 - .55), .036, (k - 5.5) * .2, .1, .02, .05, 0x7c8080, G);
+      box(0, .1, a * 1.3, len, .2, .2, 0x4a5053); box(0, .52, a * 1.3, run, .66, .035, 0x6d7a7c);
+      for (let k = 0; k <= Math.round(run / 2.2); k++) box(-run / 2 + k * run / Math.round(run / 2.2), .52, a * 1.3, .05, .68, .06, 0x3c4244, G);
+      cyl(0, .9, a * 1.3, .11, run, .11, 0x141516, { rz: Math.PI / 2 }); for (const b of [-1, 1]) ball(b * run / 2, .9, a * 1.3, .11, .11, .11, 0x141516, G);
+    }
+  },
+  /** Its treads. */
+  treads(box, cyl, ball, quad, v, len) { for (let k = 0, n = Math.round(len / .4), p = len / n; k < n; k++) { box(-len / 2 + (k + .5) * p, .03, 0, p - .025, .012, 2.36, 0x363b3d, G); box(-len / 2 + (k + .5) * p + .17, .032, 0, .02, .012, 2.36, 0x8f7a2c, G); } },
+  /** A fan lying in the floor under a grating one step high. */
+  fanbed(box) {
+    const w = 2.7;
+    box(0, .15, 0, w, .3, w, 0, { hide: true });
+    for (const a of [-1, 1]) { box(a * (w / 2 - .06), .145, 0, .12, .29, w, 0x4a5053, G); box(0, .145, a * (w / 2 - .06), w - .24, .29, .12, 0x4a5053, G); }
+    box(0, .012, 0, w - .24, .024, w - .24, 0x0d0e0f, G);
+    for (let k = 0; k < 15; k++) box((k - 7) * .166, .28, 0, .028, .036, w - .24, 0x5d6467, G);
+    for (const z of [-.8, 0, .8]) box(0, .252, z, w - .24, .018, .05, 0x4a5053, G);
+  },
+  blades(box, cyl) {
+    cyl(0, .13, 0, .42, .13, .42, 0x2b3032, G);
+    for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2; box(Math.cos(a) * .7, .13, Math.sin(a) * .7, .94, .014, .36, 0x747b7d, { ry: -a, rx: .3, ghost: true }); }
+  },
+  /** Strips of cloth tied to the grating: how you can see the air. */
+  ribbons(box) { for (let k = 0; k < 10; k++) { const a = k / 10 * Math.PI * 2 + .2, h = 1 + (k * 7 % 5) * .16; box(Math.cos(a) * 1.12, h / 2, Math.sin(a) * 1.12, .045, h, .004, [0x9a3a30, 0xb8b09a, 0x9a3a30, 0x8a7a3a][k % 4], { ry: a, rx: (k % 3 - 1) * .1, ghost: true, mv: [k % 2 ? 1 : 5, 0, 0, 0, .05 + k * .006, 7 + k * .9] }); } },
   /** Rungs up a wall, back at z = 0. */
   rungs(box, cyl, ball, quad, v, len, high) {
     const n = Math.floor(high / .3);
@@ -625,6 +685,8 @@ function under(box, cyl, leg, w, d, h, c, r) {
   else if (leg === 4) { box(0, h / 2, 0, w * .78, h, d * .72, c); }
   else { for (const a of [-1, 1]) { box(a * (w / 2 - t), .02, 0, t, .04, d, c); box(a * (w / 2 - t), h - .02, 0, t, .04, d, c); box(a * (w / 2 - t), h / 2, a * d * .3, t, h, t, c); } }
 }
+
+Object.assign(PROPS, THINGS);
 
 /** The raised panels and the knob of a door leaf, on its front (`k` = 1) or back (-1). */
 function panels(box, cyl, c, z, k) {

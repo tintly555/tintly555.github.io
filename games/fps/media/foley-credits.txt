@@ -6,3 +6,7 @@ foley.mp3 is cut from these recordings on opengameart.org, all released under CC
 - 40 CC0 water / splash / slime SFX, by rubberduck            /content/40-cc0-water-splash-slime-sfx
 - Water Splash and sand footsteps, by Peludo                  /content/water-splash-and-sand-footsteps
 - 100 CC0 SFX, by rubberduck                                  /content/100-cc0-sfx
+- 8 wet squish, slurp impacts, by Independent.nu (qubodup)     /content/8-wet-squish-slurp-impacts
+- 25 CC0 mud sfx, by rubberduck                               /content/25-cc0-mud-sfx
+- 50 RPG sound effects, by Kenney (www.kenney.nl)            /content/50-rpg-sound-effects
+- 100 CC0 SFX #2, by rubberduck                               /content/100-cc0-sfx-2

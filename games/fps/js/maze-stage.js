@@ -3,14 +3,15 @@
  * are nearest into a fixed set of lights, answers bullets, and moves the zombies over floors, stairs and ledges.
  * What the maze is: maze-world.js. How it is drawn: maze-build.js.
  */
-import { createMazeWorld } from "./maze-world.js?v=20261224-brickshade-v1";
-import { createMazeBuilder, mazeFlicker, mazeGeometry } from "./maze-build.js?v=20261224-brickshade-v1";
-import { SKIN } from "./maze-skins.js?v=20261224-brickshade-v1";
-import { createMazeLightOcclusion, mazeLightData } from "./maze-light-occlusion.js?v=20261224-brickshade-v1";
+import { createMazeWorld } from "./maze-world.js?v=20261224-concrete-v1";
+import { createMazeBuilder, mazeFlicker, mazeGeometry } from "./maze-build.js?v=20261224-concrete-v1";
+import { SKIN } from "./maze-skins.js?v=20261224-concrete-v1";
+import { createMazeLightOcclusion, mazeLightData } from "./maze-light-occlusion.js?v=20261224-concrete-v1";
 
-import { createMazeBalloons } from "./maze-balloons.js?v=20261224-brickshade-v1";
-import { WILDS } from "./maze-wilds.js?v=20261224-brickshade-v1";
-import { createMazeShifts } from "./maze-shift.js?v=20261224-brickshade-v1";
+import { createMazeBalloons } from "./maze-balloons.js?v=20261224-concrete-v1";
+import { createMazeLive } from "./maze-live.js?v=20261224-concrete-v1";
+import { WILDS } from "./maze-wilds.js?v=20261224-concrete-v1";
+import { createMazeShifts } from "./maze-shift.js?v=20261224-concrete-v1";
 
 const BUILD_REACH = 58;     // metres: chunks nearer than this are built (the fog is solid at 62)
 const DROP_REACH = 84;      // and dropped again past this
@@ -35,6 +36,8 @@ export function createMazeStage(THREE, host) {
   const builder = createMazeBuilder(THREE, world, { wallMeters: host.wallMeters, anisotropy: host.anisotropy, power: occlusion.uniforms.uMazePower });
   const { CHUNK } = world;
   const balloons = createMazeBalloons(THREE, { scene, world, patch: (m) => occlusion.patchTree(m), burst: host.burst, sound: host.pop });
+  const live = createMazeLive(THREE, { scene, world, piece: (p) => builder.piece(p), mesh: (g) => meshOf("things", g), power: occlusion.setPower, codeAt: occlusion.codeAt, sound: (kind, x, y, z, volume) => host.machine?.(kind, x, y, z, volume) });
+  world.setMovers(live);
   const chunks = new Map(), jobs = new Map();
   let on = false, patchAt = 0, warm = null;
 
@@ -48,7 +51,9 @@ export function createMazeStage(THREE, host) {
     mesh.raycast = (raycaster, hits) => {
       const { origin: o, direction: d } = raycaster.ray, h = world.raycast(o.x, o.y, o.z, d.x, d.y, d.z, raycaster.near, Math.min(raycaster.far, 400));
       if (!h) return;
-      hits.push({ distance: h.t, point: new THREE.Vector3(o.x + d.x * h.t, o.y + d.y * h.t, o.z + d.z * h.t), object: mesh, face: { a: 0, b: 0, c: 0, materialIndex: 0, normal: face.set(h.nx, h.ny, h.nz).clone() } });
+      // A moving part is hit as itself, so that the mark goes with it; the normal is then in its own turn.
+      const normal = face.set(h.nx, h.ny, h.nz).clone(); if (h.mesh) normal.applyQuaternion(h.mesh.quaternion.clone().invert());
+      hits.push({ distance: h.t, point: new THREE.Vector3(o.x + d.x * h.t, o.y + d.y * h.t, o.z + d.z * h.t), object: h.mesh || mesh, face: { a: 0, b: 0, c: 0, materialIndex: 0, normal } });
     };
     return mesh;
   }
@@ -70,10 +75,10 @@ export function createMazeStage(THREE, host) {
 
   // What a floor sounds like underfoot, by its pattern (maze-skins.js); the rest is concrete.
   const UNDERFOOT = new Map(Object.entries({
-    tile: "tile", checker: "tile", hex: "tile", grid: "tile", marble: "tile", candy: "tile", dots: "tile",
-    stripe: "carpet", damask: "carpet", carpet: "carpet", seventies: "carpet", pad: "carpet", foam: "carpet", organ: "carpet", cloud: "carpet",
-    planks: "wood", panel: "wood", books: "wood", drawers: "wood", brick: "stone", plates: "metal",
-    grass: "grass", hedge: "grass", sand: "sand", snow: "snow", ice: "ice",
+    tile: "tile", checker: "tile", hex: "tile", grid: "tile", vinyl: "tile", terrazzo: "tile", mosaic: "tile", shards: "tile", bands: "tile", marble: "tile", candy: "tile", dots: "tile",
+    damask: "carpet", carpet: "carpet", seventies: "carpet", pad: "carpet", foam: "carpet", organ: "flesh", cloud: "carpet", confetti: "carpet", mats: "carpet", balls: "carpet",
+    planks: "wood", panel: "wood", court: "wood", goggles: "wood", books: "wood", drawers: "wood", brick: "stone", plates: "metal", lattice: "metal",
+    grass: "grass", hedge: "grass", flowers: "grass", diamond: "grass", sand: "sand", snow: "tile", ice: "ice", pixel: "grass",   // `snow` is a screen without a signal
   }).map(([name, sound]) => [SKIN[name], sound]));
 
   // ── Chunks ───────────────────────────────────────────────────────────────────────────
@@ -108,7 +113,7 @@ export function createMazeStage(THREE, host) {
       yield;
       mesh.frustumCulled = true;
     }
-    balloons.add(c);
+    balloons.add(c); live.add(c);
     lampsDirty = true; sightAge++;
     world.flowChanged();
   }
@@ -133,7 +138,7 @@ export function createMazeStage(THREE, host) {
       for (const p of ch.pools) if (!pools.includes(p)) { const i = host.waterBodies.indexOf(p); if (i >= 0) host.waterBodies.splice(i, 1); }
       for (const p of pools) if (!ch.pools.includes(p)) host.waterBodies.push(p);
       ch.pools = pools;
-      balloons.swap(c, ids);
+      balloons.swap(c, ids); live.swap(c, ids);
       host.roomChanged?.((x, z) => { const a = Math.floor((x - c.ox) / world.CELL), b = Math.floor((z - c.oz) / world.CELL); return a >= 0 && b >= 0 && a < world.N && b < world.N && ids.includes(c.room[b * world.N + a]); });
       lampsDirty = true; sightAge++; world.flowChanged();
     },
@@ -163,7 +168,7 @@ export function createMazeStage(THREE, host) {
   function startWorker() {
     if (worker !== null || typeof Worker === "undefined") return;
     try {
-      worker = new Worker(new URL("./maze-worker.js?v=20261224-brickshade-v1", import.meta.url), { type: "module" });
+      worker = new Worker(new URL("./maze-worker.js?v=20261224-concrete-v1", import.meta.url), { type: "module" });
       worker.onerror = (e) => { console.warn("[maze] no builder thread, building in the game's own:", e.message); worker.terminate(); worker = false; asked.clear(); shifts.cancel(); };
       worker.onmessage = ({ data }) => {
         if (!on || data.run !== run) return;
@@ -193,7 +198,7 @@ export function createMazeStage(THREE, host) {
     for (const m of ch.meshes) { scene.remove(m); m.geometry.dispose(); }
     if (ch.wall) host.onWall?.(ch.wall, false);
     for (const p of ch.pools) { const i = host.waterBodies.indexOf(p); if (i >= 0) host.waterBodies.splice(i, 1); }
-    balloons.drop(ch.cx, ch.cz);
+    balloons.drop(ch.cx, ch.cz); live.drop(ch.cx, ch.cz);
     chunks.delete(key);
     lampsDirty = true; sightAge++;
   }
@@ -361,7 +366,7 @@ export function createMazeStage(THREE, host) {
   // minute from the same quiet state, with its spans drawn from a generator seeded by that minute. The wall clock is
   // what the game already shares between players (the moving parts of the PvP maps use it too).
   const MINUTE = 60000;
-  const circuits = Array.from({ length: 254 }, (_, k) => ({ code: k + 2, kind: k + 2 < 129 ? 1 : 2, minute: NaN, seed: NaN, rnd: null, stutter: false, on: true, until: 0, next: Infinity }));
+  const circuits = Array.from({ length: world.SENSORS - 2 }, (_, k) => ({ code: k + 2, kind: k + 2 < 129 ? 1 : 2, minute: NaN, seed: NaN, rnd: null, stutter: false, on: true, until: 0, next: Infinity }));
   function mix(...xs) { let h = 0x811c9dc5; for (const x of xs) { h = Math.imul(h ^ (x | 0), 0x01000193); h ^= h >>> 15; } return h >>> 0 || 1; }
   function generator(s) { return () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296; }; }
   const mean = (q, stutter) => (q.kind === 1 ? (stutter ? 1.3 : 9) : (stutter ? 5.5 : 4.5));
@@ -526,7 +531,7 @@ export function createMazeStage(THREE, host) {
       const x = ax + (bx - ax) * k / n, z = az + (bz - az) * k / n, f = world.supportAt(x, z, y);
       if (Math.abs(f - y) > CLIMB) return false;
       y = f;
-      if (k < n && gap(x, z, y, .3) < 0) return false;
+      if (k < n && (gap(x, z, y, .3) < 0 || live.detour(x, z, bx - ax, bz - az))) return false;
     }
     return Math.abs(y - by) < 1.1;
   }
@@ -544,12 +549,26 @@ export function createMazeStage(THREE, host) {
     const key = Math.floor(x / CHUNK) + "," + Math.floor(z / CHUNK) + "," + room.id + "," + (room.turns || 0); if (been.has(key)) return;
     been.add(key); host.visited?.(room.marks);
   }
+  // ── What moves in the rooms (maze-live.js) ───────────────────────────────────────────
+  const about = [], self = { x: 0, y: 0, z: 0 }; let herdOf = [];
+  /** Everybody who may stand in a gate or set off a lamp. */
+  function bodies() {
+    about.length = 0; about.push(self);
+    for (const e of herdOf) if (e.alive && e.group.visible) { const p = e.group.position, b = e._stands ||= { x: 0, y: 0, z: 0 }; b.x = p.x; b.y = e.baseY || 0; b.z = p.z; about.push(b); }
+    for (const o of host.others?.() || NOBODY) about.push(o);
+    return about;
+  }
+  /** Before the player moves, feet at (x, y, z): the machinery goes on to where it is now. Returns how far it takes the player along, { dx, dy, dz }, or null. */
+  function ride(x, y, z, grounded) { self.x = x; self.y = y; self.z = z; live.update(Date.now(), self, bodies()); return live.carry(x, y, z, grounded); }
   const NOBODY = [];
   const crowd = [], me = { x: 0, y: 0, z: 0, vx: 0, vz: 0, h: 1.65, r: .34 };
   /** Each frame: the balloons and everybody who may walk into them, and rooms behind the player's back. */
   function play(dt, x, y, z, tall, enemies, camera) {
     if (dt <= 0) return;
     note(x, z);
+    herdOf = enemies; self.x = x; self.y = y; self.z = z;
+    const now = Date.now(); live.update(now, self, bodies()); live.sense(now, about);
+    if (host.leads?.() !== false) live.herd(dt, enemies, walk);
     if (worker && camera) shifts.watch(performance.now(), { x, z }, camera, enemies, host.others?.() || NOBODY, host.leads?.() !== false);
     const far = Math.hypot(x - me.x, z - me.z) > 3;
     me.vx = far ? 0 : (x - me.x) / dt; me.vz = far ? 0 : (z - me.z) / dt; me.x = x; me.y = y; me.z = z; me.h = tall;
@@ -579,9 +598,10 @@ export function createMazeStage(THREE, host) {
   }
 
   return {
-    world, builder, occlusion, chunks, balloons, shifts, light, stream, wanted, tunnel, themeRows, hearTheme, gap, walk, settle, direct, roomy, spot, lost, play,
+    world, builder, occlusion, chunks, balloons, live, shifts, light, ride, stream, wanted, tunnel, themeRows, hearTheme, gap, walk, settle, direct, roomy, spot, lost, play,
+    useEcho(echo) { builder.useEcho(echo); },
     /** The kind of floor at (x, z), for footsteps. */
-    footstepAt(x, z) { return UNDERFOOT.get(world.roomAt(x, z)?.look?.floor?.[0]) || "concrete"; },
+    footstepAt(x, z) { return UNDERFOOT.get(world.lookAt(x, z)?.floor?.[0]) || "concrete"; },
     /** The printed sheet's filtering follows the graphics level. */
     setAnisotropy(a) { const sheet = builder.prints?.texture; if (sheet) { sheet.anisotropy = a; sheet.needsUpdate = true; } },
     get lights() { return { points, spots }; },
@@ -621,7 +641,7 @@ export function createMazeStage(THREE, host) {
       for (const l of [...points, ...spots]) { scene.remove(l); if (l.target) scene.remove(l.target); l.dispose(); }
       points.length = spots.length = 0; lampX = Infinity; lampsDirty = true;
       if (warm) { scene.remove(warm); for (const m of warm.children) m.geometry.dispose(); warm = null; }
-      balloons.clear();
+      balloons.clear(); live.clear();
       // The haze as the game had it (it may be black from a dark room), unless the game has already set its own.
       if (fogSet && scene.fog?.isFogExp2 && scene.background?.isColor && scene.fog.color.equals(fogNow)) { scene.fog.color.copy(fogRest); scene.fog.density = thickRest; scene.background.copy(backRest); }
       fogSet = false;

@@ -5,9 +5,9 @@
  * Every message says which rooms have changed in the nine chunks it is about, so both threads have the same maze.
  */
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.182.0/build/three.module.js";
-import { createMazeWorld } from "./maze-world.js?v=20261224-brickshade-v1";
-import { createMazeBuilder } from "./maze-build.js?v=20261224-brickshade-v1";
-import { mazeLightData } from "./maze-light-occlusion.js?v=20261224-brickshade-v1";
+import { createMazeWorld } from "./maze-world.js?v=20261224-concrete-v1";
+import { createMazeBuilder } from "./maze-build.js?v=20261224-concrete-v1";
+import { mazeLightData } from "./maze-light-occlusion.js?v=20261224-concrete-v1";
 
 let world = null, builder = null, run = 0;
 const told = new Map();   // the changes this thread knows of, by chunk

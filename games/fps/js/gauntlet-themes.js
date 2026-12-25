@@ -11,6 +11,7 @@ import { ridgeline } from "./landscape.js?v=20261221-huge-v5";
 import { mergeGeometries } from "https://cdn.jsdelivr.net/npm/three@0.182.0/examples/jsm/utils/BufferGeometryUtils.js";
 import { batchBox } from "./world-detail.js?v=20261223-maze-perf-v1";
 import { createSurfaces, rngFor, fbm } from "./gauntlet-surfaces.js?v=20261221-yard-v2";
+import { waterSurface, waterMaterial, WATER_TILE, WATER_DRIFT } from "./gauntlet-art.js?v=20261223-water-v1";
 
 const TAU = Math.PI * 2;
 const glowCache = new Map();
@@ -285,6 +286,18 @@ export function createGauntletThemes(THREE) {
   // Everything stands on the ground (ctx.groundY) or hangs from something; nothing floats. The
   // course itself is held up by the supports built in buildSupports().
   const place = (obj, ctx) => { ctx.add(obj); return obj; };
+  /** Open sea under the course: the Gauntlet's water (gauntlet-art.js), drifting, reflecting what is above it. */
+  function oceanPlane(ctx, y, size = 2400) {
+    const grown = Math.max(size, ctx.wx * 2 + ctx.length + 1400), sheet = waterSurface(THREE), repeat = grown / WATER_TILE;
+    const map = sheet.map.clone(), normalMap = sheet.normalMap.clone();
+    for (const t of [map, normalMap]) { t.repeat.set(repeat, repeat); t.needsUpdate = true; }
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(grown, grown), waterMaterial(THREE, map, normalMap));
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(ctx.cx, y, ctx.mid);
+    mesh.raycast = () => {};
+    ctx.tick(dt => { map.offset.x += dt * WATER_DRIFT[0] * .5; normalMap.offset.x = map.offset.x; map.offset.y += dt * WATER_DRIFT[1] * .5; normalMap.offset.y = map.offset.y; });
+    return place(mesh, ctx);
+  }
   const rz = ctx => ctx.z1 - 90 + ctx.rnd() * (ctx.z0 - ctx.z1 + 160);
   const sideOf = ctx => (ctx.rnd() < .5 ? -1 : 1);
   function groundPlane(ctx, y, set, size = 1800, repeat = 60, color = 0xffffff, rough = 1) {
@@ -545,7 +558,7 @@ export function createGauntletThemes(THREE) {
 
   function switchyard(ctx) {
     const g = ctx.groundY;
-    groundPlane(ctx, g, surfaces.concrete("yard", { base: [64, 66, 68], wet: .85, stain: .6, crack: 8 }), 1800, 80, 0xffffff, .4);
+    oceanPlane(ctx, g);
     const tracks = new Batch(4), cars = new Batch(4), pylons = new Batch(5), gantries = new Batch(4), trans = new Batch(4), fence = new Batch(2);
     const tracksX = [-70, -62, 62, 70, 110].map(v => ctx.cx + v + Math.sign(v) * ctx.wx * .6);
     for (const tx of tracksX) {

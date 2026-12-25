@@ -7,9 +7,10 @@
  * blocks (a house, a hedge, a tower): floor raised out of reach. Whatever stands in the way goes in through `d.landmark`,
  * which takes it back if it would cut a place off.
  */
-import { Dress } from "./maze-rooms.js?v=20261224-brickshade-v1";
-import { addDrum, addScreen, makeLand } from "./maze-forms.js?v=20261224-brickshade-v1";
-import { LOOKS } from "./maze-skins.js?v=20261224-brickshade-v1";
+import { Dress } from "./maze-rooms.js?v=20261224-concrete-v1";
+import { addDrum, addScreen, makeLand } from "./maze-forms.js?v=20261224-concrete-v1";
+import { LOOKS } from "./maze-skins.js?v=20261224-concrete-v1";
+import { PLACES, planPlace, dressPlace, holes } from "./maze-places.js?v=20261224-concrete-v1";
 
 const N = 15, CELL = 52 / N, U = .3;
 
@@ -31,6 +32,8 @@ export const WILDS = {
   fair: { size: [[2, 1], [2, 2]], look: "night", min: 7, haze: 0x10131f },
   ruins: { size: [[2, 1], [2, 2]], look: "heaven", min: 12, haze: 0xb4d4e0 },
   snow: { size: [[2, 1], [2, 2]], look: "frost", min: 5, haze: 0xb5cdd6 },
+  // `odds`: how much likelier than the rest.
+  ...PLACES,
 };
 
 /** A fixed random number for a cell of a region. */
@@ -41,6 +44,7 @@ const rect = (x, y, w, h) => { const out = []; for (let b = 0; b < h; b++) for (
 
 /** Heights, solid blocks and ground. */
 export function planWild(g, room, r, T) {
+  if (PLACES[T.R.kind]) return planPlace(g, room, r, T);
   const land = (k, amp, o = {}) => makeLand(g, room, k, amp, T.r, { force: 1, rect: T.rect, ...o });
   const S = T.R.seed;
   /** Blocks that belong to this chunk alone: clear of its border and of the region's rim. */
@@ -129,6 +133,7 @@ function lanesOf(T) {
 
 /** Things to stand in it, and its lamps. */
 export function dressWild(g, room, r, T, a) {
+  if (PLACES[T.R.kind]) return dressPlace(new Dress(g, room, r, a), T);
   const d = new Dress(g, room, r, a), S = T.R.seed, kind = T.R.kind, X = (i) => a.x(i), Z = (i) => a.z(i);
   /** A thing the region has only one or two of: is it in this chunk? */
   const chosen = (k) => { const cx = Math.floor(dice(S, k, 1, 50) * T.R.w), cz = Math.floor(dice(S, k, 2, 50) * T.R.h); return g.cx - T.R.x === cx && g.cz - T.R.z === cz; };
@@ -254,6 +259,7 @@ export function dressWild(g, room, r, T, a) {
       break;
     }
   }
+  if (["pools", "canyon", "stadium", "board", "stacks"].includes(kind)) holes(d, 3, [0, 2], { wide: 1.2 });
   if (room.tall > 9 && r.chance(.5)) d.walls("fdoor", 2, { up: r.range(2, 6) });
   d.walls("exit", 1, { up: 2.4 });
 }

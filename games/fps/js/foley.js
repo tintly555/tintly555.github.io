@@ -1,11 +1,13 @@
 /**
- * Footsteps and water: recordings, all of them CC0 (media/foley-credits.txt). `tools/build-foley.mjs` cuts them into
- * one file, media/foley.mp3, with several takes of every floor and water sound.
+ * Footsteps, water and the maze's machinery: recordings, all of them CC0 (media/foley-credits.txt). `tools/build-foley.mjs` cuts them into
+ * one file, media/foley.mp3, with several takes of every sound.
  */
-import { TAKES } from "./foley-takes.js?v=20261223-recorded-v1";
+import { TAKES } from "./foley-takes.js?v=20261224-concrete-v1";
 
 const WATER = new Set(["water", "wade", "waterEntry", "waterPlunge", "waterExit", "waterHit", "waterPlop"]);
 export const isWaterSound = (kind) => WATER.has(kind);
+const MACHINES = new Set(["gateMove", "gateShut", "machineRun", "machineStop", "fanRun", "beltRun", "lampOn"]);
+export const isMachineSound = (kind) => MACHINES.has(kind);
 
 /** `take(kind)`: a take of a floor or a water sound, `{ buffer, offset, duration }`, never the same one twice running. */
 export function createFoley(context) {
@@ -15,11 +17,11 @@ export function createFoley(context) {
   function load() {
     if (buffer || loading || (failedAt && Date.now() - failedAt < 10000)) return;
     loading = true;
-    fetch(new URL("../media/foley.mp3?v=20261223-recorded-v1", import.meta.url))
+    fetch(new URL("../media/foley.mp3?v=20261224-concrete-v1", import.meta.url))
       .then((response) => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.arrayBuffer(); })
       .then((bytes) => context.decodeAudioData(bytes))
       .then((decoded) => { buffer = decoded; })
-      .catch((error) => { failedAt = Date.now(); console.warn("footstep and water sounds failed to load", error); })
+      .catch((error) => { failedAt = Date.now(); console.warn("recorded sounds failed to load", error); })
       .finally(() => { loading = false; });
   }
   load();

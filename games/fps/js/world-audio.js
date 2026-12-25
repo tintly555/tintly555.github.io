@@ -1,9 +1,9 @@
 /** Shared Web Audio scene for footsteps, water, creature voices, and distant gunfire. */
-import { createFoley, isWaterSound } from "./foley.js?v=20261223-recorded-v1";
+import { createFoley, isMachineSound, isWaterSound } from "./foley.js?v=20261224-concrete-v1";
 
 export function createWorldAudio(context, destination, isObstructed) {
   const samples = new Map();
-  const foley = createFoley(context);   // footsteps and water are recordings
+  const foley = createFoley(context);   // footsteps, water and machinery are recordings
   const footsteps = new WeakMap();
   const listener = context.listener;
   let room = 0;
@@ -15,7 +15,7 @@ export function createWorldAudio(context, destination, isObstructed) {
     Step: "boot", step: "boot", bootStep: "boot", metalStep: "metal", steelStep: "metal",
     concreteStep: "concrete", stoneStep: "stone", gravelStep: "gravel", woodStep: "wood",
     grassStep: "grass", sandStep: "sand", waterStep: "water", wadeStep: "wade", iceStep: "ice", slickStep: "ice",
-    tileStep: "tile", carpetStep: "carpet", snowStep: "snow",
+    tileStep: "tile", carpetStep: "carpet", snowStep: "snow", fleshStep: "flesh", paperStep: "paper",
   };
 
   function stepProfile(kind) {
@@ -137,7 +137,7 @@ export function createWorldAudio(context, destination, isObstructed) {
       : kind === "zombieVoice" || kind === "waterPlunge" ? 30 : 21;
     if (!Number.isFinite(distance) || (!local && distance >= range)) return;
     const blocked = !local && distance > 1.5 && isObstructed(ear, position);
-    const profile = stepProfile(kind), isStep = !!profile, isFoley = isStep || isWaterSound(kind);
+    const profile = stepProfile(kind), isStep = !!profile, isFoley = isStep || isWaterSound(kind) || isMachineSound(kind);
     const take = isFoley ? foley.take(profile ? profile.surface : kind) : null;
     if (isFoley && !take) return;   // not loaded yet
     if (!isFoley && !samples.has(kind)) samples.set(kind, makeSample(kind));

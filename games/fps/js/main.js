@@ -13,7 +13,7 @@
     import { createTrainingWallMaterial, createTrainingDust } from "./training-realism.js?v=20261112-train-v2";
     import { createArenaRealism } from "./arena-realism.js?v=20261223-arena-patina-pines-v3";
     import { fixCoplanar, coplanarSwitch } from "./coplanar-fix.js?v=20261221-coplanar-v7";
-    import { createMazeStage } from "./maze-stage.js?v=20261224-brickshade-v1";
+    import { createMazeStage } from "./maze-stage.js?v=20261224-concrete-v1";
     import { createMazeJournal, SHARED_LORE } from "./maze-journal.js?v=20261223-stairs-v1";
     import { createBossCreature, BOSS_RADIUS, CLAW_STRIKE_S, QUAKE_SLAM_S, LOB_RELEASE_S, DURATIONS as BOSS_DURATIONS } from "./boss-creature.js?v=11";
     import { buildOperatorShell, OPERATOR, operatorSleeveMaterial } from "./operator-model.js?v=field-rig";
@@ -23,8 +23,8 @@
     import { createViewArmKit, poseViewArm } from "./operator-view-arms.js?v=20261220-arms-v2";
     import { extendGauntletCourses, GAUNTLET_CHAPTERS, GAUNTLET_CHAPTER_SIZE } from "./gauntlet-courses.js?v=authored-200-routes-v17-simplify";
     import { createGauntletRuntime } from "./gauntlet-runtime.js?v=20261223-water-v1";
-    import { createWorldAudio } from "./world-audio.js?v=20261223-recorded-v1";
-    import { createGauntletThemes } from "./gauntlet-themes.js?v=20261223-maze-perf-v1";
+    import { createWorldAudio } from "./world-audio.js?v=20261224-concrete-v1";
+    import { createGauntletThemes } from "./gauntlet-themes.js?v=20261224-concrete-v1";
     import { createGauntletMusic } from "./gauntlet-music.js?v=1";
     import { waterAt, waterJumpSpeed, wetObject, waterShot, wakeAt } from "./water-contact.js?v=20261223-water-v1";
     import { createPostFx, applyDisplayTone, POST_TIERS } from "./post-fx.js?v=20261223-water-v1";
@@ -3692,8 +3692,13 @@
       updatePlayerContactShadow();
       updateActorShadow();
       // Water reflections: the echo of last frame's image (or a mirrored camera as fallback); POTATO keeps the sky.
-      const mirrors = !!pvpWaterMirrors.length && !pvpWaterMirrors[0].plain;   // the maze's pools reflect nothing
-      if (!mirrors) postFx?.setEcho(false);
+      const mirrors = !!pvpWaterMirrors.length && !pvpWaterMirrors[0].plain;   // the maze's pools have no mirror of their own
+      if (!mirrors) {
+        // They read the same echo, while there is one within reach.
+        const echo = mazeOn() && pvpWaterMirrors.length && getQualityId() !== "potato" && gameSettings.waterEcho !== false && postFx && postFxWanted() ? postFx.echo : null;
+        postFx?.setEcho(!!echo);
+        if (mazeOn()) mazeStage.useEcho(echo);
+      }
       if (mirrors) {
         const mirrorOn = getQualityId() !== "potato";
         const now = Date.now() / 1000;
@@ -5378,6 +5383,8 @@
           playNoiseSweep({ dur: .085, from: 5200, to: 900, gain: .5 * near, q: .5 });
           playSubThump({ from: 420, to: 120, dur: .06, gain: .35 * near });
         },
+        // Gates, lifting tables, walkways and the lamps that see you (maze-live.js).
+        machine(kind, x, y, z, volume) { if (worldAudioReady()) worldAudio.play(kind, { x, y, z }, { volume }); },
         splash(x, y, z, power) {
           if (power < .3) return;
           spawnBurstFx(x, y + .04, z, { color: 0x9fb0b4, count: Math.min(7, 2 + Math.round(power * 4)), speed: 1.1 + power * 1.3, size: .16 + power * .1, life: .42, up: 1.5, opacity: .34 });
@@ -8030,7 +8037,7 @@
 
     const ZOMBIE_POPULATION_MULTIPLIER = 2;
     /** Zombie Arena's roster; `arenaPace` controls how many are active at once. */
-    const ZOMBIE_COUNT = 32;
+    const ZOMBIE_COUNT = 48;
     // Hell boss co-op syncs the complete enemy roster several times a second.
     // Keep the lifetime summon roster bounded even when a large hit crosses
     // multiple health thresholds at once.
@@ -8211,7 +8218,7 @@
       yaw: 0,
       pitch: 0,
       radius: 0.34,
-      speed: 12.1333333, // walking pace: 13 * 7/6 (PLAYER_SPEED_FACTOR) at 80%, precalculated
+      speed: 11.65, // walking pace: 4% slower than the previous 12.1333 base speed
       health: 100,
       maxHealth: 100,
       regenTimer: 0,
@@ -10321,6 +10328,12 @@
       const p = player.position, r = mazeStage.world.ladderAt(p.x, p.y - 1.65, p.z);
       if (!r || Math.sin(player.yaw) * r.nx + Math.cos(player.yaw) * r.nz < .35) return undefined;
       return !player.onGround || keys.w || keys.space ? MAZE_LADDER : undefined;
+    }
+    /** What the maze does to a body where it stands: rungs, a moving walkway, the air over a fan. */
+    function mazeGround() {
+      const p = player.position, t = mazeRungs() || mazeStage.live.terrain(p.x, p.y - 1.65, p.z) || undefined;
+      if (t?.climb) state.airUntil = performance.now() + 140;
+      return t;
     }
     function playerWater() {
       const {x,y,z} = player.position;
@@ -19510,8 +19523,9 @@
     function resetArenaPace() { Object.assign(arenaPace, { heat: 0.18, played: 0, spellLeft: 65, quiet: false, nextAt: 0 }); }
     function arenaAllowance() {
       const { heat, quiet } = arenaPace, squad = MULTIPLAYER ? [...remotePlayers.values()].filter((rp) => rp.group.visible && !rp.isDown).length : 0;
-      const top = 8 + 12 * Math.min(1, heat) + 4 * Math.max(0, Math.min(1, (heat - 1) / 3)) + squad * 2;
-      return Math.min(ZOMBIE_COUNT, Math.round(quiet ? Math.min(5, top * .4) + squad * .5 : top));
+      const top = 16 + 16 * Math.min(1, heat) + 8 * Math.max(0, Math.min(1, (heat - 1) / 3)) + squad * 3;
+      const quietTop = Math.max(10, Math.min(16, top * .5)) + squad * 2;
+      return Math.min(ZOMBIE_COUNT, Math.round(quiet ? quietTop : top));
     }
     /** How many of a kind may be up at once by now. */
     function arenaKindLimit(type) {
@@ -19536,7 +19550,7 @@
       let up = 0, same = 0;
       for (const e of state.enemies) if (e.alive) { up++; if (e.type === enemy.type) same++; }
       if (up >= arenaAllowance() || same >= arenaKindLimit(enemy.type)) return false;
-      p.nextAt = now + 450 + Math.random() * 600;
+      p.nextAt = now + 250 + Math.random() * 350;
       return true;
     }
     /** Gunner (ranged): seconds of clear line-of-sight to target before firing is allowed. Resets when LOS breaks. */
@@ -19659,7 +19673,7 @@
         // They are all here from the start (so nothing is made mid-game), but lie low until it is their turn.
         zombie.alive = false;
         zombie.group.visible = false;
-        zombie.respawnTimer = 0.5 + Math.random() * 2.5;
+        zombie.respawnTimer = 0.2 + Math.random() * 1.4;
         drawEnemyHp(zombie);
         state.enemies.push(zombie);
       }
@@ -21912,6 +21926,9 @@
       // the same from there, so it is done before the camera is placed and nothing shows.
       const hop = mazeOn()?.tunnel(player.position.x, player.position.y - 1.65, player.position.z);
       if (hop) { const by = new THREE.Vector3(hop.dx, hop.dy, hop.dz); player.position.add(by); camera.position.add(by); }
+      // A block or a lifting table in a maze room takes along whoever stands on it (maze-live.js).
+      const ride = mazeOn()?.ride(player.position.x, player.position.y - 1.65, player.position.z, player.onGround);
+      if (ride) { player.position.x += ride.dx; player.position.y += ride.dy; player.position.z += ride.dz; }
 
       // ── Time-based dash (C key) ───────────────────────────────────────
       // While a dash is active, override the normal movement + gravity with
@@ -21953,7 +21970,7 @@
       const water = playerWater();
       const wetDepth = water ? Math.max(0, water.level() - player.position.y + 1.65) : 0;
       const immersion = Math.min(1, wetDepth / 1.1);
-      const terrain = gauntletRuntime ? gauntletRuntime.modifiers(player) : pvpWorld ? pvpWorld.modifiers() : mazeOn() ? mazeRungs() : undefined;
+      const terrain = gauntletRuntime ? gauntletRuntime.modifiers(player) : pvpWorld ? pvpWorld.modifiers() : mazeOn() ? mazeGround() : undefined;
 
       const forward = new THREE.Vector3(0, 0, -1)
         .applyAxisAngle(new THREE.Vector3(0, 1, 0), player.yaw);
@@ -22245,7 +22262,9 @@
       // through it instead of popping.
       if (state.camBaseY === undefined || !player.onGround || Math.abs(player.position.y - state.camBaseY) > 0.7) state.camBaseY = player.position.y;
       else state.camBaseY = dampScalar(state.camBaseY, player.position.y, dt, 20);
-      camera.position.y = state.camBaseY;
+      // Keep the view slightly below the capsule's top so jumps under low ceilings do not
+      // push the camera into the overhead surface. The physics eye reference stays unchanged.
+      camera.position.y = state.camBaseY - 0.08;
       camera.position.y += state.smoothHeadBob - state.landDipVis;
       // Crouch is a camera offset, NOT a change to player.position — the physics body keeps
       // its 1.65 eye reference, so ground snapping, fall damage and every wall test that
