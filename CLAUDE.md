@@ -110,7 +110,7 @@ Use a new date-and-tag suffix (e.g. `20261111-hpbar-v1`) and keep the pairs cons
 
 ### i18n
 
-`tr(key, fallback)` looks up the string for the current language. Missing keys return the English fallback, so **pass real English text as the second argument.** Add new strings to the `en` block in `js/translation.js` first; the other 16 locales fall back to English until translated.
+`tr(key, fallback)` looks up the string for the current language. Missing keys return the English fallback, so **pass real English text as the second argument.** Add new strings to the `en` block in `js/translation.js` first. Every visible string must go through `tr()` and have a text in all 18 languages (`en`, `zh`, `zh-Hant`, `es`, `hi`, `ar`, `fr`, `pt`, `ru`, `ja`, `de`, `ko`, `it`, `nl`, `pl`, `tr`, `vi`, `id`). The `COVERAGE_I18N` and `INTERFACE_I18N` blocks at the end of `js/translation.js` hold the translations added in the coverage pass; a key that the dictionary already has keeps its text.
 
 ### Menu-wall 3D scene (Experimental)
 

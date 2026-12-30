@@ -221,7 +221,6 @@ const IDEAS = {
   wayout: [5, 1, (d, r) => { for (const up of [.4, 1.2, 2.3]) d.walls("exit", 3, { up, v: r.int(0, 3) }); }],
   onthewall: [6, 1, (d, r) => d.sideways([d.kit("seat"), d.kit("table"), d.kit("store")], 9)],
   notices: [6, 1, (d, r) => { const v = r.int(0, 7); for (const up of [1.1, 1.6, 2.1]) d.walls("notice", 6, { up, v }); }],
-  rungs: [6, 1, (d) => d.wallLine("rungs", 5)],
   twins: [7, 1, (d, r) => { const kind = d.kit("big"), v = r.int(0, 11), i = r.pick(d.room.cells), j = (2 * d.room.y + d.room.h - 1 - row(i)) * N + 2 * d.room.x + d.room.w - 1 - col(i); d.landmark(kind, { v, high: 5 }, i, 0); if (j !== i) d.landmark(kind, { v, high: 5 }, j, Math.PI); }],
   balloonsup: [7, 1, (d, r) => d.scatter(["balloon"], r.int(5, 12))],
   barricade: [8, 1, (d, r) => arrange(d, r, "file", "store", { turn: "along", most: 12 })],

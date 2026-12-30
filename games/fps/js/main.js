@@ -13,7 +13,7 @@
     import { createTrainingWallMaterial, createTrainingDust } from "./training-realism.js?v=20261112-train-v2";
     import { createArenaRealism } from "./arena-realism.js?v=20261223-arena-patina-pines-v3";
     import { fixCoplanar, coplanarSwitch } from "./coplanar-fix.js?v=20261221-coplanar-v7";
-    import { createMazeStage } from "./maze-stage.js?v=20261224-concrete-v1";
+    import { createMazeStage } from "./maze-stage.js?v=20261226-ladders-v1";
     import { createMazeJournal, SHARED_LORE } from "./maze-journal.js?v=20261223-stairs-v1";
     import { createBossCreature, BOSS_RADIUS, CLAW_STRIKE_S, QUAKE_SLAM_S, LOB_RELEASE_S, DURATIONS as BOSS_DURATIONS } from "./boss-creature.js?v=11";
     import { buildOperatorShell, OPERATOR, operatorSleeveMaterial } from "./operator-model.js?v=field-rig";
@@ -59,7 +59,7 @@
     // import + catch is kept so a missing/renamed i18n file still lets the menu boot with a minimal stub.
     let GAME_I18N, LANG_META, translateGame;
     try {
-      const _i18n = await import("./translation.js?v=20261223-maze-perf-v1");
+      const _i18n = await import("./translation.js?v=20261229-ui-v1");
       GAME_I18N     = _i18n.GAME_I18N;
       LANG_META     = _i18n.LANGUAGE_OPTIONS;
       translateGame = _i18n.translate;
@@ -367,16 +367,18 @@
 
     /** Scales fog far plane (and matching near) — lower = darkness closes in sooner. */
     const RENDER_DISTANCE_LEVELS = [
-      { label: "SHORT", scale: 0.62 },
-      { label: "MEDIUM", scale: 0.8 },
-      { label: "NORMAL", scale: 1 },
-      { label: "LONG", scale: 1.22 },
-      { label: "VERY FAR", scale: 1.48 },
+      { label: "SHORT", key: "distShort", scale: 0.62 },
+      { label: "MEDIUM", key: "distMedium", scale: 0.8 },
+      { label: "NORMAL", key: "distNormal", scale: 1 },
+      { label: "LONG", key: "distLong", scale: 1.22 },
+      { label: "VERY FAR", key: "distVeryFar", scale: 1.48 },
     ];
 
     // ── Rebindable keyboard and mouse actions ─────────────────────────
     // Keyboard bindings use KeyboardEvent.code; mouse bindings are independent
     // alternatives so the original keyboard and mouse controls both keep working.
+    /** The name of a binding in the current language (its key is "bind" + the action id, capitalised). */
+    const bindLabel = (id, fallback) => tr("bind" + id.charAt(0).toUpperCase() + id.slice(1), fallback);
     const REBINDABLE_ACTIONS = [
       { id: "moveForward", label: "Move forward",         def: "KeyW",      mouseDef: null },
       { id: "moveBack",    label: "Move backward",        def: "KeyS",      mouseDef: null },
@@ -6315,12 +6317,8 @@
     }
 
     /**
-     * PVP map-sync via the SHARE code (not the relay mode). The relay only knows the 4 predefined
-     * modes and keys rooms as `mode:CODE`, so we must NOT invent new modes (that breaks room
-     * create/join). Instead the room still uses the plain "crossfire" mode, and we tag the *display*
-     * code a player shares with the chosen map variant. A friend who types that code joins the same
-     * server room (plain code) AND learns which map to build — so both sides always match.
-     * Cinderworks uses -C, Halcyon Ring uses -G. Bare codes remain valid.
+     * PVP map-sync keeps the plain "crossfire" relay mode and carries the chosen map separately.
+     * The display code also tags the variant, so friends can choose the correct map before joining.
      */
     /** Which map a shared room code names (the relay only knows the one "crossfire" mode). */
     const PVP_SHARE_TAGS = { crossfire: "C", crossfire_grid: "G", pvp_ruins: "R", pvp_town: "T", pvp_bright: "B", gauntlet_party: "P" };
@@ -14943,14 +14941,14 @@
           return false;
         }
         if (!isValidUrl(v)) {
-          urlErr.textContent = "Invalid URL — must start with http:// or https://";
+          urlErr.textContent = tr("urlInvalid", "Invalid URL — must start with http:// or https://");
           urlErr.style.color = "#ff6e6e";
           urlErr.style.display = "block";
           urlIn.classList.add("invalid");
           return false;
         }
         if (isInsecureRemoteServerUrl(v)) {
-          urlErr.textContent = "This HTTP server is blocked from the HTTPS game page. Use its HTTPS/WSS URL, or open the game from a local HTTP origin; the secure default relay will be used meanwhile.";
+          urlErr.textContent = tr("urlBlocked", "This HTTP server is blocked from the HTTPS game page. Use its HTTPS/WSS URL, or open the game from a local HTTP origin; the secure default relay will be used meanwhile.");
           urlErr.style.color = "#ffc06b";
           urlErr.style.display = "block";
           urlIn.classList.remove("invalid");
@@ -14976,7 +14974,7 @@
         urlSpan.textContent = url;
         const meta = document.createElement("span");
         meta.className = "server-local-meta";
-        meta.textContent = "SELECTED";
+        meta.textContent = tr("serverSelected", "SELECTED");
         li.appendChild(urlSpan);
         li.appendChild(meta);
         li.addEventListener("click", () => {
@@ -22796,7 +22794,7 @@
         const row = document.createElement("div");
         row.style.cssText = "display:grid;grid-template-columns:minmax(105px,1fr) minmax(82px,auto) minmax(82px,auto);align-items:center;gap:6px;";
         const name = document.createElement("span");
-        name.textContent = a.label;
+        name.textContent = bindLabel(a.id, a.label);
         name.style.cssText = "font-size:12px;opacity:0.9;min-width:0;";
         const makeButton = (kind, label) => {
           const btn = document.createElement("button");
@@ -22804,9 +22802,9 @@
           btn.className = "settings-action-btn";
           btn.style.cssText = "min-width:0;width:100%;padding:6px 5px;text-align:center;font-size:11px;white-space:nowrap;";
           const capturing = _keyBindingCapture?.action === a.id && _keyBindingCapture?.kind === kind;
-          btn.textContent = capturing ? "PRESS…" : `${kind === "key" ? "KEY" : "MOUSE"} · ${label}`;
+          btn.textContent = capturing ? tr("bindPress", "PRESS…") : `${kind === "key" ? tr("bindKeyTag", "KEY") : tr("bindMouseTag", "MOUSE")} · ${label}`;
           if (capturing) btn.style.opacity = "0.7";
-          btn.title = kind === "key" ? `Bind a key for ${a.label}` : `Bind a mouse button for ${a.label}`;
+          btn.title = (kind === "key" ? tr("bindKeyFor", "Bind a key for {action}") : tr("bindMouseFor", "Bind a mouse button for {action}")).replace("{action}", bindLabel(a.id, a.label));
           btn.addEventListener("click", () => {
             const sameTarget = _keyBindingCapture?.action === a.id && _keyBindingCapture?.kind === kind;
             _keyBindingCapture = sameTarget ? null : { action: a.id, kind };
@@ -22932,7 +22930,7 @@
         0,
         RENDER_DISTANCE_LEVELS.length - 1
       );
-      renderDistanceLabel.textContent = RENDER_DISTANCE_LEVELS[rdi].label;
+      renderDistanceLabel.textContent = tr(RENDER_DISTANCE_LEVELS[rdi].key, RENDER_DISTANCE_LEVELS[rdi].label);
       languageValue.textContent = LANGUAGE_LABELS[gameSettings.language] || "ENGLISH";
       const skipClickVal = document.getElementById("skipClickToPlayValue");
       if (skipClickVal) skipClickVal.textContent = gameSettings.skipClickToPlay ? "ON" : "OFF";
@@ -26858,7 +26856,7 @@
       hudLifeStartMs = performance.now();
       gameBootOverlay.style.display = "flex";
       gameBootOverlay.setAttribute("aria-busy", "true");
-      gameBootLabel.textContent = "Building world…";
+      gameBootLabel.textContent = tr("bootBuilding", "Building world…");
       weaponRoot.visible = false;
       needleRoot.visible = false;
       state.speedNeedle.phase = 'idle'; state.speedNeedle.timer = 0; state.speedNeedle.charges = 1;
@@ -26922,7 +26920,7 @@
       sanitizeLoadoutSelection();
       setWeapon(0);
 
-      gameBootLabel.textContent = "Loading player model…";
+      gameBootLabel.textContent = tr("bootPlayer", "Loading player model…");
       await loadOperatorAsset({
         model: assetUrlList("models/operator-shared/male-soldier.glb?v=2"),
         idle: assetUrlList("models/operator-shared/idle.glb?v=2"),
@@ -26932,12 +26930,12 @@
       fitRealViewArms();
       if (isTrainingMap(CURRENT_MAP) || isArenaLikeMap(CURRENT_MAP) || isBossArenaMap(CURRENT_MAP) || isGauntletMap(CURRENT_MAP)) {
         try {
-          gameBootLabel.textContent = "Loading enemy models…";
+          gameBootLabel.textContent = tr("bootEnemies", "Loading enemy models…");
           await preloadRealZombieAssets();
         } catch (_) {
           // The standalone procedural rebuild remains available for offline/CDN failures.
         }
-        gameBootLabel.textContent = "Building world…";
+        gameBootLabel.textContent = tr("bootBuilding", "Building world…");
       }
 
       clearMap();
@@ -27043,7 +27041,7 @@
       }
 
       try {
-        gameBootLabel.textContent = "Loading assets…";
+        gameBootLabel.textContent = tr("bootAssets", "Loading assets…");
         await preloadCriticalGameAssets();
       } catch (err) {
         console.warn("[boot] asset preload", err);
@@ -27813,10 +27811,10 @@
     btnPvpMapBack.addEventListener("click", () => showMenuPanel("menuStart"));
 
     function roomRequestPayload(name) {
-      // The relay knows two PVP maps; the others are named by the share code like the rest.
+      // Keep the selected PVP map in the relay metadata as well as the share-code suffix.
       return {
         mode: _pendingServerMode,
-        map: pendingLobbyMode === "crossfire" && !(PENDING_PVP_MAP === "crossfire" || PENDING_PVP_MAP === "crossfire_grid") ? "crossfire" : lobbyMapFromPending(),
+        map: lobbyMapFromPending(),
         bosses: BOSS_FIGHT_COUNT, hell: BOSS_HELL_MODE, name,
       };
     }
@@ -27831,8 +27829,7 @@
         showLobbyErr(tr("lobbyPickModeFirst", "Choose CO-OP or a PVP map first."));
         return;
       }
-      // The relay only knows predefined modes; the chosen map travels in the share code we hand
-      // back, so a friend who joins by that code lands on the same map.
+      // Keep the chosen map on the relay request and share code so room matching stays map-specific.
       _pendingServerMode = relayModeFor(pendingLobbyMode);
       const gauntletQuickplay = pendingLobbyMode === "gauntlet-party" && eventName === "quickplay";
       socket.emit(eventName, roomRequestPayload(name), (res) => {
@@ -27893,7 +27890,7 @@
       const RETRY_DELAYS_MS = [600, 1200, 2000];
       let attempt = 0;
       const tryJoin = () => {
-        socket.emit("joinByCode", { code, mode: _pendingServerMode, name }, (res) => {
+        socket.emit("joinByCode", { code, mode: _pendingServerMode, map: lobbyMapFromPending(), name }, (res) => {
           if (res == null) {
             if (nameError) nameError.textContent = tr("mpNoServerAck", "No response from server.");
             btnNameOk.disabled = false;

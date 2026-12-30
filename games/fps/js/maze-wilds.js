@@ -7,7 +7,7 @@
  * blocks (a house, a hedge, a tower): floor raised out of reach. Whatever stands in the way goes in through `d.landmark`,
  * which takes it back if it would cut a place off.
  */
-import { Dress } from "./maze-rooms.js?v=20261224-concrete-v1";
+import { Dress } from "./maze-rooms.js?v=20261226-ladders-v1";
 import { addDrum, addScreen, makeLand } from "./maze-forms.js?v=20261224-concrete-v1";
 import { LOOKS } from "./maze-skins.js?v=20261224-concrete-v1";
 import { PLACES, planPlace, dressPlace, holes } from "./maze-places.js?v=20261224-concrete-v1";

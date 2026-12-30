@@ -12,7 +12,7 @@
 import { PROP_KINDS, propParts } from "./maze-props.js?v=20261224-concrete-v1";
 import { PLANTS, addScreen, makeCorners, makeLand, makeRoof, makeWalls, plant } from "./maze-forms.js?v=20261224-concrete-v1";
 import { MADE, USE, USES } from "./maze-realms.js?v=20261224-concrete-v1";
-import { bendMade, dressMade, planMade } from "./maze-compose.js?v=20261224-concrete-v1";
+import { bendMade, dressMade, planMade } from "./maze-compose.js?v=20261226-ladders-v1";
 import { ROOMS, holes } from "./maze-places.js?v=20261224-concrete-v1";
 export { propParts };
 
@@ -909,7 +909,7 @@ export const ROOM_TYPES = {
       if (r.chance(.6)) d.sconces(1); else d.lamp(r.pick(["roof", "area"]), r.pick(d.room.cells), { flick: r.chance(.3) });
       const pick = r.int(0, 7);
       if (pick < 2) d.scatter([r.pick(["boxes", "chair", "barrel", "cone", "bin", "plant"])], 2);
-      else if (pick === 2) d.wallLine(r.pick(["fdoor", "radiator", "bench", "rungs", "shutter"]), 2);
+      else if (pick === 2) d.wallLine(r.pick(["fdoor", "radiator", "bench", "shutter"]), 2);
       else if (pick === 3) d.walls("picture", 3, { up: 1.7, v: r.int(0, 3) });
       else if (pick === 4) d.pipes();
     },
@@ -952,7 +952,7 @@ export class Dress {
   // ── The realm's own things ──
   /** What stands here where a room kind asks for `kind`. */
   own(kind) {
-    const { R } = this; if (!R || this.keep || R.has.has(kind)) return kind;
+    const { R } = this; if (kind === "rungs" || !R || this.keep || R.has.has(kind)) return kind;
     const known = this.swap.get(kind); if (known) return known;
     const use = USE[kind]; let list = use && R.kit[use], k = kind;
     if (use === "wall") list = HANGS[kind] ? list?.filter((q) => HANGS[q]) : null;   // what stands on the floor against a wall stays
@@ -961,7 +961,12 @@ export class Dress {
   }
   /** One of the realm's kinds for a use; in an odd room, one kind out of all there are. */
   kit(use) {
-    const { R, r } = this; if (R) return R.one && LOOSE.has(use) ? R.kit[["seat", "small", "store"][R.seed % 3]][0] : r.pick(R.kit[use]);
+    const { R, r } = this;
+    if (R) {
+      const realmKit = R.kit[use] || USES[use], list = use === "wall" ? realmKit.filter((kind) => kind !== "rungs") : realmKit;
+      const fallback = use === "wall" ? USES.wall.filter((kind) => kind !== "rungs") : USES[use];
+      return R.one && LOOSE.has(use) ? R.kit[["seat", "small", "store"][R.seed % 3]][0] : r.pick(list.length ? list : fallback);
+    }
     let k = this.swap.get("*" + use); if (!k) this.swap.set("*" + use, k = r.pick(USES[use].filter((q) => this.depth >= 4 || !MADE.has(q)))); return k;
   }
   /** How large the realm has its furniture. */
@@ -1125,7 +1130,7 @@ export class Dress {
     const { room, a } = this, scale = o.scale ?? this.size(kind, x, z), top = this.g.deck[i] > -900 ? this.g.deck[i] * U - .28 : room.roof ? a.roof(i, x, z) : this.g.ceil[i];
     // On sloping ground it stands on the lowest point under it.
     const floor = room.land ? Math.min(a.ground(i, x, z), ...[[.35, 0], [-.35, 0], [0, .35], [0, -.35]].map(([p, q]) => a.ground(i, x + p, z + q))) : a.floorAt(i);
-    const flip = this.flip && !o.up, p = { v: this.r.int(0, 11), ...o, kind, x, y: flip ? top : floor + (o.up || 0), z, yaw, cell: i, ...(flip ? { flip: 1 } : {}) };
+    const flip = this.flip && !o.up && kind !== "rungs", p = { v: this.r.int(0, 11), ...o, kind, x, y: flip ? top : floor + (o.up || 0), z, yaw, cell: i, ...(flip ? { flip: 1 } : {}) };
     p.v = this.build(kind, p.v); if (scale !== 1) p.scale = scale; if (this.R?.tint && LOOSE.has(USE[kind])) p.tint = this.R.tint;
     if (kind === "trunk") p.high = Math.floor((top - floor - .05) * 10) / 10;
     if (kind === "rungs" && !p.high) p.high = Math.floor((top - floor - .3) * 10) / 10;   // up to the ceiling, and no further
