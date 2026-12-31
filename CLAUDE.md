@@ -46,6 +46,8 @@ npx terser games/fps/js/main.js --compress --mangle --module --output games/fps/
 |---|---|
 | `js/main.js` | Game, renderer, UI wiring, audio graph, weapons, enemies, maps, achievements. |
 | `js/translation.js` | i18n. 17 locales (`en`, `zh`, `es`, `hi`, `ar`, `fr`, `pt`, `ru`, `ja`, `de`, `ko`, `it`, `nl`, `pl`, `tr`, `vi`, `id`). Loaded by a dynamic `import()` in `main.js`. |
+| `js/touch-mode.js` | Classic script in `<head>`: decides whether this is a phone or tablet (`html.touch`) and stands in for the pointer lock there. See "Phones and tablets". |
+| `js/mobile-controls.js` | Touch controls (`createMobileControls`): walking ring, look drag, buttons, and the icons the controls sheet uses (`touchIcon`). |
 | `js/game-cursor.js` | Decides when the game cursor is shown (see "Cursor"). |
 | `js/world-audio.js` | `createWorldAudio()`: footsteps, water, zombie voices, distant gunfire, room reverb. |
 | `js/foley.js` | `createFoley()`: every footstep, water and maze-machinery sound, from recordings (`media/foley.mp3`, table in `js/foley-takes.js`). |
@@ -93,8 +95,8 @@ npx terser games/fps/js/main.js --compress --mangle --module --output games/fps/
 
 Every `?v=` string must change when its file changes, or browsers keep the old code:
 
-- `index.html`: `<script type="module" src="js/main.js?v=…">` and `js/game-cursor.js?v=…` and `interface.css?v=…`.
-- `js/main.js`: `import … from "./gauntlet-*.js?v=…"` (`gauntlet-runtime.js` imports `gauntlet-obstacles.js` and `gauntlet-art.js` with their own `?v=`), `./boss-navigation.js?v=…`, `./mission-console.js?v=…`, `./pvp-maps.js?v=…` (which imports the five `pvp-map-*.js` with their own `?v=`), `./pvp-world.js?v=…`, `./post-fx.js?v=…`, `./world-audio.js?v=…` (which imports `foley.js` with its own), `./water-contact.js?v=…`, `./maze-stage.js?v=…` (the `maze-*.js` files import each other and start `maze-worker.js` with their own `?v=`: bump them all together, or two copies of one module load; `maze-build.js` also imports `gauntlet-art.js`, with the same `?v=` as `gauntlet-runtime.js` uses), and the dynamic `import("./translation.js?v=…")`.
+- `index.html`: `<script type="module" src="js/main.js?v=…">` and `js/game-cursor.js?v=…` and `interface.css?v=…`, `hud.css?v=…`, `mobile.css?v=…` and `js/touch-mode.js?v=…`.
+- `js/main.js`: `import … from "./gauntlet-*.js?v=…"` (`gauntlet-runtime.js` imports `gauntlet-obstacles.js` and `gauntlet-art.js` with their own `?v=`), `./boss-navigation.js?v=…`, `./mission-console.js?v=…`, `./pvp-maps.js?v=…` (which imports the five `pvp-map-*.js` with their own `?v=`), `./pvp-world.js?v=…`, `./post-fx.js?v=…`, `./world-audio.js?v=…` (which imports `foley.js` with its own), `./water-contact.js?v=…`, `./maze-stage.js?v=…` (the `maze-*.js` files import each other and start `maze-worker.js` with their own `?v=`: bump them all together, or two copies of one module load; `maze-build.js` also imports `gauntlet-art.js`, with the same `?v=` as `gauntlet-runtime.js` uses), and the dynamic `import("./translation.js?v=…")` and `import("./mobile-controls.js?v=…")`.
 
 Use a new date-and-tag suffix (e.g. `20261111-hpbar-v1`) and keep the pairs consistent when you change them.
 
@@ -310,6 +312,16 @@ A Three.js scene behind the main menu shows a wall and a lamp. It is opt-in thro
 
 Zombie attacks choose their target with a line-of-sight check, but damage can land later (fast strike ~440 ms, boss smash ~0.55 s, gunner tracer). **Every zombie hit goes through `applyCoopZombieDamageToTarget(enemy)`**, which re-checks line of sight with `clearLosToTarget()` at the moment of impact. Do not call `damagePlayer()` from a zombie directly. Boss impacts (`applyBossImpact`) use `soundBlocked()` for the same purpose.
 
+### Phones and tablets
+
+- `js/touch-mode.js` sets `html.touch` (`?touch=1` / `?touch=0` forces it). `TOUCH` in `main.js` reads it, and every rule in `mobile.css` hangs on it, so a computer is unaffected.
+- **The pointer lock is a stand-in there** (iPhones have no such function). Start, pause, chat, settings and results still run on `pointerlockchange`. `touchTakeControl()` takes the lock whenever a match is live and nothing is open; the pause button, leaving the app and turning the phone upright drop it.
+- The buttons send the game's own actions (`dispatchMouseBoundAction`). Walking is analog (`touchMove`, applied in `updatePlayer`); past `KEY_AT` a direction also holds its key, for ladders, the jet and dashes.
+- A tap makes the browser send made-up mouse events: a handler that acts on the mouse during a match must check `window.__znFromTouch()`.
+- Sizes in `mobile.css` are in `--u`, one pixel of the 844x390 design, scaled to the screen and to Settings -> Controls -> Button size. Left-handed mode mirrors the control layer with `direction: rtl`, so place things there with `inset-inline-start` / `-end`. Tap targets stay at 44 px or more.
+- `images/touch/` holds small copies of the UI, wall and map textures (the full ones decode to 45 to 270 MB each). Remake them if the originals change. A phone starts on POTATO, and its baked shadow map is at most 4096.
+- `manifest.json` and `sw.js` (no caching) make the page installable.
+
 ### Cursor
 
 The game cursor is the **browser's own cursor**, drawn with CSS.
@@ -390,6 +402,8 @@ The socket connects once, at boot, so changes apply only after a reload. The "Sa
 games/fps/
   index.html            — page shell, inline boot scripts and styles, module tags
   interface.css         — console-style UI skin, menu, achievements, gauntlet, cursor rule
+  mobile.css            — phone and tablet layout and touch controls (only under html.touch)
+  manifest.json, sw.js  — installable web app
   backup.html           — older snapshot, do not edit
   main.min.js           — old build; not loaded by any page
   js/

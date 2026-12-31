@@ -40,6 +40,8 @@
       return WATER_SPLASH_BY_WEAPON[w.name] ?? WATER_SPLASH_BY_WEAPON[weapons[w.base]?.name] ?? .6;
     }
     import { createImpactFx } from "./impact-fx.js?v=14";
+    /** A phone or tablet (decided in js/touch-mode.js): touch controls, the mobile layout and lighter textures. */
+    const TOUCH = document.documentElement.classList.contains("touch");
     import { poseZombieVariant } from "./zombie-variants.js?v=5";
     import { BOSS_IMPACT, ZOMBIE_MELEE, zombieStrikeClipPhase, zombieGait } from "./zombie-motion.js";
     import { ZOMBIE_LOOK_COUNT, loadZombieCharacterMeshes } from "./zombie-character-meshes.js?v=1";
@@ -59,7 +61,7 @@
     // import + catch is kept so a missing/renamed i18n file still lets the menu boot with a minimal stub.
     let GAME_I18N, LANG_META, translateGame;
     try {
-      const _i18n = await import("./translation.js?v=20261229-ui-v1");
+      const _i18n = await import("./translation.js?v=20261230-mobile-v1");
       GAME_I18N     = _i18n.GAME_I18N;
       LANG_META     = _i18n.LANGUAGE_OPTIONS;
       translateGame = _i18n.translate;
@@ -419,7 +421,13 @@
       masterVolume: 1,
       musicVolume: 1,
       soundVolume: 1,
-      qualityIndex: 1,
+      qualityIndex: TOUCH ? 0 : 1,   // a phone starts light; Settings can raise it
+      // Touch controls: look speed and button size (1 = as designed), mirrored layout, aim held or tapped, buzz.
+      touchLook: 1,
+      touchSize: 1,
+      touchLeft: false,
+      touchAimHold: false,
+      touchVibrate: true,
       autoAdaptPerformance: true,
       manualRenderScale: RENDER_SCALE_DEFAULT,
       manualAntialiasLevel: 0,
@@ -456,6 +464,9 @@
         if (typeof o.musicVolume === "number") gameSettings.musicVolume = THREE.MathUtils.clamp(o.musicVolume, 0, 1);
         if (typeof o.soundVolume === "number") gameSettings.soundVolume = THREE.MathUtils.clamp(o.soundVolume, 0, 1);
         if (typeof o.postFx === "boolean") gameSettings.postFx = o.postFx;
+        if (typeof o.touchLook === "number") gameSettings.touchLook = THREE.MathUtils.clamp(o.touchLook, 0.3, 3);
+        if (typeof o.touchSize === "number") gameSettings.touchSize = THREE.MathUtils.clamp(o.touchSize, 0.85, 1.2);
+        for (const k of ["touchLeft", "touchAimHold", "touchVibrate"]) if (typeof o[k] === "boolean") gameSettings[k] = o[k];
         if (typeof o.fieldOfView === "number") gameSettings.fieldOfView = THREE.MathUtils.clamp(o.fieldOfView, 60, 110);
         if (typeof o.autoAdaptPerformance === "boolean") gameSettings.autoAdaptPerformance = o.autoAdaptPerformance;
         if (typeof o.manualRenderScale === "number") {
@@ -620,10 +631,32 @@
     }
 
     loadGameSettings();
+    if (TOUCH) gameSettings.skipClickToPlay = false;   // a match starts by itself there (see touchTakeControl)
 
     let _freeLookLastX = 0;
     let _freeLookLastY = 0;
     let _freeLookHasLast = false;
+
+    /** The touch controls (mobile-controls.js) once they have loaded, and the walking thumb: -1..1, down is back. */
+    let touchControls = null, touchIcon = null;
+    const touchMove = { x: 0, y: 0 };
+    /** On a phone held upright the match waits behind the "turn your phone" card. */
+    const touchUpright = TOUCH ? window.matchMedia("(orientation: portrait) and (max-width: 700px)") : null;
+    /** A phone has nothing to click into: the match takes control whenever nothing else is open. */
+    function touchTakeControl() {
+      if (!TOUCH || state.locked || !gameWorldReady || player.health <= 0 || paused || chatOpen || settingsModalOpen
+          || gauntletClearOpen || bossResultsOpen || document.hidden || touchUpright.matches
+          || menuEl.style.display !== "none") return;
+      renderer.domElement.requestPointerLock();
+    }
+    /** Android can hide its bars and hold the screen sideways, but only from a tap. iPhones cannot. */
+    function touchFullscreen() {
+      if (!TOUCH || !/Android/i.test(navigator.userAgent) || document.fullscreenElement) return;
+      try {
+        document.documentElement.requestFullscreen?.({ navigationUI: "hide" })
+          ?.then(() => screen.orientation?.lock?.("landscape"))?.catch(() => {});
+      } catch (_) {}
+    }
 
     function controlsInputReady() {
       if (!gameWorldReady || player.health <= 0 || paused || chatOpen || settingsModalOpen
@@ -642,7 +675,7 @@
         paused ||
         player.health <= 0 ||
         !gameWorldReady ||
-        !!gameSettings.skipClickToPlay;
+        !!gameSettings.skipClickToPlay || TOUCH;
       hint.style.display = hide ? "none" : "block";
     }
 
@@ -790,7 +823,9 @@
       if (hintSubEl) hintSubEl.textContent = tr("hintClickSub", "to take control");
       if (typeof refreshFpsHelpForMap === "function") try { refreshFpsHelpForMap(true); } catch (_) {}
       const medkitHoldEl = document.querySelector(".medkit-hold-txt");
-      if (medkitHoldEl) medkitHoldEl.textContent = tr("medkitHold", medkitHoldEl.textContent || "HOLD");
+      if (TOUCH) medkitHoldEl?.removeAttribute("data-i18n");   // "HOLD F" has no key to name on a phone
+      if (medkitHoldEl) medkitHoldEl.textContent = tr("medkitHold", medkitHoldEl.textContent || "HOLD").replace(TOUCH ? /\s*F$/ : "", "");
+      touchControls?.refresh();
       const blindTextEl = document.getElementById("blindText");
       if (blindTextEl) blindTextEl.textContent = tr("hudSlowed", "IMMOBILIZED");
       const tabAudio = document.getElementById("settingsTabAudio");
@@ -3492,7 +3527,7 @@
       bakedLights.add(light);
       if (angle) light.userData.sourceAngle = angle;
       if (getQualityId() === "potato") { releaseShadow(light); light.shadow.autoUpdate = false; return; }
-      allocateBakedShadow(THREE, light, bakedShadowSize(renderer));
+      allocateBakedShadow(THREE, light, Math.min(TOUCH ? 4096 : 8192, bakedShadowSize(renderer)));   // 48 MB is what a phone can spare
       sunPenumbra(light, light.userData.sourceAngle);
     }
     /** The baked sun whose map has been drawn, or null. */
@@ -4110,6 +4145,7 @@
     function getWallTextureUrlList() {
       // Prefer the square high-detail gameplay texture. Keep the original as a
       // deployment fallback; background.png belongs only to the menu backdrop.
+      if (TOUCH) return assetUrlList("images/touch/walls.jpg?v=1");
       return [
         ...assetUrlList("images/walls-hd.jpg?v=4x-20261112"),
         ...assetUrlList("images/walls.png?v=4x-20261112"),
@@ -4123,7 +4159,7 @@
      * getWallTextureUrlList (which serves the in-game arena/boss walls via walls.png).
      */
     function getMenuWallTextureUrlList() {
-      return assetUrlList("images/background.png?v=4x-20261112");
+      return assetUrlList(TOUCH ? "images/touch/background.jpg?v=1" : "images/background.png?v=4x-20261112");
     }
 
     /** Mini Three scene behind main menu: wall texture (Lambert, in-game style) + warm fill + center lamp; lamp intensity follows menu.mp3 (session peak = 100%). */
@@ -4475,7 +4511,16 @@
      * untextured rectangle. Everything the UI needs is therefore fetched and decoded
      * while the startup gate is up; later matches only ever read from the HTTP cache.
      */
-    const STARTUP_PRELOAD_IMAGES = [
+    const STARTUP_PRELOAD_IMAGES = TOUCH ? [
+      "images/touch/background.jpg?v=1",
+      "images/touch/button.jpg?v=1",
+      "images/touch/modal-bg.jpg?v=1",
+      "images/touch/key-art.jpg?v=1",
+      "images/touch/walls.jpg?v=1",
+      "images/logo.svg",
+      "images/tintly555.png",
+      "images/jimmyqrg.png",
+    ] : [
       "images/background.png?v=4x-20261112",
       "images/button.png?v=4x-20261112",
       "images/modal-bg.png?v=4x-20261112",
@@ -4581,7 +4626,8 @@
     function prefetchDeferredAudio() {
       if (deferredAudioStarted) return;
       deferredAudioStarted = true;
-      const queue = [...STARTUP_DEFERRED_AUDIO];
+      // Not the soundtracks on a phone: 40 MB of somebody's data for modes they may never open.
+      const queue = STARTUP_DEFERRED_AUDIO.filter((rel) => !TOUCH || rel.endsWith(".ogg"));
       const pump = () => {
         const rel = queue.shift();
         if (!rel) return;
@@ -9882,6 +9928,26 @@
     function controlsSheetHtml() {
       const row = (label, keys) => `<div class="zc-row"><span>${hudEsc(label)}</span><span class="zc-keys">${keys}</span></div>`;
       const group = (title, rows) => `<div class="zc-group"><h4>${hudEsc(title)}</h4>${rows.join("")}</div>`;
+      if (TOUCH) {
+        // The same list with the buttons themselves in place of the keys.
+        const touch = (key, text, icon, how = "") =>
+          row(tr(key, text), `${how ? `<em>${hudEsc(how)}</em>` : ""}<span class="zt-ico">${touchIcon ? touchIcon(icon) : ""}</span>`);
+        const gearRow = (key, text, svg) => row(tr(key, text), `<span class="zt-ico">${svg}</span>`);
+        const kit = [touch("hudLblHeal", "Heal", "heal"), gearRow("needleName", "Speed Needle", ICON_SYRINGE)];
+        if (!isGauntletMap(CURRENT_MAP)) kit.push(gearRow("jetName", "Jet Harness", ICON_JET));
+        if (!(isBrightIndoorMap(CURRENT_MAP) || isBossArenaMap(CURRENT_MAP))) kit.push(touch("hudLblLight", "Light", "flashlight"));
+        return `<div class="zc-cols">${[
+          group(tr("hudGrpMove", "Movement"), [
+            touch("hudLblMove", "Move", "move", gameSettings.touchLeft ? tr("touchThumbRight", "Right thumb") : tr("touchThumb", "Left thumb")),
+            touch("hudLblLook", "Look", "look", tr("touchDrag", "Drag the screen")),
+            touch("hudLblJump", "Jump", "jump"), touch("hudLblCrouch", "Crouch", "crouch"), touch("hudLblDash", "Dash", "dash"),
+          ]),
+          group(tr("hudGrpCombat", "Combat"), [
+            touch("hudLblFire", "Fire", "fire"), touch("hudLblAim", "Aim", "aim"), touch("hudLblReload", "Reload", "reload"),
+          ]),
+          group(tr("hudGrpGear", "Gear"), kit),
+        ].join("")}</div>`;
+      }
       const move = [
         row(tr("hudLblMove", "Move"), ["moveForward", "moveLeft", "moveBack", "moveRight"].map((a) => hudKey(codeToLabel(kbCode(a)))).join("")),
         row(tr("hudLblJump", "Jump"), hudActionKeys("jump")),
@@ -12704,6 +12770,15 @@
     ["pointerdown", "keydown", "touchstart"].forEach((ev) => {
       window.addEventListener(ev, onMenuBgmUserGesture, { capture: true });
     });
+    if (TOUCH) {
+      // An iPhone unlocks sound only when the finger lifts, and calls the state "interrupted" after a call or an app switch.
+      for (const ev of ["touchend", "click"]) {
+        window.addEventListener(ev, (e) => {
+          if (audioCtx.state !== "running" && audioCtx.state !== "closed") audioCtx.resume().catch(() => {});
+          onMenuBgmUserGesture(e);
+        }, { capture: true });
+      }
+    }
 
     /** Enter page → load menu.mp3 ASAP and autoplay whenever the browser allows (plus timed retries after decode). */
     function scheduleMenuBgmEntryAutoplay() {
@@ -14090,14 +14165,22 @@
       // Kept in the layout (rather than display:none) while in-game so the slide can animate.
       _invBar.style.display = inGame ? "flex" : "none";
       if (!inGame) return;
+      if (TOUCH) {
+        // The hotbar is how a phone changes weapon, so it never slides away; mobile.css places it.
+        _invBar.style.transform = "none";
+        _invBar.style.opacity = "";
+        _invBar.style.pointerEvents = controlsInputReady() ? "auto" : "none";
+      }
       const shown = (_invBarIntroHold || performance.now() < _invBarShowUntil) && player.health > 0;
       // The element's own inline style already carries translateX(-50%) for centring, so the
       // slide has to re-state it rather than replace it.
-      _invBar.style.transform = shown
-        ? "translateX(-50%) translateY(0)"
-        : "translateX(-50%) translateY(135%)";
-      _invBar.style.opacity = shown ? "1" : "0";
-      _invBar.style.pointerEvents = shown ? "auto" : "none";
+      if (!TOUCH) {
+        _invBar.style.transform = shown
+          ? "translateX(-50%) translateY(0)"
+          : "translateX(-50%) translateY(135%)";
+        _invBar.style.opacity = shown ? "1" : "0";
+        _invBar.style.pointerEvents = shown ? "auto" : "none";
+      }
       const curW = state.weaponIndex;
       _invSlotEls.forEach((div, i) => {
         const widx = parseInt(div.dataset.widx);
@@ -14627,6 +14710,7 @@
     };
     let _tutEl = null, _tutKey = "", _tutMoveStart = null;
     function tutKeycaps(codes) {
+      if (TOUCH) return "";   // the picture and the word say it; there are no keys
       return codes.map((c) => `<kbd class="zk">${c}</kbd>`).join("");
     }
     function showTutorialPrompt(kind, keysHtml, verb) {
@@ -19235,7 +19319,7 @@
     // Capture phase keeps the action responsive while preventing browser defaults
     // such as middle-click navigation from stealing the input.
     document.addEventListener("mousedown", (e) => {
-      if (!controlsInputReady()) return;
+      if (!controlsInputReady() || window.__znFromTouch?.()) return;   // a tap's made-up mouse press is not a shot
       const actions = REBINDABLE_ACTIONS.filter((a) => isMouseAction(e, a.id));
       if (!actions.length) return;
       e.preventDefault();
@@ -19273,6 +19357,8 @@
       keys.crouch = false;
       state.mouseDown = false;
       state.ads = false;
+      touchMove.x = touchMove.y = 0;
+      touchControls?.release();
     }
 
     document.addEventListener("pointerlockchange", () => {
@@ -19327,20 +19413,86 @@
     document.addEventListener("mousemove", handleSkipClickFreeLook);
     renderer.domElement.addEventListener("mousemove", handleSkipClickFreeLook);
 
-    document.addEventListener("mousemove", (e) => {
-      if (!controlsInputReady() || paused || player.health <= 0) return;
-      if (!state.locked) return;
-
+    /** Turns the view by a move of `mx`, `my` mouse counts (from the pointer lock or a touch drag). */
+    function applyLookDelta(mx, my) {
       const rpc = radiansPerMouseCount(isAdsLookSensitivityActive());
-      const dYaw = -e.movementX * rpc;
-      const dPitch = -e.movementY * rpc;
+      const dYaw = -mx * rpc;
+      const dPitch = -my * rpc;
       player.yaw += dYaw;
       player.pitch += dPitch;
       consumeRecoilCompensation(dPitch, dYaw);
 
       const limit = Math.PI / 2 - 0.01;
       player.pitch = Math.max(-limit, Math.min(limit, player.pitch));
+    }
+
+    document.addEventListener("mousemove", (e) => {
+      if (!controlsInputReady() || paused || player.health <= 0) return;
+      if (!state.locked || window.__znFromTouch?.()) return;
+      applyLookDelta(e.movementX, e.movementY);
     });
+
+    // Phones and tablets: the touch controls send the same actions as the keyboard and mouse.
+    const TOUCH_LOOK_DEG = 0.3;   // view turn per pixel of drag at the default look speed
+    if (TOUCH) {
+      let gunBeforeHeal = -1;
+      import("./mobile-controls.js?v=20261230-mobile-v1").then((mod) => {
+        touchIcon = mod.touchIcon;
+        touchControls = mod.createMobileControls({
+          act: (id, down) => dispatchMouseBoundAction(id, down ? "keydown" : "keyup"),
+          move: (x, y) => { touchMove.x = x; touchMove.y = y; },
+          look: (dx, dy) => {
+            if (!controlsInputReady()) return;
+            // In mouse counts, so aiming slows it by the player's own aim setting and the mouse speed does not matter.
+            const counts = THREE.MathUtils.degToRad(TOUCH_LOOK_DEG * gameSettings.touchLook) / radiansPerMouseCount(false);
+            applyLookDelta(dx * counts, dy * counts);
+          },
+          fire: (down) => {
+            state.mouseDown = down;
+            if (!down && state.weaponIndex === 4) state.medKitNeedsRelease = false;
+            dispatchMouseBoundAction("fire", down ? "keydown" : "keyup");
+          },
+          // One button for the whole heal: take the med kit out, use it while held, put the gun back.
+          heal: (down) => {
+            if (down) {
+              gunBeforeHeal = -1;
+              if (state.weaponIndex !== 4) {
+                const gun = state.weaponIndex;
+                trySelectWeapon(4);
+                if (state.weaponIndex === 4) gunBeforeHeal = gun;
+              }
+            }
+            dispatchMouseBoundAction("heal", down ? "keydown" : "keyup");
+            if (!down && gunBeforeHeal >= 0 && state.weaponIndex === 4 && player.health > 0) trySelectWeapon(gunBeforeHeal);
+            if (!down) gunBeforeHeal = -1;
+          },
+          held: (id) => (id === "aim" ? keys.shift : keys.crouch),
+          torch: () => (isBrightIndoorMap(CURRENT_MAP) || isBossArenaMap(CURRENT_MAP) ? null : playerLightsPreference),
+          chat: () => MULTIPLAYER,
+          pause: () => document.exitPointerLock(),
+          active: () => controlsInputReady(),
+          label: (key, text) => tr(key, text),
+          settings: () => ({ size: gameSettings.touchSize, left: gameSettings.touchLeft,
+            aimHold: gameSettings.touchAimHold, vibrate: gameSettings.touchVibrate }),
+        });
+        const frame = () => { touchTakeControl(); touchControls.sync(); requestAnimationFrame(frame); };
+        frame();
+      }).catch((err) => console.warn("touch controls did not load", err));
+
+      const card = document.createElement("div");
+      card.className = "touch-rotate";
+      card.innerHTML = '<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="21" y="10" width="22" height="44" rx="4"/><path d="M29 48h6"/></svg>'
+        + '<p data-i18n="touchRotate"></p>';
+      card.lastElementChild.textContent = tr("touchRotate", "Turn your phone sideways");
+      document.body.append(card);
+
+      // Leaving the app or turning the phone upright pauses, as losing the pointer does on a computer.
+      const letGo = () => { if (state.locked) document.exitPointerLock(); };
+      document.addEventListener("visibilitychange", () => { if (document.hidden) letGo(); });
+      touchUpright.addEventListener("change", () => { if (touchUpright.matches) letGo(); });
+      // Putting the phone's keyboard away closes the chat (there is no Escape).
+      chatInput.addEventListener("blur", () => setTimeout(() => { if (chatOpen && document.activeElement !== chatInput) closeChat(); }, 150));
+    }
 
     /** Shared per-map spawn reset: player position/yaw + floor/ceiling visibility for the current map. */
     function positionPlayerForCurrentMap() {
@@ -21982,7 +22134,10 @@
         if (keys.s) move.sub(forward);
         if (keys.d) move.add(right);
         if (keys.a) move.sub(right);
+        if (touchMove.x || touchMove.y) move.set(0, 0, 0).addScaledVector(right, touchMove.x).addScaledVector(forward, -touchMove.y);
       }
+      // A thumb pushed half way walks at half speed.
+      const pushed = touchMove.x || touchMove.y ? Math.min(1, Math.hypot(touchMove.x, touchMove.y)) : 1;
 
       // Stamina regen — only after the quiet window, so dash-spam never tops itself up.
       if (state.stamina >= STAMINA_MAX - 1e-6) state.dashChain = 0;
@@ -22019,7 +22174,7 @@
         state.lastMoveX = move.x;
         state.lastMoveZ = move.z;
         // Water holds you back by depth: about two thirds of your pace at the knee, two fifths from the waist down.
-        const speed = player.speed * _ndMult * (1 - .6 * Math.pow(immersion, .8)) * (terrain?.speed ?? 1) * (healLock ? 2 / 3 : 1);
+        const speed = player.speed * _ndMult * (1 - .6 * Math.pow(immersion, .8)) * (terrain?.speed ?? 1) * (healLock ? 2 / 3 : 1) * pushed;
         _wishX = move.x * speed;
         _wishZ = move.z * speed;
       }
@@ -22932,10 +23087,44 @@
       );
       renderDistanceLabel.textContent = tr(RENDER_DISTANCE_LEVELS[rdi].key, RENDER_DISTANCE_LEVELS[rdi].label);
       languageValue.textContent = LANGUAGE_LABELS[gameSettings.language] || "ENGLISH";
+      syncTouchSettingsUI();
       const skipClickVal = document.getElementById("skipClickToPlayValue");
       if (skipClickVal) skipClickVal.textContent = gameSettings.skipClickToPlay ? "ON" : "OFF";
       renderKeyBindingsUI();
       applyLanguageUI();
+    }
+
+    /** The touch rows of Settings -> Controls (shown on phones and tablets only). */
+    function syncTouchSettingsUI() {
+      if (!TOUCH) return;
+      for (const [id, key] of [["TouchLook", "touchLook"], ["TouchSize", "touchSize"]]) {
+        const pct = Math.round(gameSettings[key] * 100);
+        document.getElementById("rng" + id).value = String(pct);
+        document.getElementById("lbl" + id).textContent = `${pct}%`;
+      }
+      document.getElementById("touchVibrateRow").hidden = !navigator.vibrate;
+      for (const row of document.querySelectorAll("[data-touch-toggle]")) {
+        const key = row.dataset.touchToggle;
+        if (!row.firstChild) {
+          const flip = () => { gameSettings[key] = !gameSettings[key]; saveGameSettings(); syncTouchSettingsUI(); };
+          for (const mark of ["◀", "", "▶"]) {
+            const el = document.createElement(mark ? "button" : "div");
+            el.className = mark ? "cycle-arrow" : "cycle-value";
+            el.textContent = mark;
+            if (mark) { el.type = "button"; el.setAttribute("aria-label", row.previousElementSibling.textContent); el.addEventListener("click", flip); }
+            row.append(el);
+          }
+        }
+        row.children[1].textContent = gameSettings[key] ? tr("autoStatusOn", "ON") : tr("autoStatusOff", "OFF");
+      }
+      touchControls?.refresh();
+    }
+    if (TOUCH) {
+      for (const [id, key] of [["rngTouchLook", "touchLook"], ["rngTouchSize", "touchSize"]]) {
+        const slider = document.getElementById(id);
+        slider.addEventListener("input", () => { gameSettings[key] = +slider.value / 100; syncTouchSettingsUI(); });
+        slider.addEventListener("change", saveGameSettings);
+      }
     }
 
     function syncRenderControlsUI() {
@@ -27085,6 +27274,7 @@
     }
 
     function startGame(mapName, multiplayer, arenaCoop, trainingCoop) {
+      touchFullscreen();
       // Freeze the backpack for this match — from here the pick is read-only until the
       // player backs out to the menu (goToMenu clears it).
       lockLoadoutForMap(mapName);
@@ -27097,6 +27287,7 @@
     }
 
     function goToMenu() {
+      if (TOUCH) document.exitPointerLock();
       clearActiveLoadout();
       closeBossResults();
       hideGauntletClear();

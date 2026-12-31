@@ -11,7 +11,8 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <script src="js/touch-mode.js?v=20261230-mobile-v1"></script>
   <link rel="icon" type="image/svg+xml" sizes="any" href="images/icon.svg" />
   <link rel="icon" type="image/png" href="images/tintly555.png" />
   <link rel="manifest" href="manifest.json" />
@@ -30,6 +31,15 @@
     /** Menu wallpaper + button/settings PNG layouts (GitHub folder vs flat filenames). Probed at runtime; exposed for debugging. */
     (function () {
       try {
+        // Phones get smaller copies: the full ones decode to about 100 MB each.
+        if (window.__ZN_TOUCH__) {
+          window.__FPS_UI_LAYER_PATHS__ = [{
+            menuBg: "images/touch/background.jpg?v=1",
+            btnTex: "images/touch/button.jpg?v=1",
+            settingsBg: "images/touch/modal-bg.jpg?v=1",
+          }];
+          return;
+        }
         window.__FPS_UI_LAYER_PATHS__ = [
           {
             menuBg: "images/background.png?v=4x-20261112",
@@ -1753,6 +1763,7 @@
 </style>
   <link rel="stylesheet" href="interface.css?v=20261220-court-v3">
   <link rel="stylesheet" href="hud.css?v=20261220-hud-v2">
+  <link rel="stylesheet" href="mobile.css?v=20261230-mobile-v1">
   <script>
     (function () {
       function normBase(b) {
@@ -1896,7 +1907,7 @@
     </div>
   </div>
   <canvas id="menuWallBackdrop" aria-hidden="true"></canvas>
-  <img id="menuBg" alt="" aria-hidden="true" src="images/bulkhead-key-art.jpg?v=4x-20261112" fetchpriority="high" />
+  <picture style="display:contents"><source media="(pointer: coarse)" srcset="images/touch/key-art.jpg?v=1" /><img id="menuBg" alt="" aria-hidden="true" src="images/bulkhead-key-art.jpg?v=4x-20261112" fetchpriority="high" /></picture>
   <div id="menu" class="menu">
     <header class="menu-top">
       <button type="button" id="btnMenuHome" class="menu-brand" data-i18n="gameTitle">Zone No Light</button>
@@ -1994,27 +2005,27 @@
       <h2 data-i18n="selectMap" class="menu-subtitle" style="margin:0 0 4px 0">SELECT MAP</h2>
       <div>
         <button type="button" id="btnPvpMapClassic" class="btn-texture pvp-map-card">
-          <img class="pvp-map-cover" src="images/maps/crossfire.jpg?v=20261220-court-v3" alt="" width="440" height="260" decoding="async" draggable="false" style="border-radius:6px;background:#1a2233;" />
+          <picture style="display:contents"><source media="(pointer: coarse)" srcset="images/touch/map-crossfire.jpg?v=1" /><img class="pvp-map-cover" src="images/maps/crossfire.jpg?v=20261220-court-v3" alt="" width="440" height="260" decoding="async" draggable="false" style="border-radius:6px;background:#1a2233;" /></picture>
           <span style="font-family:var(--game-font-ui);font-size:13px;letter-spacing:1px;color:#e8ecf2;" data-i18n="pvpMapFoundry">CINDERWORKS</span>
           <small class="pvp-map-tag" data-i18n="pvpTagFoundry">Ironworks · furnace, cast house, slag bank</small>
         </button>
         <button type="button" id="btnPvpMapGrid" class="btn-texture pvp-map-card">
-          <img class="pvp-map-cover" src="images/maps/crossfire_grid.jpg?v=20261220-court-v3" alt="" width="440" height="260" decoding="async" draggable="false" style="border-radius:6px;background:#1a2233;" />
+          <picture style="display:contents"><source media="(pointer: coarse)" srcset="images/touch/map-crossfire_grid.jpg?v=1" /><img class="pvp-map-cover" src="images/maps/crossfire_grid.jpg?v=20261220-court-v3" alt="" width="440" height="260" decoding="async" draggable="false" style="border-radius:6px;background:#1a2233;" /></picture>
           <span style="font-family:var(--game-font-ui);font-size:13px;letter-spacing:1px;color:#e8ecf2;" data-i18n="pvpMapStation">HALCYON RING</span>
           <small class="pvp-map-tag" data-i18n="pvpTagStation">Habitat ring · park, terraces, sector doors</small>
         </button>
         <button type="button" id="btnPvpMapRuins" class="btn-texture pvp-map-card">
-          <img class="pvp-map-cover" src="images/maps/pvp_ruins.jpg?v=20261220-court-v3" alt="" width="440" height="260" decoding="async" draggable="false" style="border-radius:6px;background:#1a2233;" />
+          <picture style="display:contents"><source media="(pointer: coarse)" srcset="images/touch/map-pvp_ruins.jpg?v=1" /><img class="pvp-map-cover" src="images/maps/pvp_ruins.jpg?v=20261220-court-v3" alt="" width="440" height="260" decoding="async" draggable="false" style="border-radius:6px;background:#1a2233;" /></picture>
           <span style="font-family:var(--game-font-ui);font-size:13px;letter-spacing:1px;color:#e8ecf2;" data-i18n="pvpMapRuins">SUNKEN TEMPLE</span>
           <small class="pvp-map-tag" data-i18n="pvpTagRuins">Jungle valley · river, pyramid, ball court</small>
         </button>
         <button type="button" id="btnPvpMapTown" class="btn-texture pvp-map-card">
-          <img class="pvp-map-cover" src="images/maps/pvp_town.jpg?v=20261220-court-v3" alt="" width="440" height="260" decoding="async" draggable="false" style="border-radius:6px;background:#1a2233;" />
+          <picture style="display:contents"><source media="(pointer: coarse)" srcset="images/touch/map-pvp_town.jpg?v=1" /><img class="pvp-map-cover" src="images/maps/pvp_town.jpg?v=20261220-court-v3" alt="" width="440" height="260" decoding="async" draggable="false" style="border-radius:6px;background:#1a2233;" /></picture>
           <span style="font-family:var(--game-font-ui);font-size:13px;letter-spacing:1px;color:#e8ecf2;" data-i18n="pvpMapTown">DUSTFALL</span>
           <small class="pvp-map-tag" data-i18n="pvpTagTown">Desert valley · town, mine, the 12:40 train</small>
         </button>
         <button type="button" id="btnPvpMapBright" class="btn-texture pvp-map-card">
-          <img class="pvp-map-cover" src="images/maps/pvp_bright.jpg?v=20261220-court-v3" alt="" width="440" height="260" decoding="async" draggable="false" style="border-radius:6px;background:#1a2233;" />
+          <picture style="display:contents"><source media="(pointer: coarse)" srcset="images/touch/map-pvp_bright.jpg?v=1" /><img class="pvp-map-cover" src="images/maps/pvp_bright.jpg?v=20261220-court-v3" alt="" width="440" height="260" decoding="async" draggable="false" style="border-radius:6px;background:#1a2233;" /></picture>
           <span style="font-family:var(--game-font-ui);font-size:13px;letter-spacing:1px;color:#e8ecf2;" data-i18n="pvpMapBright">SUNCOURT</span>
           <small class="pvp-map-tag" data-i18n="pvpTagBright">Botanical garden · palm houses, skywalks</small>
         </button>
@@ -2200,7 +2211,7 @@
   <div id="chatBox">
     <div id="chatMessages" role="log" aria-live="polite"></div>
     <div id="chatInputWrap" style="display:none;">
-      <label><span data-i18n="chatSay">SAY</span><input id="chatInput" type="text" maxlength="200" placeholder="Type a message..." data-i18n-placeholder="chatPlaceholder" autocomplete="off"></label>
+      <label><span data-i18n="chatSay">SAY</span><input id="chatInput" type="text" enterkeyhint="send" maxlength="200" placeholder="Type a message..." data-i18n-placeholder="chatPlaceholder" autocomplete="off"></label>
     </div>
   </div>
   <div id="hitDirContainer" style="position:fixed;inset:0;z-index:35;pointer-events:none;display:flex;justify-content:center;align-items:center;"></div>
@@ -2246,7 +2257,28 @@
           </section>
           <section class="settings-section" id="settingsSectionControls">
             <h2 id="settingsHeadingControls" data-i18n="settingsControlsTitle">CONTROLS</h2>
-            <div class="settings-row">
+            <div class="settings-row touch-only">
+              <label><span data-i18n="touchLook">Look speed</span> <span class="value-pill" id="lblTouchLook">100%</span></label>
+              <input type="range" id="rngTouchLook" min="30" max="300" step="5" value="100" />
+            </div>
+            <div class="settings-row touch-only">
+              <label><span data-i18n="touchSize">Button size</span> <span class="value-pill" id="lblTouchSize">100%</span></label>
+              <input type="range" id="rngTouchSize" min="85" max="120" step="1" value="100" />
+            </div>
+            <div class="settings-row touch-only">
+              <label data-i18n="touchLeft">Left-handed layout</label>
+              <div class="settings-cycle" data-touch-toggle="touchLeft"></div>
+            </div>
+            <div class="settings-row touch-only">
+              <label data-i18n="touchAimHold">Hold to aim</label>
+              <div class="settings-cycle" data-touch-toggle="touchAimHold"></div>
+              <p data-i18n="touchAimHoldHint" style="font-size:11px;opacity:0.65;margin-top:10px;max-width:480px;line-height:1.45;">When OFF, tap once to aim and tap again to stop.</p>
+            </div>
+            <div class="settings-row touch-only" id="touchVibrateRow">
+              <label data-i18n="touchVibrate">Vibration</label>
+              <div class="settings-cycle" data-touch-toggle="touchVibrate"></div>
+            </div>
+            <div class="settings-row mouse-only">
               <label><span id="lookSensLabelText">Mouse look sensitivity</span> <span class="value-pill" id="lblLookSens">100%</span></label>
               <input type="range" id="rngLookSens" min="0.1" max="200" step="0.1" value="100" />
               <p id="lookSensHint" style="font-size:11px;opacity:0.65;margin-top:10px;max-width:480px;line-height:1.45;">
@@ -2256,11 +2288,11 @@
             <div class="settings-row">
               <label><span id="adsLookSensLabelText">ADS look sensitivity</span> <span class="value-pill" id="lblAdsLookSens">100%</span></label>
               <input type="range" id="rngAdsLookSens" min="0.1" max="200" step="0.1" value="100" />
-              <p id="adsLookSensHint" style="font-size:11px;opacity:0.65;margin-top:10px;max-width:480px;line-height:1.45;">
+              <p id="adsLookSensHint" class="mouse-only" style="font-size:11px;opacity:0.65;margin-top:10px;max-width:480px;line-height:1.45;">
                 Applies while aiming (right-click / Shift). 100% matches default ADS feel. Range 0.1%–200%.
               </p>
             </div>
-            <div class="settings-row">
+            <div class="settings-row mouse-only">
               <label id="skipClickToPlayLabel" data-i18n="settingsSkipClickLabel">Enter and play immediately</label>
               <div class="settings-cycle">
                 <button type="button" class="cycle-arrow" id="btnSkipClickOff" aria-label="Require click">◀</button>
@@ -2271,7 +2303,7 @@
                 When ON, you can move and look right after loading without clicking the game screen first.
               </p>
             </div>
-            <div class="settings-row" id="keyBindingsRow" style="flex-direction:column;align-items:stretch;gap:8px;">
+            <div class="settings-row mouse-only" id="keyBindingsRow" style="flex-direction:column;align-items:stretch;gap:8px;">
               <label id="keyBindingsLabel">Key &amp; mouse bindings</label>
               <p id="keyBindingsHint" style="font-size:11px;opacity:0.65;margin:0 0 6px 0;max-width:480px;line-height:1.45;">
                 Click KEY or MOUSE, then press a key or mouse button to bind it. Press Esc to cancel; press Delete while capturing a mouse binding to clear it. Saved between sessions.
@@ -3505,7 +3537,7 @@ if (typeof window !== "undefined") {
     {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.182.0/build/three.module.js"}}
   </script>
   <script type="module" src="js/game-cursor.js?v=1"></script>
-  <script type="module" src="js/main.js?v=20261229-ui-v1"></script>
+  <script type="module" src="js/main.js?v=20261230-mobile-v1"></script>
   <footer id="pageFooter" style="position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;align-items:center;gap:16px;padding:10px 14px;background:transparent;backdrop-filter:none;z-index:101;pointer-events:auto;">
     <img src="images/tintly555.png" alt="Tintly555" style="height:28px;width:auto;display:block;opacity:0.75;" />
     <img src="images/jimmyqrg.png" alt="JimmyQrg" style="height:32px;width:auto;display:block;margin-bottom:2px;opacity:0.75;" />
