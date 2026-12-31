@@ -40,8 +40,10 @@
       return WATER_SPLASH_BY_WEAPON[w.name] ?? WATER_SPLASH_BY_WEAPON[weapons[w.base]?.name] ?? .6;
     }
     import { createImpactFx } from "./impact-fx.js?v=14";
-    /** A phone or tablet (decided in js/touch-mode.js): touch controls, the mobile layout and lighter textures. */
+    /** A phone or tablet (decided in js/touch-mode.js): touch controls and the mobile layout. */
     const TOUCH = document.documentElement.classList.contains("touch");
+    /** Phones and hybrid touchscreen laptops use small textures and conservative graphics. */
+    const LOW_RESOURCE_DEVICE = window.__ZN_LOW_RESOURCE__ === true;
     import { poseZombieVariant } from "./zombie-variants.js?v=5";
     import { BOSS_IMPACT, ZOMBIE_MELEE, zombieStrikeClipPhase, zombieGait } from "./zombie-motion.js";
     import { ZOMBIE_LOOK_COUNT, loadZombieCharacterMeshes } from "./zombie-character-meshes.js?v=1";
@@ -421,7 +423,7 @@
       masterVolume: 1,
       musicVolume: 1,
       soundVolume: 1,
-      qualityIndex: TOUCH ? 0 : 1,   // a phone starts light; Settings can raise it
+      qualityIndex: LOW_RESOURCE_DEVICE ? 0 : 1,   // start light on constrained devices; Settings can raise it
       // Touch controls: look speed and button size (1 = as designed), mirrored layout, aim held or tapped, buzz.
       touchLook: 1,
       touchSize: 1,
@@ -3527,7 +3529,7 @@
       bakedLights.add(light);
       if (angle) light.userData.sourceAngle = angle;
       if (getQualityId() === "potato") { releaseShadow(light); light.shadow.autoUpdate = false; return; }
-      allocateBakedShadow(THREE, light, Math.min(TOUCH ? 4096 : 8192, bakedShadowSize(renderer)));   // 48 MB is what a phone can spare
+      allocateBakedShadow(THREE, light, Math.min(LOW_RESOURCE_DEVICE ? 4096 : 8192, bakedShadowSize(renderer)));   // Keep a 4096 cap on constrained devices
       sunPenumbra(light, light.userData.sourceAngle);
     }
     /** The baked sun whose map has been drawn, or null. */
@@ -4145,7 +4147,7 @@
     function getWallTextureUrlList() {
       // Prefer the square high-detail gameplay texture. Keep the original as a
       // deployment fallback; background.png belongs only to the menu backdrop.
-      if (TOUCH) return assetUrlList("images/touch/walls.jpg?v=1");
+      if (LOW_RESOURCE_DEVICE) return assetUrlList("images/touch/walls.jpg?v=1");
       return [
         ...assetUrlList("images/walls-hd.jpg?v=4x-20261112"),
         ...assetUrlList("images/walls.png?v=4x-20261112"),
@@ -4159,7 +4161,7 @@
      * getWallTextureUrlList (which serves the in-game arena/boss walls via walls.png).
      */
     function getMenuWallTextureUrlList() {
-      return assetUrlList(TOUCH ? "images/touch/background.jpg?v=1" : "images/background.png?v=4x-20261112");
+      return assetUrlList(LOW_RESOURCE_DEVICE ? "images/touch/background.jpg?v=1" : "images/background.png?v=4x-20261112");
     }
 
     /** Mini Three scene behind main menu: wall texture (Lambert, in-game style) + warm fill + center lamp; lamp intensity follows menu.mp3 (session peak = 100%). */
@@ -4511,7 +4513,7 @@
      * untextured rectangle. Everything the UI needs is therefore fetched and decoded
      * while the startup gate is up; later matches only ever read from the HTTP cache.
      */
-    const STARTUP_PRELOAD_IMAGES = TOUCH ? [
+    const STARTUP_PRELOAD_IMAGES = LOW_RESOURCE_DEVICE ? [
       "images/touch/background.jpg?v=1",
       "images/touch/button.jpg?v=1",
       "images/touch/modal-bg.jpg?v=1",
@@ -4626,8 +4628,8 @@
     function prefetchDeferredAudio() {
       if (deferredAudioStarted) return;
       deferredAudioStarted = true;
-      // Not the soundtracks on a phone: 40 MB of somebody's data for modes they may never open.
-      const queue = STARTUP_DEFERRED_AUDIO.filter((rel) => !TOUCH || rel.endsWith(".ogg"));
+      // Do not prefetch ~40 MB of soundtracks on constrained devices; load the selected mode's track on entry.
+      const queue = STARTUP_DEFERRED_AUDIO.filter((rel) => !LOW_RESOURCE_DEVICE || rel.endsWith(".ogg"));
       const pump = () => {
         const rel = queue.shift();
         if (!rel) return;
