@@ -33,7 +33,7 @@ export function createWorldAudio(context, destination, isObstructed) {
     const hell = kind === "hellRoar";
     const shot = kind === "shot";
     const rate = context.sampleRate;
-    const duration = roar ? (hell ? 2.18 : 1.79) : voice ? 0.95 : shot ? 0.34 : 0.26;
+    const duration = roar ? (hell ? 2.18 : 1.79) : voice ? 1.15 : shot ? 0.34 : 0.26;
     const buffer = context.createBuffer(1, Math.ceil(rate * duration), rate);
     const data = buffer.getChannelData(0);
     const pitch = 1 + (Math.random() - 0.5) * 0.27;
@@ -73,11 +73,18 @@ export function createWorldAudio(context, destination, isObstructed) {
         const inhale = rasp * 0.70 * Math.max(0, Math.sin(Math.PI * Math.min(1, t / 0.17)));
         data[i] = Math.tanh(resonant * 1.35 + drive * 0.5 + inhale + low * attack * 0.34) * tail * 0.88;
       } else if (voice) {
-        phase += (49 + 25 * Math.sin(Math.PI * t / duration) + Math.sin(43 * t) * 7) * pitch / rate;
+        // A zombie moan is voiced first, breath second. The earlier noise-heavy mix made
+        // the low throat pulse disappear into a pneumatic hiss on small laptop speakers.
+        const u = t / duration;
+        phase += (44 + 20 * Math.sin(Math.PI * u) + 4.5 * Math.sin(23 * t)
+          + 1.7 * Math.sin(9.7 * t)) * pitch / rate;
         const throat = Math.sin(phase * 2 * Math.PI);
-        const overtone = Math.sin(phase * 6 * Math.PI) * 0.17 + Math.sin(phase * 14 * Math.PI) * 0.07;
-        const breath = Math.min(1, t * 12) * (1 - t / duration) ** 1.3;
-        data[i] = ((throat * 0.31 + overtone) * (0.75 + 0.25 * Math.sin(81 * t)) + rasp * 0.69) * breath;
+        const overtone = Math.sin(phase * 6 * Math.PI) * 0.22 + Math.sin(phase * 14 * Math.PI) * 0.06;
+        const voiced = Math.tanh((throat * 0.72 + overtone) * 1.35);
+        const roughness = 0.76 + 0.14 * Math.sin(53 * t) + 0.10 * Math.sin(31 * t);
+        const breath = low * 0.18 + rasp * 0.055;
+        const envelope = Math.min(1, t * 16) * (1 - u) ** 1.45;
+        data[i] = Math.tanh(voiced * roughness + breath * 0.65) * envelope * 0.92;
       } else {   // a shot
         data[i] = noise * 0.61 * Math.exp(-t * 68) + low * 1.05 * Math.exp(-t * 15)
           + Math.sin(t * 2 * Math.PI * 96 * pitch) * 0.27 * Math.exp(-t * 30);

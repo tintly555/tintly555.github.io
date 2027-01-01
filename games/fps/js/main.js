@@ -11,7 +11,7 @@
     import { BOSS_ATTACK_BY_ID, chooseBossAttack } from "./boss-attacks.js?v=3";
     import { BOSS_ARENA_HALF, createCombatEnvironment } from "./combat-environments.js?v=20261223-pines-v1";
     import { createTrainingWallMaterial, createTrainingDust } from "./training-realism.js?v=20261112-train-v2";
-    import { createArenaRealism } from "./arena-realism.js?v=20261223-arena-patina-pines-v3";
+    import { createArenaRealism } from "./arena-realism.js?v=20270101-surface-relief-v1";
     import { fixCoplanar, coplanarSwitch } from "./coplanar-fix.js?v=20261221-coplanar-v7";
     import { createMazeStage } from "./maze-stage.js?v=20261226-ladders-v1";
     import { createMazeJournal, SHARED_LORE } from "./maze-journal.js?v=20261223-stairs-v1";
@@ -23,7 +23,7 @@
     import { createViewArmKit, poseViewArm } from "./operator-view-arms.js?v=20261220-arms-v2";
     import { extendGauntletCourses, GAUNTLET_CHAPTERS, GAUNTLET_CHAPTER_SIZE } from "./gauntlet-courses.js?v=authored-200-routes-v17-simplify";
     import { createGauntletRuntime } from "./gauntlet-runtime.js?v=20261223-water-v1";
-    import { createWorldAudio } from "./world-audio.js?v=20261224-concrete-v1";
+    import { createWorldAudio } from "./world-audio.js?v=20270101-zombie-voice-v1";
     import { createGauntletThemes } from "./gauntlet-themes.js?v=20261224-concrete-v1";
     import { createGauntletMusic } from "./gauntlet-music.js?v=1";
     import { waterAt, waterJumpSpeed, wetObject, waterShot, wakeAt } from "./water-contact.js?v=20261223-water-v1";
@@ -433,7 +433,8 @@
       autoAdaptPerformance: true,
       manualRenderScale: RENDER_SCALE_DEFAULT,
       manualAntialiasLevel: 0,
-      postFx: true,
+      // Direct Three.js presentation is the safe default on Microsoft Edge.
+      postFx: !/Edg(?:A|iOS)?\//.test(navigator.userAgent),
       motionBlur: true,
       cameraMotion: true,
       // Camera effect strengths, 0 (off) to 1.5 (exaggerated); 1 is the authored feel.
@@ -458,6 +459,9 @@
     let settingsModalOpen = false;
 
     function loadGameSettings() {
+      // Do not revive Edge's stored post-processing preference: that fullscreen pass can
+      // blank only the 3D viewport while HUD, game logic and sounds continue. Players can
+      // still explicitly opt back in through Graphics if they want to compare the effect.
       try {
         const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
         if (!raw) return;
@@ -465,7 +469,7 @@
         if (typeof o.masterVolume === "number") gameSettings.masterVolume = THREE.MathUtils.clamp(o.masterVolume, 0, 1);
         if (typeof o.musicVolume === "number") gameSettings.musicVolume = THREE.MathUtils.clamp(o.musicVolume, 0, 1);
         if (typeof o.soundVolume === "number") gameSettings.soundVolume = THREE.MathUtils.clamp(o.soundVolume, 0, 1);
-        if (typeof o.postFx === "boolean") gameSettings.postFx = o.postFx;
+        if (typeof o.postFx === "boolean" && !/Edg(?:A|iOS)?\//.test(navigator.userAgent)) gameSettings.postFx = o.postFx;
         if (typeof o.touchLook === "number") gameSettings.touchLook = THREE.MathUtils.clamp(o.touchLook, 0.3, 3);
         if (typeof o.touchSize === "number") gameSettings.touchSize = THREE.MathUtils.clamp(o.touchSize, 0.85, 1.2);
         for (const k of ["touchLeft", "touchAimHold", "touchVibrate"]) if (typeof o[k] === "boolean") gameSettings[k] = o[k];

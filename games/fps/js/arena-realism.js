@@ -230,14 +230,15 @@ export function createArenaRealism(THREE, opts = {}) {
 
   const CONFIG = {
     floor: {
-      seed: 0x9e3a71, base: { r: 95, g: 97, b: 96 }, blotchTint: { r: 10, g: 8, b: 4 },
-      contrast: 0.34, stainDark: 0.5, roughBase: 0.9, normalStrength: 2.6,
+      // Mid-grey concrete: a little more reflected light, not a white overlay.
+      seed: 0x9e3a71, base: { r: 105, g: 107, b: 105 }, blotchTint: { r: 10, g: 8, b: 4 },
+      contrast: 0.34, stainDark: 0.5, roughBase: 0.87, normalStrength: 1.8,
       cracks: 10, patches: 26, patchMin: 24, patchMax: 120, patchStrength: 0.55,
       wetChance: 0.45, seams: false, rust: 0, metalness: 0.0,
     },
     ceiling: {
-      seed: 0x4c1d8b, base: { r: 86, g: 89, b: 92 }, blotchTint: { r: 6, g: 8, b: 12 },
-      contrast: 0.22, stainDark: 0.42, roughBase: 0.95, normalStrength: 1.9,
+      seed: 0x4c1d8b, base: { r: 96, g: 99, b: 102 }, blotchTint: { r: 6, g: 8, b: 12 },
+      contrast: 0.22, stainDark: 0.42, roughBase: 0.92, normalStrength: 1.5,
       cracks: 5, patches: 16, patchMin: 30, patchMax: 150, patchStrength: 0.5,
       wetChance: 0.6, seams: true, rust: 1.0, metalness: 0.0,
     },
