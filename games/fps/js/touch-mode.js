@@ -19,7 +19,7 @@
   window.__ZN_TOUCH__ = on;
   // Hybrid laptops keep desktop input, but use the lighter texture set too. This is
   // deliberately independent of ?touch=0, which selects controls rather than GPU load.
-  window.__ZN_LOW_RESOURCE__ = on || phone || (coarse && fine && navigator.maxTouchPoints > 0);
+  window.__ZN_LOW_RESOURCE__ = on || phone || (fine && navigator.maxTouchPoints > 0);
   if (!on) return;
   document.documentElement.classList.add("touch");
 

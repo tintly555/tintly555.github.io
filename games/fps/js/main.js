@@ -3134,6 +3134,15 @@
       stencil: false,
       depth: true,
     });
+    // Edge may mask WEBGL_debug_renderer_info, so selecting the safe presentation path
+    // must not depend on reading the adapter name. Keep Three.js and the full 3D scene,
+    // but bypass the post chain and optional blanket precompiles that can blank or stall it.
+    const EDGE_RENDER_COMPAT = /Edg\//.test(navigator.userAgent);
+    const bootTimings = [];
+    function markBootStage(stage) {
+      bootTimings.push({ stage, ms: Math.round(performance.now()) });
+      if (bootTimings.length > 48) bootTimings.shift();
+    }
     const _initialRendererDpr = Math.min(window.devicePixelRatio || 1, 1);
     renderer.setPixelRatio(_initialRendererDpr);
     renderer.setSize(_vpInit.w, _vpInit.h);
@@ -3174,7 +3183,7 @@
         // A tier change can queue this just before bootGame retires the old
         // scene. Do not start polling materials that are about to be disposed.
         // The new scene queues its own preload when boot finishes.
-        if (gameWorldReady) renderer.compile(scene, camera);
+        if (gameWorldReady && !EDGE_RENDER_COMPAT) renderer.compile(scene, camera);
       });
     }
 
@@ -3477,6 +3486,7 @@
       "weapon-factory": { tint: 0xfff4e6, vignette: 0.36, bloom: 0.10, threshold: 1.8 },
     };
     function postFxWanted() {
+      if (EDGE_RENDER_COMPAT) return false;
       const potatoMotionPass = getQualityId() === "potato"
         && gameSettings.motionBlur !== false && gameSettings.effects.motion > 0;
       return gameSettings.postFx !== false && !postFxBroken && (getQualityId() !== "potato" || potatoMotionPass);
@@ -4292,6 +4302,11 @@
 
     function initMenuWallBackdrop() {
       if (!menuWallBackdropCanvas || menuBackdropRenderer) return;
+      if (EDGE_RENDER_COMPAT) {
+        // The CSS UI backdrop is enough; do not spend a second WebGL context on the menu.
+        finishMenuBackdropLoad();
+        return;
+      }
       // Catch any failure (missing WebGL, dimension 0, asset load error) and leave the canvas
       // visible anyway with a CSS gradient — better than a black void.
       try {
@@ -4574,6 +4589,7 @@
     const startupGatePct = document.getElementById("startupGatePct");
     const startupGateLabel = document.getElementById("startupGateLabel");
     const startupGateSkip = document.getElementById("startupGateSkip");
+    let startupGateLifted = false;
 
     function setStartupProgress(done, total, label) {
       const p = total > 0 ? Math.min(1, done / total) : 0;
@@ -4697,6 +4713,8 @@
     }
 
     function liftStartupGate() {
+      if (startupGateLifted) return;
+      startupGateLifted = true;
       document.body.classList.add("menu-ready");
       if (menuStartupGate) {
         menuStartupGate.setAttribute("aria-busy", "false");
@@ -4722,6 +4740,15 @@
     if (startupGateSkip) {
       setTimeout(() => { startupGateSkip.hidden = false; }, 6000);
       startupGateSkip.addEventListener("click", () => liftStartupGate());
+    }
+    if (EDGE_RENDER_COMPAT) {
+      // Map covers, optional menu textures and font retrievals must not trap the actual
+      // game behind this decorative gate. They keep loading after the menu is usable.
+      setTimeout(() => {
+        if (startupGateLifted) return;
+        setStartupProgress(1, 1, tr("startupLoadingTextures", "Loading textures…"));
+        liftStartupGate();
+      }, 8000);
     }
 
     function tryLoadWallsTexture(urls, index) {
@@ -18260,6 +18287,12 @@
      */
     function renderWeaponIcons() {
       const W = 420, H = 276;
+      if (EDGE_RENDER_COMPAT) {
+        // Reuse the existing 2D silhouettes instead of an extra offscreen pre-render pass.
+        try { _buildInvBar(); } catch (_) {}
+        try { if (typeof _buildHotbarSettings === "function") _buildHotbarSettings(); } catch (_) {}
+        return;
+      }
       let iconRenderer = null;
       try {
         iconRenderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
@@ -24146,7 +24179,7 @@
      * compile when the first one comes round a corner. One of each kind stands in front of the camera for one frame instead.
      */
     async function prewarmArena() {
-      if (!isArenaLikeMap(CURRENT_MAP)) return;
+      if (EDGE_RENDER_COMPAT || !isArenaLikeMap(CURRENT_MAP)) return;
       const fwd = camera.getWorldDirection(new THREE.Vector3()), shown = [], kinds = new Set();
       for (const e of state.enemies) {
         if (e.alive || e._placeholder || kinds.has(e.type)) continue;
@@ -27037,6 +27070,8 @@
     }
 
     async function bootGame(mapName, multiplayer, arenaCoop, trainingCoop) {
+      bootTimings.length = 0;
+      markBootStage("boot:start");
       gameWorldReady = false;
       resetAdaptiveRenderControl(true);
       if (viewAvatar) viewAvatar.group.visible = false;
@@ -27129,7 +27164,9 @@
         gameBootLabel.textContent = tr("bootBuilding", "Building world…");
       }
 
+      markBootStage("models:ready");
       clearMap();
+      markBootStage("map:cleared");
 
       if (MULTIPLAYER && activeRoomId) {
         emitJoinRoomWithAck();
@@ -27145,6 +27182,7 @@
       }
 
       MAP_BUILDERS[CURRENT_MAP]();
+      markBootStage("map:built");
       // The moon casts only as a themed map's baked sun; every other map has its own sun or key, baked
       // (Training, the gauntlet, the boss arena) or none (the maze, lit by the torch). In the closed boss arena
       // the moon is folded into the key light (buildMapBossArena), so it is switched off there.
@@ -27156,10 +27194,13 @@
 
       if (isArenaLikeMap(CURRENT_MAP)) {
         applyArenaMazePlayerSpawn();
+        markBootStage("arena:spawn-selected");
         ensureArenaBootstrapChunks();
+        markBootStage("arena:bootstrap-ready");
       }
 
       buildNavGrid();
+      markBootStage("navigation:ready");
 
       for (const enemy of state.enemies) {
         scene.remove(enemy.group);
@@ -27179,6 +27220,7 @@
         }
       }
 
+      markBootStage("actors:ready");
       player.velocityY = 0;
       player.onGround = true;
       // Every map spawns looking down -Z; the training range used to spawn facing the wall.
@@ -27232,8 +27274,10 @@
       }
 
       try {
+        markBootStage("frame-loop:started");
         gameBootLabel.textContent = tr("bootAssets", "Loading assets…");
         await preloadCriticalGameAssets();
+        markBootStage("boot-assets:ready");
       } catch (err) {
         console.warn("[boot] asset preload", err);
       }
@@ -27244,13 +27288,17 @@
         }
       }
 
+      markBootStage("shadows:prepare");
       prepareActorShadows();
+      markBootStage("shaders:prewarm-start");
       try { await prewarmBossFight(); } catch (err) { console.warn("[boss prewarm]", err); }
       try { await prewarmArena(); } catch (err) { console.warn("[arena prewarm]", err); }
+      markBootStage("shaders:prewarm-done");
       compileSceneShaders();
 
       weaponRoot.visible = true;
       gameWorldReady = true;
+      markBootStage("world:ready");
       requestMatchSnapshot();
       if (isBossArenaMap(CURRENT_MAP)) tryPlayBossBgm(BOSS_HELL_MODE);
       else if (isArenaLikeMap(CURRENT_MAP)) tryPlayArenaBgm();
@@ -27610,6 +27658,16 @@
     }
 
     function drawLoadoutThumbnails() {
+      if (EDGE_RENDER_COMPAT) {
+        for (const { card, widx } of _loadoutCards) {
+          const canvas = card.querySelector("canvas");
+          if (!canvas) continue;
+          canvas.width = 270;
+          canvas.height = 120;
+          drawWeaponIcon(canvas.getContext("2d"), widx, 270, 120);
+        }
+        return;
+      }
       let preview;
       try {
         preview = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: "low-power" });
@@ -28638,6 +28696,9 @@
         },
         makePvpShareCode, parsePvpShareCode,
         get ready() { return gameWorldReady; },
+        get edgeCompat() { return EDGE_RENDER_COMPAT; },
+        gpuRenderer: EDGE_RENDER_COMPAT ? "Edge direct-render compatibility" : "Default renderer",
+        bootTimings: () => bootTimings.slice(),
         THREE, player, camera, state, keys, scene, renderer,
         get course() { return gauntletCourse; },
         get progress() { return gauntletState; },
