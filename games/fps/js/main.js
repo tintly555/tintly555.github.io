@@ -3138,6 +3138,9 @@
     // must not depend on reading the adapter name. Keep Three.js and the full 3D scene,
     // but bypass the post chain and optional blanket precompiles that can blank or stall it.
     const EDGE_RENDER_COMPAT = /Edg\//.test(navigator.userAgent);
+    // Checking every shader forces completion queries on this GPU/browser combination.
+    // Browser diagnostics use the real rendered output; production need not query each link.
+    if (EDGE_RENDER_COMPAT) renderer.debug.checkShaderErrors = false;
     const bootTimings = [];
     function markBootStage(stage) {
       bootTimings.push({ stage, ms: Math.round(performance.now()) });
@@ -3167,7 +3170,9 @@
     let renderSamplingSuspended = false;
     let appliedCameraAspect = _vpInit.w / _vpInit.h;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.shadowMap.enabled = true;
+    // A new shadow-map program family is particularly expensive on Edge/Adreno.
+    // Use direct lighting without real-time shadow maps in the compatibility path.
+    renderer.shadowMap.enabled = !EDGE_RENDER_COMPAT;
     // Sorted: opaque things by material and then near to far (fewer state changes, and what a wall hides is rejected
     // by depth before it is shaded), the sky after them, see-through things far to near over each other.
     renderer.sortObjects = true;
@@ -3874,7 +3879,7 @@
       const p = getQualityPreset();
       applyDisplayTone(THREE, renderer, gameSettings.effects, FAIR_PRESENTATION.exposure);
       // POTATO draws no shadow maps at all: no shadow pass over every shadow-casting mesh, no 2048 map on themed maps.
-      renderer.shadowMap.enabled = getQualityId() !== "potato";
+      renderer.shadowMap.enabled = !EDGE_RENDER_COMPAT && getQualityId() !== "potato";
       // r182 uses PCF for filtered shadows. Radius below controls softness.
       renderer.shadowMap.type = THREE.PCFShadowMap;
       // A baked sun is drawn again at full size on every tier but POTATO (it costs memory, never frame time).
